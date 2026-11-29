@@ -801,6 +801,54 @@ async fn create_link(app: &Router, session: &TestSession, hostname: &str, slug: 
 }
 
 #[tokio::test]
+async fn a_link_destination_with_a_control_character_is_refused() {
+    let (app, state) = app().await;
+    let editor = editor_session(&state).await.unwrap();
+    let link = create_link(&app, &editor, "go.brand.test", "launch").await;
+    let existing = format!("/api/links/{}", link["id"].as_str().unwrap());
+    for control in [
+        '\0', '\t', '\n', '\r', '\u{1b}', '\u{1f}', '\u{7f}', '\u{80}', '\u{9f}',
+    ] {
+        for (method, uri, slug) in [
+            ("POST", "/api/links", "other"),
+            ("PUT", &*existing, "launch"),
+        ] {
+            let (status, body, _) = call(
+                &app,
+                method,
+                uri,
+                Some(json!({
+                    "project_id": editor.project_id,
+                    "domain_id": link["domain_id"],
+                    "slug": slug,
+                    "destination": format!("https://example.org/a{control}b")
+                })),
+                Some(&editor),
+                Some(BROWSER),
+            )
+            .await;
+            assert_eq!(
+                status,
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "{method} {control:?}: {body}"
+            );
+            let message = if matches!(control, '\n' | '\r') {
+                "Destination cannot contain a line break."
+            } else {
+                "Destination cannot contain a control character."
+            };
+            assert_eq!(
+                body["fields"],
+                json!({"destination": message}),
+                "{method} {control:?}"
+            );
+        }
+    }
+    let (_, kept, _) = call(&app, "GET", &existing, None, Some(&editor), Some(BROWSER)).await;
+    assert_eq!(kept["destination"], "https://example.org/landing");
+}
+
+#[tokio::test]
 async fn requests_from_another_origin_do_not_use_the_site_bucket() {
     let dir = tempfile::tempdir().unwrap();
     let mut config = testing_config(dir.path().join("owlee.sqlite"));

@@ -1092,6 +1092,39 @@ async fn project_filter_narrows_apps_and_issues(app: &Router, state: &AppState) 
 }
 
 #[tokio::test]
+async fn a_bulk_update_takes_at_most_500_issues() {
+    let (app, state) = app().await;
+    let editor = editor_session(&state).await.unwrap();
+    let bulk = |count: usize| {
+        let ids: Vec<String> = (0..count).map(|n| format!("missing-{n}")).collect();
+        json_body(json!({"ids": ids, "status": "resolved"}))
+    };
+    let (status, body, _) = call(
+        &app,
+        "POST",
+        "/api/error-issues/bulk",
+        bulk(501),
+        Some(&editor),
+        JSON,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["code"], "validation_failed", "{body}");
+    assert_eq!(body["fields"], json!({"ids": "Select at most 500 issues."}));
+    let (status, body, _) = call(
+        &app,
+        "POST",
+        "/api/error-issues/bulk",
+        bulk(500),
+        Some(&editor),
+        JSON,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, json!({"updated": 0}));
+}
+
+#[tokio::test]
 async fn sqlite_ingest_groups_events() {
     let (app, state) = app().await;
     exercise(app, state).await;

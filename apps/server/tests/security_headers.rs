@@ -110,6 +110,37 @@ async fn public_status_and_share_pages_can_be_embedded() {
 }
 
 #[tokio::test]
+async fn other_paths_under_status_and_share_refuse_framing() {
+    let app = app().await;
+    let (_, _, html) = get(&app, "GET", "/").await;
+    let scripts = inline_script_sources(&html);
+    for path in ["/status/acme/", "/share/site/acme/"] {
+        let (_, headers, _) = get(&app, "GET", path).await;
+        assert_eq!(
+            headers["content-security-policy"],
+            policy(&scripts, "*"),
+            "{path}"
+        );
+        assert!(!headers.contains_key("x-frame-options"), "{path}");
+    }
+    for path in [
+        "/status/acme/extra",
+        "/status//",
+        "/share/site",
+        "/share/site/acme/extra",
+        "/share//acme",
+    ] {
+        let (_, headers, _) = get(&app, "GET", path).await;
+        assert_eq!(
+            headers["content-security-policy"],
+            policy(&scripts, "'none'"),
+            "{path}"
+        );
+        assert_eq!(headers["x-frame-options"], "DENY", "{path}");
+    }
+}
+
+#[tokio::test]
 async fn api_and_ingest_responses_get_the_headers_and_keep_cors() {
     let app = app().await;
     let (status, headers, _) = get(&app, "GET", "/api/health").await;

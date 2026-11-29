@@ -73,6 +73,8 @@ pub fn clean_destination(value: &str) -> Result<String, &'static str> {
         Err("Destination must be an http or https URL.")
     } else if value.contains(['\n', '\r']) {
         Err("Destination cannot contain a line break.")
+    } else if value.contains(char::is_control) {
+        Err("Destination cannot contain a control character.")
     } else {
         Ok(value.to_owned())
     }

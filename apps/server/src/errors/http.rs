@@ -518,12 +518,22 @@ pub struct BulkBody {
     pub status: String,
 }
 
+/// Each id is a bind value of one statement, so a body of the size the route
+/// allows could otherwise carry tens of thousands of them.
+const MAX_BULK_ISSUES: usize = 500;
+
 pub async fn bulk_update(
     State(state): State<AppState>,
     member: Member,
     Json(body): Json<BulkBody>,
 ) -> Result<Json<Value>, AppError> {
     member.require_editor()?;
+    if body.ids.len() > MAX_BULK_ISSUES {
+        return Err(AppError::field(
+            "ids",
+            format!("Select at most {MAX_BULK_ISSUES} issues."),
+        ));
+    }
     let visible = visible(&state, &member).await?;
     let updated = store::update_many_status(
         &state.db,

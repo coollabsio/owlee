@@ -120,21 +120,26 @@ pub fn scrub_query(query: &str) -> String {
 /// Replaces secrets found by their shape, for example `Bearer [Filtered]`.
 pub fn scrub_text(text: &str) -> Cow<'_, str> {
     let bytes = text.as_bytes();
+    let mut scanner = Scanner::default();
     let mut out = String::new();
     let mut copied = 0;
     let mut i = 0;
     while i < bytes.len() {
         let at_word = i == 0 || !bytes[i - 1].is_ascii_alphanumeric();
-        let found = private_key(bytes, i).map(|end| (i, end)).or_else(|| {
-            if !at_word {
-                return None;
-            }
-            jwt(bytes, i)
-                .or_else(|| aws_key(bytes, i))
-                .or_else(|| card(bytes, i))
-                .map(|end| (i, end))
-                .or_else(|| auth_scheme(bytes, i))
-        });
+        let found = scanner
+            .private_key(bytes, i)
+            .map(|end| (i, end))
+            .or_else(|| {
+                if !at_word {
+                    return None;
+                }
+                scanner
+                    .jwt(bytes, i)
+                    .or_else(|| aws_key(bytes, i))
+                    .or_else(|| card(bytes, i))
+                    .map(|end| (i, end))
+                    .or_else(|| auth_scheme(bytes, i))
+            });
         match found {
             Some((start, end)) => {
                 out.push_str(&text[copied..start]);
@@ -169,46 +174,95 @@ fn ends_word(bytes: &[u8], end: usize) -> bool {
     bytes.get(end).is_none_or(|byte| !byte.is_ascii_alphanumeric())
 }
 
-/// A whole `-----BEGIN ... PRIVATE KEY-----` block, up to its END line.
-fn private_key(bytes: &[u8], at: usize) -> Option<usize> {
-    const BEGIN: &[u8] = b"-----BEGIN ";
-    if !bytes[at..].starts_with(BEGIN) {
-        return None;
+/// Remembers what earlier positions of one text already searched, so that
+/// text made of many unfinished secrets costs one pass and not one pass per
+/// secret. `scrub_text` asks at rising positions, which keeps the memory useful.
+#[derive(Default)]
+struct Scanner {
+    end_marker: Lookahead,
+    end_dashes: Lookahead,
+    jwt_segments: [Span; 3],
+}
+
+/// The answer to "where is the next needle at or after `from`".
+#[derive(Default)]
+struct Lookahead(Option<(usize, Option<usize>)>);
+
+impl Lookahead {
+    fn next(&mut self, bytes: &[u8], from: usize, needle: &[u8]) -> Option<usize> {
+        if let Some((asked_from, at)) = self.0
+            && asked_from <= from
+            && at.is_none_or(|at| from <= at)
+        {
+            return at;
+        }
+        let at = find(&bytes[from..], needle).map(|offset| from + offset);
+        self.0 = Some((from, at));
+        at
     }
-    let line_end = at + BEGIN.len() + find(&bytes[at + BEGIN.len()..], b"-----")?;
-    if !bytes[at..line_end].ends_with(b"PRIVATE KEY") {
-        return None;
+}
+
+/// A run of allowed bytes that was already walked from `from` to `end`.
+#[derive(Default)]
+struct Span {
+    from: usize,
+    end: usize,
+}
+
+impl Span {
+    fn run(&mut self, bytes: &[u8], from: usize, allowed: impl Fn(u8) -> bool) -> usize {
+        if !(self.from <= from && from < self.end) {
+            *self = Span {
+                from,
+                end: run(bytes, from, allowed),
+            };
+        }
+        self.end
     }
-    let end_marker = line_end + find(&bytes[line_end..], b"-----END ")?;
-    let close = end_marker + 9 + find(&bytes[end_marker + 9..], b"-----")?;
-    Some(close + 5)
+}
+
+impl Scanner {
+    /// A whole `-----BEGIN ... PRIVATE KEY-----` block, up to its END line.
+    fn private_key(&mut self, bytes: &[u8], at: usize) -> Option<usize> {
+        const BEGIN: &[u8] = b"-----BEGIN ";
+        if !bytes[at..].starts_with(BEGIN) {
+            return None;
+        }
+        let line_end = at + BEGIN.len() + find(&bytes[at + BEGIN.len()..], b"-----")?;
+        if !bytes[at..line_end].ends_with(b"PRIVATE KEY") {
+            return None;
+        }
+        let end_marker = self.end_marker.next(bytes, line_end, b"-----END ")?;
+        let close = self.end_dashes.next(bytes, end_marker + 9, b"-----")?;
+        Some(close + 5)
+    }
+
+    /// Three base64url segments, the first a JSON header (`eyJ`).
+    fn jwt(&mut self, bytes: &[u8], at: usize) -> Option<usize> {
+        if !bytes[at..].starts_with(b"eyJ") {
+            return None;
+        }
+        let base64url = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_';
+        let mut end = at;
+        for (segment, span) in self.jwt_segments.iter_mut().enumerate() {
+            let next = span.run(bytes, end, base64url);
+            if next - end < 4 {
+                return None;
+            }
+            end = next;
+            if segment < 2 {
+                if bytes.get(end) != Some(&b'.') {
+                    return None;
+                }
+                end += 1;
+            }
+        }
+        Some(end)
+    }
 }
 
 fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     haystack.windows(needle.len()).position(|window| window == needle)
-}
-
-/// Three base64url segments, the first a JSON header (`eyJ`).
-fn jwt(bytes: &[u8], at: usize) -> Option<usize> {
-    if !bytes[at..].starts_with(b"eyJ") {
-        return None;
-    }
-    let base64url = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_';
-    let mut end = at;
-    for segment in 0..3 {
-        let next = run(bytes, end, base64url);
-        if next - end < 4 {
-            return None;
-        }
-        end = next;
-        if segment < 2 {
-            if bytes.get(end) != Some(&b'.') {
-                return None;
-            }
-            end += 1;
-        }
-    }
-    Some(end)
 }
 
 fn aws_key(bytes: &[u8], at: usize) -> Option<usize> {
@@ -279,6 +333,8 @@ fn auth_scheme(bytes: &[u8], at: usize) -> Option<(usize, usize)> {
 
 #[cfg(test)]
 mod tests {
+    use std::time::{Duration, Instant};
+
     use serde_json::json;
 
     use super::{scrub_raw_event, scrub_text};
@@ -357,5 +413,102 @@ mod tests {
             raw,
             json!({"request": {"query_string": [["q", "owl"], ["xsrf", "[Filtered]"]]}})
         );
+    }
+
+    #[test]
+    fn keeps_its_output_when_secrets_are_unfinished_nested_or_at_the_text_end() {
+        let begin = "-----BEGIN PRIVATE KEY-----";
+        let jwt = "eyJhbGciOi.eyJzdWIiOi.c2lnbmF0dXJl";
+        let cases: &[(String, &str)] = &[
+            (
+                format!("a {begin}\nMIIE\n-----END PRIVATE KEY----- b"),
+                "a [Filtered] b",
+            ),
+            (
+                format!("{begin}\nMIIE"),
+                "-----BEGIN PRIVATE KEY-----\nMIIE",
+            ),
+            (
+                format!("{begin} -----END x"),
+                "-----BEGIN PRIVATE KEY----- -----END x",
+            ),
+            (
+                format!(
+                    "{begin}A-----BEGIN RSA PRIVATE KEY-----B-----END RSA PRIVATE KEY-----C-----END PRIVATE KEY-----"
+                ),
+                "[Filtered]C-----END PRIVATE KEY-----",
+            ),
+            (
+                format!(
+                    "-----BEGIN CERTIFICATE-----x{begin}y-----END PRIVATE KEY-----z-----END CERTIFICATE-----"
+                ),
+                "-----BEGIN CERTIFICATE-----x[Filtered]z-----END CERTIFICATE-----",
+            ),
+            (
+                format!("{begin} -----END x{begin} -----END y----- tail"),
+                "[Filtered]BEGIN PRIVATE KEY----- -----END y----- tail",
+            ),
+            (
+                format!("{begin}{begin}{begin}-----END KEY-----{begin}{begin}"),
+                "[Filtered]-----BEGIN PRIVATE KEY----------BEGIN PRIVATE KEY-----",
+            ),
+            (
+                format!("{begin} {jwt} -----END "),
+                "-----BEGIN PRIVATE KEY----- [Filtered] -----END ",
+            ),
+            (format!("token {jwt}"), "token [Filtered]"),
+            (
+                "token eyJhbGciOi.eyJzdWIiOi.".to_owned(),
+                "token eyJhbGciOi.eyJzdWIiOi.",
+            ),
+            (
+                "token eyJhbGciOi.eyJzdWIiOi.abc".to_owned(),
+                "token eyJhbGciOi.eyJzdWIiOi.abc",
+            ),
+            ("-eyJ-eyJ-eyJ".to_owned(), "-eyJ-eyJ-eyJ"),
+            ("-eyJ-eyJ-eyJ.abcd.efgh".to_owned(), "-[Filtered]"),
+            (
+                "eyJabcd-eyJabcd.x eyJabcd-eyJabcd.abcd.abcd".to_owned(),
+                "eyJabcd-eyJabcd.x [Filtered]",
+            ),
+            (
+                "eyJa-eyJa.abc eyJa-eyJa.abcd-eyJa.x".to_owned(),
+                "eyJa-eyJa.abc eyJa-eyJa.abcd-eyJa.x",
+            ),
+            (
+                format!(
+                    "Bearer abc.DEF-123456 {begin} {jwt} 4242 4242 4242 4242 -----END PRIVATE KEY----- AKIAIOSFODNN7EXAMPLE {begin}"
+                ),
+                "Bearer [Filtered] [Filtered] [Filtered] -----BEGIN PRIVATE KEY-----",
+            ),
+        ];
+        for (text, expected) in cases {
+            assert_eq!(scrub_text(text), *expected, "scrubbing {text:?}");
+        }
+    }
+
+    #[test]
+    fn scrubs_many_unfinished_secrets_in_one_pass() {
+        const MIB: usize = 1 << 20;
+        let texts = [
+            "-----BEGIN PRIVATE KEY-----".repeat(MIB / 27),
+            "-----BEGIN PRIVATE KEY-----".repeat(MIB / 27) + "-----END " + &"x".repeat(MIB / 4),
+            "-eyJ".repeat(MIB / 16),
+            "-eyJ".repeat(MIB / 16) + "." + &"x".repeat(MIB / 4) + " ",
+        ];
+        for text in &texts {
+            let started = Instant::now();
+            let scrubbed = scrub_text(text);
+            let took = started.elapsed();
+            assert_eq!(scrubbed, text.as_str());
+            // One search per secret start took 12 s for the first text in a
+            // release build. One pass takes milliseconds.
+            assert!(
+                took < Duration::from_secs(2),
+                "{} bytes starting with {:?} took {took:?}",
+                text.len(),
+                &text[..27]
+            );
+        }
     }
 }

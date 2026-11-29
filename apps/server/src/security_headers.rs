@@ -75,12 +75,16 @@ fn classify(path: &str) -> PathClass {
     }
 }
 
-/// `/status/{slug}` and `/share/{kind}/{slug}`. The dashboard's own `/status` is not public.
+/// The two public routes of the web app (`apps/web/src/app/App.tsx`), which also
+/// match with one `/` at the end. The dashboard's own `/status` and every longer
+/// path are not public. The path is as the client sent it, so an encoded `/` is
+/// not a separator.
 fn is_embeddable(path: &str) -> bool {
-    ["/status/", "/share/"].iter().any(|prefix| {
-        path.strip_prefix(prefix)
-            .is_some_and(|rest| !rest.is_empty())
-    })
+    let Some(path) = path.strip_prefix('/') else {
+        return false;
+    };
+    let segments: Vec<&str> = path.strip_suffix('/').unwrap_or(path).split('/').collect();
+    !segments.contains(&"") && matches!(segments[..], ["status", _] | ["share", _, _])
 }
 
 /// The app bundle and its fonts load from this origin. The one inline script in
@@ -112,6 +116,21 @@ mod tests {
         assert!(!is_embeddable("/status/"));
         assert!(!is_embeddable("/"));
         assert!(!is_embeddable("/api/public/acme"));
+        assert!(is_embeddable("/status/acme/"));
+        assert!(is_embeddable("/share/site/acme/"));
+        for path in [
+            "/status/acme/extra",
+            "/status//",
+            "/status/acme//",
+            "/share/site",
+            "/share/site/",
+            "/share/site/acme/extra",
+            "/share//acme",
+            "/share/site//",
+            "/statusx/acme",
+        ] {
+            assert!(!is_embeddable(path), "{path}");
+        }
     }
 
     #[test]
