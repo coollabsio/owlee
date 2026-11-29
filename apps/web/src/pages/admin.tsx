@@ -24,7 +24,7 @@ export function AdminGeneralPage() {
   const meta = useQuery({ queryKey: ["meta"], queryFn: () => api<Meta>("/api/meta") });
   const settings = useInstanceSettings(root);
   return (
-    <SettingsView title="General" description="The server this dashboard talks to." requires="admin">
+    <SettingsView title="General" requires="admin">
       <LayerCard title="Overview">
         <dl className="grid gap-4 sm:grid-cols-2">
           <Item label="Version">{meta.data?.version ?? "…"}</Item>
@@ -48,7 +48,7 @@ export function AdminGeneralPage() {
 export function AdminEmailPage() {
   const settings = useInstanceSettings(useAccess().root);
   return (
-    <SettingsView title="Email" description="The mail server Owlee sends from." requires="root">
+    <SettingsView title="Email" requires="root">
       <ErrorText error={settings.error} />
       <EmailCard settings={settings.data} />
     </SettingsView>
@@ -58,7 +58,7 @@ export function AdminEmailPage() {
 export function AdminQuotasPage() {
   const settings = useInstanceSettings(useAccess().root);
   return (
-    <SettingsView title="Ingest quotas" description="Daily caps on the events each app or site can send." requires="root">
+    <SettingsView title="Ingest quotas" requires="root">
       <ErrorText error={settings.error} />
       <QuotaCard settings={settings.data} />
     </SettingsView>
@@ -73,7 +73,7 @@ export function AdminUsersPage() {
     enabled: admin,
   });
   return (
-    <SettingsView title="Users" description="Every account on this Owlee install." requires="admin">
+    <SettingsView title="Users" requires="admin">
       <UsersCard users={users.data} error={users.error} root={root} />
     </SettingsView>
   );

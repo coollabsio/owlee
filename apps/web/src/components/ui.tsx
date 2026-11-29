@@ -1,6 +1,7 @@
 import { Check, ChevronDown, Copy, MoreH, Trash9, X } from "reicon-react";
 import {
   type ButtonHTMLAttributes,
+  type ComponentType,
   type InputHTMLAttributes,
   type KeyboardEvent,
   type ReactNode,
@@ -27,7 +28,7 @@ export function Button({
         variant === "ghost" ? "icon-button" : "button",
         (variant === "primary" || variant === "highlighted") && "button-highlighted",
         (variant === "danger" || variant === "error") && "button-error",
-        size === "sm" && "h-7 px-2 text-xs",
+        size === "sm" && variant !== "ghost" && "is-sm",
         className,
       )}
       {...props}
@@ -234,6 +235,7 @@ export function Select<T extends string>({
               style={{
                 left: rect.left,
                 minWidth: rect.width,
+                transformOrigin: below ? "top" : "bottom",
                 ...(below ? { top: rect.bottom + 4 } : { bottom: window.innerHeight - rect.top + 4 }),
               }}
             >
@@ -259,6 +261,7 @@ export function Select<T extends string>({
   );
 }
 
+/** With an `error`, the label carries `data-invalid`, which gives the `.input` inside it the invalid look. */
 export function Field({
   label,
   hint,
@@ -271,7 +274,7 @@ export function Field({
   children: ReactNode;
 }) {
   return (
-    <label className="block">
+    <label className="block" data-invalid={error ? true : undefined}>
       <span className="field-label">
         <span>{label}</span>
         {hint ? <span className="ml-auto text-[0.6875rem] font-normal">{hint}</span> : null}
@@ -333,7 +336,7 @@ export function LayerCard({
           {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
         </header>
       ) : null}
-      <div className={cn("layer-card-body", flush && "is-flush", !title && "rounded-lg")}>{children}</div>
+      <div className={cn("layer-card-body", flush && "is-flush")}>{children}</div>
     </section>
   );
 }
@@ -410,6 +413,7 @@ export function Dialog({
   children,
   footer,
   wide,
+  className,
 }: {
   open: boolean;
   title: string;
@@ -418,7 +422,9 @@ export function Dialog({
   children?: ReactNode;
   /** Actions on the right, below a divider. */
   footer?: ReactNode;
+  /** 64rem instead of 24rem. */
   wide?: boolean;
+  className?: string;
 }) {
   const panel = useRef<HTMLDivElement>(null);
   const titleId = useId();
@@ -465,16 +471,14 @@ export function Dialog({
   return (
     <div className="modal-backdrop">
       <button type="button" className="absolute inset-0" tabIndex={-1} aria-label="Close dialog" onClick={onClose} />
-      <div ref={panel} tabIndex={-1} className={cn("modal-panel outline-none", wide && "is-wide")} role="dialog" aria-modal="true" aria-labelledby={titleId}>
+      <div ref={panel} tabIndex={-1} className={cn("modal-panel outline-none", wide && "is-wide", className)} role="dialog" aria-modal="true" aria-labelledby={titleId}>
         <div className="modal-heading">
-          <div>
-            <h2 id={titleId}>{title}</h2>
-            {description ? <p>{description}</p> : null}
-          </div>
-          <button type="button" className="icon-button" onClick={onClose} aria-label="Close">
-            <X className="size-4" />
-          </button>
+          <h2 id={titleId}>{title}</h2>
+          {description ? <p>{description}</p> : null}
         </div>
+        <button type="button" className="icon-button modal-close" onClick={onClose} aria-label="Close">
+          <X className="size-4" />
+        </button>
         {children ? <div className="modal-body">{children}</div> : null}
         {footer ? <div className="modal-footer">{footer}</div> : null}
       </div>
@@ -482,13 +486,14 @@ export function Dialog({
   );
 }
 
-/** Asks before a destructive action. Cancel has the first focus, so Enter does not delete by accident. */
+/** Asks before an action, destructive unless `danger` is false. Cancel has the first focus, so Enter does not delete by accident. */
 export function ConfirmDialog({
   open,
   title,
   description,
   confirmLabel = "Delete",
   confirmDisabled,
+  danger = true,
   pending,
   error,
   onConfirm,
@@ -500,6 +505,7 @@ export function ConfirmDialog({
   description?: string;
   confirmLabel?: string;
   confirmDisabled?: boolean;
+  danger?: boolean;
   pending?: boolean;
   error?: unknown;
   onConfirm: () => void;
@@ -512,10 +518,11 @@ export function ConfirmDialog({
       title={title}
       description={description}
       onClose={onClose}
+      className="is-confirm"
       footer={
         <>
           <Button type="button" data-autofocus onClick={onClose}>Cancel</Button>
-          <Button type="button" variant="danger" onClick={onConfirm} disabled={pending || confirmDisabled}>
+          <Button type="button" variant={danger ? "danger" : "primary"} onClick={onConfirm} disabled={pending || confirmDisabled}>
             {pending ? <Spinner /> : null}
             {confirmLabel}
           </Button>
@@ -727,13 +734,30 @@ export function LoadMore({
   );
 }
 
-export function Empty({ title, body, action }: { title: string; body: string; action?: ReactNode }) {
+export function Empty({
+  icon: Icon,
+  title,
+  body,
+  action,
+}: {
+  icon?: ComponentType<{ className?: string }>;
+  title: string;
+  body: string;
+  action?: ReactNode;
+}) {
   return (
     <LayerCard>
-      <div className="flex min-h-40 flex-col items-center justify-center px-2 py-8 text-center">
-        <h2 className="text-[0.875rem] font-medium text-[var(--ui-fg)]">{title}</h2>
-        <p className="mx-auto mt-1 max-w-[28rem] text-[0.8125rem] text-[var(--ui-fg-faint)]">{body}</p>
-        {action ? <div className="mt-4">{action}</div> : null}
+      <div className="flex min-h-80 flex-col items-center justify-center gap-4 p-6 text-center text-balance">
+        <div className="flex max-w-sm flex-col items-center gap-2">
+          {Icon ? (
+            <div className="mb-2 flex size-8 items-center justify-center rounded-[10px] bg-[var(--ui-muted)] text-[var(--ui-fg)]" aria-hidden="true">
+              <Icon className="size-5" />
+            </div>
+          ) : null}
+          <h2 className="text-[0.875rem] font-medium tracking-tight text-[var(--ui-fg)]">{title}</h2>
+          <p className="text-[0.875rem] leading-[1.625] text-[var(--ui-fg-faint)]">{body}</p>
+        </div>
+        {action ? <div className="flex flex-col items-center gap-2.5">{action}</div> : null}
       </div>
     </LayerCard>
   );

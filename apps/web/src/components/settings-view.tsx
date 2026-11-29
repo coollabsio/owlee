@@ -1,28 +1,40 @@
 import type { ReactNode } from "react";
-import { Navigate } from "react-router";
-import type { Access } from "@/app/nav";
-import { PageHeader } from "@/components/ui";
+import { Navigate, useLocation } from "react-router";
+import { type Access, account, admin, settings } from "@/app/nav";
 import { useAccess, useMe } from "@/lib/me";
+
+const areas = [settings, account, admin];
 
 /** One settings view. Sends a user without the access to the workspace settings; the server enforces it anyway. */
 export function SettingsView({
   title,
-  description,
   requires,
   children,
 }: {
   title: string;
-  description: string;
   requires?: keyof Access;
   children: ReactNode;
 }) {
   const me = useMe();
   const access = useAccess();
+  const { pathname } = useLocation();
+  const area = areas.find((product) =>
+    product.groups.some((group) => group.links.some((link) => pathname === link.to || pathname.startsWith(`${link.to}/`))),
+  );
   if (requires && me.isPending) return null;
   if (requires && !access[requires]) return <Navigate to="/settings" replace />;
   return (
-    <div className="mx-auto flex w-full max-w-3xl flex-col gap-6">
-      <PageHeader title={title} description={description} />
+    <div className="flex w-full flex-col gap-6">
+      <header className="settings-header">
+        {area ? (
+          <>
+            <area.icon className="size-[15px] shrink-0" aria-hidden="true" />
+            <span className="settings-header-area">{area.label}</span>
+            <span aria-hidden="true">/</span>
+          </>
+        ) : null}
+        <h1>{title}</h1>
+      </header>
       {children}
     </div>
   );

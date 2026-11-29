@@ -60,6 +60,10 @@
   --ui-modal-shadow: 0 24px 64px rgb(0 0 0 / 0.28), 0 4px 16px rgb(0 0 0 / 0.16);
   --ui-depth-color: rgb(0 0 0 / 0.22);
 
+  /* Orbit's focus ring and muted fill */
+  --ui-ring: oklch(70.8% 0 0);
+  --ui-muted: oklch(97% 0 0);
+
   /* Motion */
   --ui-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --ui-ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
@@ -103,6 +107,8 @@
 
   --ui-modal-shadow: 0 24px 64px rgb(0 0 0 / 0.55), 0 4px 16px rgb(0 0 0 / 0.4);
   --ui-depth-color: rgb(255 255 255 / 0.08);
+  --ui-ring: oklch(55.6% 0 0);
+  --ui-muted: oklch(26.9% 0 0);
 }
 
 /* Older color token names, kept as aliases so page classes follow the sheet. */
@@ -188,6 +194,13 @@ h1 {
   input[type="radio"] {
     accent-color: var(--ui-accent);
   }
+
+  /* Fallback ring for focusable elements with no focus style of their own.
+     In the base layer, so component rules and utilities override it. */
+  :focus-visible {
+    outline: 3px solid color-mix(in oklab, var(--ui-ring) 50%, transparent);
+    outline-offset: 0;
+  }
 }
 
 .button {
@@ -198,11 +211,11 @@ h1 {
   align-items: center;
   justify-content: center;
   gap: 0.375rem;
-  border-radius: 6px;
+  border-radius: 10px;
   border: 1px solid rgb(0 0 0 / 9%);
   background: #ffffff;
   padding: 0 0.625rem;
-  font-size: 0.8125rem;
+  font-size: 0.875rem;
   font-weight: 500;
   line-height: 1;
   color: var(--ui-fg);
@@ -218,14 +231,35 @@ h1 {
 }
 
 .dark .button {
-  border-color: rgb(255 255 255 / 8%);
-  background: rgb(255 255 255 / 6%);
+  border-color: rgb(255 255 255 / 15%);
+  background: rgb(255 255 255 / 4.5%);
 }
-
 
 .button:not(:disabled):hover {
   transform: translateY(-1px);
   box-shadow: 0 3px 0 var(--button-depth-color);
+}
+
+.button:where(:not(.button-highlighted, .button-error, :disabled)):hover {
+  background: var(--ui-muted);
+}
+
+.dark .button:where(:not(.button-highlighted, .button-error, :disabled)):hover {
+  background: rgb(255 255 255 / 7.5%);
+}
+
+.button.is-sm {
+  height: 1.75rem;
+  min-height: 1.75rem;
+  gap: 0.25rem;
+  border-radius: 8px;
+  padding: 0 0.625rem;
+  font-size: 0.8rem;
+}
+
+.button.is-sm svg {
+  width: 0.875rem;
+  height: 0.875rem;
 }
 
 
@@ -239,7 +273,8 @@ h1 {
 }
 
 .button:not(:disabled):focus-visible {
-  box-shadow: 0 2px 0 var(--button-depth-color), 0 0 0 1px var(--ui-accent);
+  border-color: var(--ui-ring);
+  box-shadow: 0 2px 0 var(--button-depth-color), 0 0 0 3px color-mix(in oklab, var(--ui-ring) 50%, transparent);
 }
 
 .button:disabled {
@@ -251,38 +286,50 @@ h1 {
 
 .button-highlighted,
 .dark .button-highlighted {
-  border-color: var(--ui-accent-bottom);
-  background: linear-gradient(to bottom, var(--ui-accent-top), var(--ui-accent-bottom));
+  border-color: transparent;
+  background: var(--ui-accent);
   color: var(--ui-accent-fg);
 }
 
 .button-highlighted:not(:disabled) {
-  --button-depth-color: var(--ui-accent-edge);
+  --button-depth-color: color-mix(in oklch, var(--ui-accent), black 25%);
 }
 
+.button-highlighted:not(:disabled):hover {
+  background: color-mix(in oklab, var(--ui-accent) 80%, transparent);
+}
 
-.button-error {
+/* Destructive is tinted, never solid (Orbit). */
+.button-error,
+.dark .button-error {
+  border-color: transparent;
+  background: color-mix(in oklab, var(--ui-error) 10%, transparent);
   color: var(--ui-error);
 }
 
+.dark .button-error {
+  background: color-mix(in oklab, var(--ui-error) 20%, transparent);
+}
 
-
-
-.button-error:not(:disabled):focus-visible {
-  box-shadow: 0 2px 0 var(--button-depth-color), 0 0 0 1px var(--ui-error);
+.button-error:not(:disabled) {
+  --button-depth-color: color-mix(in oklch, var(--ui-error) 40%, transparent);
 }
 
 .button-error:not(:disabled):hover {
-  border-color: #dc2626;
-  background: #dc2626;
-  color: white;
-  --button-depth-color: #991b1b;
+  background: color-mix(in oklab, var(--ui-error) 20%, transparent);
 }
 
 .dark .button-error:not(:disabled):hover {
-  border-color: #dc2626;
-  background: #b91c1c;
-  color: white;
+  background: color-mix(in oklab, var(--ui-error) 30%, transparent);
+}
+
+.button-error:not(:disabled):focus-visible {
+  border-color: color-mix(in oklab, var(--ui-error) 40%, transparent);
+  box-shadow: 0 2px 0 var(--button-depth-color), 0 0 0 3px color-mix(in oklab, var(--ui-error) 20%, transparent);
+}
+
+.dark .button-error:not(:disabled):focus-visible {
+  box-shadow: 0 2px 0 var(--button-depth-color), 0 0 0 3px color-mix(in oklab, var(--ui-error) 40%, transparent);
 }
 
 .button svg {
@@ -297,11 +344,13 @@ h1 {
   height: 2rem;
   align-items: center;
   justify-content: center;
-  border-radius: 0.375rem;
+  border-radius: 8px;
   border: 0;
   background: transparent;
   color: var(--color-fg-faint);
   cursor: pointer;
+  transition: color 120ms, background-color 120ms, box-shadow 120ms, transform 80ms;
+  transition-timing-function: var(--ui-ease-out);
 }
 
 .icon-button:hover {
@@ -309,35 +358,68 @@ h1 {
   color: var(--ui-fg);
 }
 
+.icon-button:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--ui-ring) 50%, transparent);
+}
+
+.icon-button:not(:disabled, [aria-haspopup]):active {
+  transform: translateY(1px);
+}
+
 
 .input {
   display: block;
   height: 2rem;
   width: 100%;
-  border-radius: 8px;
+  border-radius: 10px;
   border: 1px solid var(--ui-control-border);
-  background: var(--ui-control-bg);
-  padding: 0 0.75rem;
+  background: transparent;
+  padding: 0 0.625rem;
   font-size: 0.875rem;
   color: var(--ui-fg);
   box-shadow: none;
   outline: none;
-  transition: border-color 120ms var(--ui-ease-out), box-shadow 120ms var(--ui-ease-out);
+  transition: border-color 120ms var(--ui-ease-out), box-shadow 120ms var(--ui-ease-out), background-color 120ms var(--ui-ease-out);
 }
 
+.dark .input {
+  border-color: rgb(255 255 255 / 15%);
+  background: rgb(255 255 255 / 4.5%);
+}
 
 .input::placeholder {
   color: var(--ui-fg-faint);
 }
 
+.input:focus-visible,
+.dark .input:focus-visible {
+  border-color: var(--ui-ring);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--ui-ring) 50%, transparent);
+}
 
-.input:focus-visible {
-  border-color: var(--ui-accent);
+/* A Field with an error marks its control through data-invalid. */
+.input[aria-invalid="true"],
+[data-invalid] .input {
+  border-color: var(--ui-error);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--ui-error) 20%, transparent);
+}
+
+.dark .input[aria-invalid="true"],
+.dark [data-invalid] .input {
+  border-color: color-mix(in oklab, var(--ui-error) 50%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--ui-error) 40%, transparent);
+}
+
+.input:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
 }
 
 textarea.input {
   height: auto;
-  min-height: 5rem;
+  min-height: 4rem;
+  field-sizing: content;
   padding-top: 0.5rem;
   padding-bottom: 0.5rem;
   line-height: 1.25rem;
@@ -394,70 +476,116 @@ textarea.input {
   color: var(--ui-fg-faint);
 }
 
-/* Card shell from beacons (ShadowArcanist/beacons BreakdownCard): a soft outer
-   card with a small title row, and the content in an inset "well". */
+/* Orbit's SettingsCard: a title strip on the card color, and the content
+   below a hairline on the page color. */
 .layer-card {
   display: flex;
   width: 100%;
+  min-width: 0;
   flex-direction: column;
   overflow: visible;
-  border: 1px solid var(--ui-card-border);
-  border-radius: 12px;
-  padding: 0.375rem;
+  border-radius: 10px;
   background: var(--ui-card-bg);
-  box-shadow: var(--ui-card-shadow);
+  box-shadow: 0 0 0 1px var(--ui-card-border);
 }
 
-/* Coolify dark: a top-level card is a near-canvas shade and its well is the
-   panel color, one step lighter. A nested card keeps the translucent tints. */
-.dark :is(.layer-card, .auth-card):not(.layer-card *) {
+/* Coolify dark: a top-level card is a near-canvas shade and its body is the
+   panel color, one step lighter. */
+.dark .auth-card:not(.layer-card *) {
   background: color-mix(in srgb, var(--ui-panel) 66%, black);
   box-shadow: none;
 }
 
-.dark :is(.layer-card, .auth-card):not(.layer-card *) > :is(.layer-card-body, .auth-card-body) {
+.dark .auth-card:not(.layer-card *) > .auth-card-body {
   background: var(--ui-panel);
   box-shadow: none;
 }
 
 .layer-card > header {
   display: flex;
+  min-height: 3rem;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 1rem;
-  padding: 0.25rem 0.5rem 0.625rem;
+  gap: 0.5rem;
+  padding: 0.5rem 0.5rem 0.5rem 1rem;
 }
 
 .layer-card > header h2,
 .layer-card > header h3 {
   margin: 0;
-  font-size: 0.8125rem;
-  font-weight: 600;
+  font-size: 0.875rem;
+  font-weight: 500;
   line-height: 1.25rem;
-  color: var(--ui-fg-dim);
+  color: var(--ui-fg);
 }
-
 
 .layer-card > header p {
   margin: 0.125rem 0 0;
-  font-size: 0.6875rem;
+  font-size: 0.75rem;
   line-height: 1rem;
   color: var(--ui-fg-faint);
 }
 
 .layer-card-body {
   position: relative;
-  border: 1px solid var(--ui-well-border);
-  border-radius: 8px;
-  background: var(--ui-well-bg);
-  box-shadow: var(--ui-well-shadow);
+  min-width: 0;
+  border-top: 1px solid var(--ui-card-border);
+  border-radius: 0 0 10px 10px;
+  background: var(--ui-canvas);
   padding: 1rem;
+}
+
+.layer-card-body:first-child {
+  border-top: 0;
+  border-radius: 10px;
 }
 
 .layer-card-body.is-flush {
   padding: 0;
   overflow: hidden;
+}
+
+.layer-card.is-danger {
+  box-shadow: 0 0 0 1px var(--ui-error);
+}
+
+.layer-card.is-danger > header h2 {
+  color: var(--ui-error);
+}
+
+.layer-card.is-danger > .layer-card-body {
+  background: transparent;
+}
+
+/* Orbit's settings pane header: the area, then the page as the h1. */
+.settings-header {
+  display: flex;
+  min-height: 3rem;
+  align-items: center;
+  gap: 7px;
+  border-bottom: 1px solid var(--ui-divider);
+  color: var(--ui-fg-faint);
+}
+
+.settings-header-area {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+.settings-header h1 {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  line-height: 1.25rem;
+  letter-spacing: normal;
+  color: var(--ui-fg);
 }
 
 .cool-table {
@@ -597,16 +725,18 @@ textarea.input {
   min-width: 0;
   align-items: center;
   gap: 0.625rem;
-  border-radius: 0.375rem;
+  border-radius: 0.5rem;
   padding: 0 0.625rem 0 0.25rem;
   font-size: 0.8125rem;
   font-weight: 500;
   color: var(--color-nav-text);
   background: transparent;
   text-align: left;
+  transition: color 120ms, background-color 120ms;
 }
 
 .menu-item:hover,
+.menu-item:focus-visible,
 .menu-item.menu-item-active {
   background: transparent;
   color: var(--color-nav-active);
@@ -614,6 +744,10 @@ textarea.input {
 
 .menu-item:focus-visible {
   outline: none;
+}
+
+.menu-item.menu-back:focus-visible {
+  outline: 1px solid var(--ui-accent);
 }
 
 .menu-item-label {
@@ -641,7 +775,7 @@ html:not([data-nav-items="flat"]) .menu-item-icon:not(.sidebar-search-icon) {
   flex-shrink: 0;
   padding: 0.375rem;
   border: 1px solid rgb(0 0 0 / 9%);
-  border-radius: 8px;
+  border-radius: 10px;
   background: #fafafa;
   opacity: 1;
   color: inherit;
@@ -675,6 +809,20 @@ html.dark:not([data-nav-items="flat"]) .menu-item:hover .menu-item-icon:not(.sid
   color: #fff;
 }
 
+/* Admin is the install, not a workspace product: a neutral tile unless it is
+   the current page. */
+html.dark:not([data-nav-items="flat"]) .menu-item.menu-item-neutral:not(.menu-item-active) .menu-item-icon {
+  border-color: rgb(255 255 255 / 0.07);
+  background: rgb(255 255 255 / 0.03);
+  color: oklch(0.72 0 0);
+}
+
+html.dark:not([data-nav-items="flat"]) .menu-item.menu-item-neutral:not(.menu-item-active):hover .menu-item-icon {
+  border-color: rgb(255 255 255 / 0.14);
+  background: rgb(255 255 255 / 0.06);
+  color: #fff;
+}
+
 /* Listed after the hover rules so the active tile wins. Light: a white tile
    with an accent glyph and edge. Dark: the accent gradient tile. No glow:
    the row clips it. */
@@ -689,7 +837,7 @@ html:not([data-nav-items="flat"]) .menu-item.menu-item-active:hover .menu-item-i
 html.dark:not([data-nav-items="flat"]) .menu-item.menu-item-active .menu-item-icon:not(.sidebar-search-icon),
 html.dark:not([data-nav-items="flat"]) .menu-item.menu-item-active:hover .menu-item-icon:not(.sidebar-search-icon) {
   color: #fff;
-  border-color: #5b8dff;
+  border-color: color-mix(in oklab, var(--ui-accent), white 25%);
   background: linear-gradient(180deg, var(--ui-accent-top), var(--ui-accent-bottom));
   --button-depth-color: var(--ui-accent-edge);
 }
@@ -703,6 +851,7 @@ html.dark:not([data-nav-items="flat"]) .menu-item.menu-item-active:hover .menu-i
   padding: 0.25rem 0.625rem 0.25rem;
   font-size: 0.6875rem;
   font-weight: 500;
+  line-height: 1rem;
   color: var(--color-nav-muted);
   user-select: none;
 }
@@ -712,22 +861,11 @@ html.dark:not([data-nav-items="flat"]) .menu-item.menu-item-active:hover .menu-i
   font-size: 0.6562rem;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: color-mix(in oklab, var(--ui-sidebar-tint) 55%, transparent);
 }
 
-/* App chrome. Light: the sidebar is the canvas and the top bar is white.
-   Dark: the top bar is the canvas; the sidebar and logo cell are a flat
-   neutral one step above it, with a faint neutral right edge. Only the
-   current item's tile uses the accent. */
-.app-topbar {
-  background: var(--ui-panel);
-  transition: background-color 150ms;
-}
-
-.dark .app-topbar {
-  background: var(--ui-canvas);
-}
-
+/* App chrome. The sidebar runs the full height, as in Orbit: the scope
+   switcher heads it, the account menu ends it. Only the current item's
+   tile uses the accent. */
 .app-sidebar,
 .app-drawer {
   --color-nav-text: oklch(43.86% 0 0);
@@ -742,31 +880,14 @@ html.dark:not([data-nav-items="flat"]) .menu-item.menu-item-active:hover .menu-i
   --color-nav-active: oklch(96.12% 0 0);
 }
 
-.app-sidebar,
-.app-logo-cell {
+.app-sidebar {
   border-right: 1px solid var(--ui-chrome-border);
   background: var(--ui-canvas);
 }
 
-/* The nav wash starts at 9% and fades out; the logo cell has a flat 9%
-   wash, so the two read as one surface. */
 .dark .app-sidebar {
   border-right-color: var(--ui-sidebar-border);
   background: linear-gradient(180deg, var(--ui-sidebar-wash), transparent 520px), var(--ui-sidebar);
-}
-
-.dark .app-logo-cell {
-  border-right-color: var(--ui-sidebar-border);
-  background: linear-gradient(var(--ui-sidebar-wash), var(--ui-sidebar-wash)), var(--ui-sidebar);
-}
-
-/* Collapsed: a bottom border lines the cell up with the top bar edge. */
-.app-logo-cell.is-collapsed {
-  border-bottom: 1px solid var(--ui-chrome-border);
-}
-
-.dark .app-logo-cell.is-collapsed {
-  border-bottom-color: var(--ui-sidebar-border);
 }
 
 /* Mobile top bar (below 1024px): translucent panel, small blur, faint edge. */
@@ -809,24 +930,6 @@ html.dark:not([data-nav-items="flat"]) .menu-item.menu-item-active:hover .menu-i
 .dark .app-drawer {
   border-left-color: var(--ui-sidebar-border);
   background: linear-gradient(180deg, var(--ui-sidebar-wash), transparent 520px), var(--ui-sidebar);
-}
-
-.app-drawer-brand,
-.app-drawer-footer {
-  border-color: var(--ui-chrome-border);
-}
-
-.dark .app-drawer-brand,
-.dark .app-drawer-footer {
-  border-color: var(--ui-sidebar-border);
-}
-
-.app-drawer-brand {
-  border-bottom-width: 1px;
-}
-
-.app-drawer-footer {
-  border-top-width: 1px;
 }
 
 .auth-shell {
@@ -918,65 +1021,96 @@ html.dark:not([data-nav-items="flat"]) .menu-item.menu-item-active:hover .menu-i
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgb(0 0 0 / 0.55);
+  background: rgb(0 0 0 / 0.1);
   padding: 1rem;
+  animation: modal-backdrop-in 150ms ease-out;
 }
 
-@media (min-width: 640px) {
+@supports (backdrop-filter: blur(4px)) {
   .modal-backdrop {
-    padding: 1.5rem;
+    backdrop-filter: blur(4px);
   }
 }
 
+@keyframes modal-backdrop-in {
+  from { opacity: 0; }
+}
+
+/* Orbit's dialog: one surface with a hairline ring, no drop shadow. */
 .modal-panel {
   position: relative;
   z-index: 1;
+  display: flex;
   max-height: 100%;
   width: 100%;
+  flex-direction: column;
+  gap: 1rem;
   overflow: auto;
-  border: 1px solid var(--ui-card-border);
-  border-radius: 10px;
-  padding: 0.375rem;
+  overscroll-behavior: contain;
+  border-radius: 14px;
+  padding: 1rem;
   background: var(--ui-panel);
-  box-shadow: var(--ui-modal-shadow);
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--ui-fg) 10%, transparent);
+  font-size: 0.875rem;
+  animation: modal-panel-in 200ms ease-out;
+}
+
+@keyframes modal-panel-in {
+  from {
+    opacity: 0;
+    transform: scale(0.95);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .modal-backdrop,
+  .modal-panel {
+    animation: none;
+  }
 }
 
 @media (min-width: 640px) {
   .modal-panel {
+    max-width: 24rem;
+  }
+
+  /* Forms that lay fields out in columns keep the room they had. */
+  .modal-panel:not(.is-wide):has(.modal-body [class*="grid-cols-"]) {
     max-width: 32rem;
   }
 }
 
 .modal-heading {
   display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 1rem;
-  padding: 0.25rem 0.5rem 0.625rem;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding-right: 1.5rem;
 }
 
 .modal-heading h2 {
   margin: 0;
-  font-size: 0.8125rem;
-  font-weight: 600;
-  line-height: 1.25rem;
-  color: var(--ui-fg-dim);
+  font-size: 1rem;
+  font-weight: 500;
+  line-height: 1;
+  color: var(--ui-fg);
 }
 
-
 .modal-heading p {
-  margin: 0.125rem 0 0;
-  font-size: 0.6875rem;
-  line-height: 1rem;
+  margin: 0;
+  font-size: 0.875rem;
   color: var(--ui-fg-faint);
 }
 
+.icon-button.modal-close {
+  position: absolute;
+  top: 0.5rem;
+  right: 0.5rem;
+  width: 1.75rem;
+  height: 1.75rem;
+}
+
 .modal-body {
-  border: 1px solid var(--ui-well-border);
-  border-radius: 8px;
-  background: var(--ui-well-bg);
-  box-shadow: var(--ui-well-shadow);
-  padding: 1rem;
+  min-width: 0;
 }
 
 .check-row {
@@ -1021,6 +1155,16 @@ html.dark:not([data-nav-items="flat"]) .menu-item.menu-item-active:hover .menu-i
 .dark .profile-avatar {
   background: rgb(255 255 255 / 0.1);
   color: var(--ui-fg);
+}
+
+/* Orbit's user tint: the hue on the muted surface, the initials toward the text color. */
+.profile-avatar.is-tinted {
+  background: color-mix(in oklch, var(--avatar-color) 26%, oklch(92.2% 0 0));
+  color: color-mix(in oklch, var(--avatar-color) 60%, var(--ui-fg));
+}
+
+.dark .profile-avatar.is-tinted {
+  background: color-mix(in oklch, var(--avatar-color) 26%, oklch(26.9% 0 0));
 }
 
 /* Dark account button in the sidebar: the brand tint (Orbit, Coolify). */
@@ -1170,7 +1314,7 @@ html.dark:not([data-nav-items="flat"]) .menu-item.menu-item-active:hover .menu-i
   justify-content: space-between;
   gap: 0.5rem;
   border: 0;
-  border-radius: 6px;
+  border-radius: 8px;
   background: transparent;
   padding: 0.375rem 0.5rem;
   font-size: 0.875rem;
@@ -1186,16 +1330,31 @@ html.dark:not([data-nav-items="flat"]) .menu-item.menu-item-active:hover .menu-i
   position: fixed;
   z-index: 200;
   display: flex;
-  min-width: 13rem;
+  min-width: 9rem;
   max-height: 16rem;
   flex-direction: column;
   gap: 1px;
   overflow-y: auto;
   padding: 0.25rem;
-  border: 1px solid var(--ui-menu-border);
+  border: 1px solid color-mix(in oklab, var(--ui-fg) 10%, transparent);
   border-radius: 10px;
-  background: var(--ui-menu-bg);
+  background: var(--ui-panel);
   box-shadow: var(--ui-menu-shadow);
+  transform-origin: top;
+  animation: listbox-in 150ms ease-out;
+}
+
+@keyframes listbox-in {
+  from {
+    opacity: 0;
+    transform: scale(0.95);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .listbox-panel {
+    animation: none;
+  }
 }
 
 .select-trigger {
@@ -1216,7 +1375,7 @@ html.dark:not([data-nav-items="flat"]) .menu-item.menu-item-active:hover .menu-i
 .listbox-option.is-active,
 .listbox-option:hover,
 .listbox-option:focus-visible {
-  background: var(--ui-hover);
+  background: color-mix(in oklab, var(--ui-fg) 10%, transparent);
   outline: none;
 }
 
@@ -1231,23 +1390,6 @@ button.menu-item {
   cursor: pointer;
 }
 
-.menu-chevron {
-  width: 0.75rem;
-  height: 0.75rem;
-  flex-shrink: 0;
-  color: var(--ui-accent);
-}
-
-.dark .menu-chevron {
-  color: var(--ui-fg-faint);
-  opacity: 0;
-  transition: opacity 120ms;
-}
-
-.dark .menu-item:is(:hover, :focus-visible, .menu-item-active) .menu-chevron {
-  opacity: 1;
-}
-
 .menu-back-icon {
   display: flex;
   width: calc(1rem + 0.75rem + 0.125rem);
@@ -1259,7 +1401,7 @@ button.menu-item {
 }
 
 .dark .menu-back-icon {
-  color: var(--ui-fg-dim);
+  color: var(--color-nav-text);
 }
 
 .menu-back-label {
@@ -1285,23 +1427,23 @@ button.menu-item {
 @keyframes nav-swap-forward {
   from {
     opacity: 0;
-    transform: translateX(0.5rem);
+    transform: translateX(1.5rem);
   }
 }
 
 @keyframes nav-swap-back {
   from {
     opacity: 0;
-    transform: translateX(-0.5rem);
+    transform: translateX(-1.5rem);
   }
 }
 
 .nav-swap-forward {
-  animation: nav-swap-forward 150ms ease-out;
+  animation: nav-swap-forward 200ms ease;
 }
 
 .nav-swap-back {
-  animation: nav-swap-back 150ms ease-out;
+  animation: nav-swap-back 200ms ease;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1338,16 +1480,14 @@ button.menu-item {
 
 /* Collapsed rail: keep icons at their expanded position, hide the text. */
 .sidebar-collapsed .menu-item-label,
-.sidebar-collapsed .menu-chevron,
 .sidebar-collapsed .menu-back-label,
 .sidebar-collapsed .profile-trigger-name,
 .sidebar-collapsed .profile-chevron {
   display: none;
 }
 
-/* No divider above the first group: nothing sits above it to separate. */
-.sidebar-collapsed li:first-child > .nav-section,
-.sidebar-collapsed li:has(> .menu-back) + li > .nav-section {
+/* No divider above the first group of the main menu: nothing sits above it. */
+.sidebar-collapsed li:first-child > .nav-section {
   display: none;
 }
 
@@ -1378,14 +1518,24 @@ button.menu-item {
   flex: none;
 }
 
-.sidebar-collapsed .button.profile-trigger,
-.profile-menu.is-compact .button.profile-trigger {
+.sidebar-collapsed .button.profile-trigger {
   width: 2rem;
   justify-content: center;
   padding: 0;
 }
 
-.profile-menu.is-compact :is(.profile-trigger-name, .profile-chevron:not(.profile-menu-panel *)) {
+.profile-menu.is-compact .button.profile-trigger {
+  width: auto;
+  height: 2.25rem;
+  padding: 0 0.5rem;
+}
+
+.profile-menu.is-compact .profile-avatar {
+  width: 1.5rem;
+  height: 1.5rem;
+}
+
+.profile-menu.is-compact .profile-trigger-name {
   display: none;
 }
 
@@ -1397,8 +1547,8 @@ button.menu-item {
   transform-origin: top right;
 }
 
-/* Command palette (Coolify global search): search row, results in an inset
-   well, grouped sections, and a key hint footer. Floating, so opaque. */
+/* Command palette (Orbit's command menu): a filled search box, then the
+   results in an inset well, grouped by kind. Floating, so opaque. */
 .command-palette-root {
   position: fixed;
   inset: 0;
@@ -1413,178 +1563,235 @@ button.menu-item {
   position: absolute;
   inset: 0;
   border: 0;
-  background: rgb(0 0 0 / 50%);
-  backdrop-filter: blur(2px);
+  background: rgb(0 0 0 / 10%);
+  backdrop-filter: blur(4px);
   cursor: default;
+  animation: command-palette-fade 150ms var(--ui-ease-out);
 }
 
 .command-palette {
   position: relative;
   display: flex;
   width: 100%;
-  max-width: 42rem;
+  max-width: 36rem;
+  max-height: min(60vh, 28rem);
   flex-direction: column;
-  border: 1px solid var(--ui-card-border);
+  overflow: hidden;
   border-radius: 12px;
-  padding: 0.375rem;
   background: var(--ui-panel);
-  box-shadow: var(--ui-modal-shadow);
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--ui-fg) 10%, transparent);
   animation: command-palette-in 150ms var(--ui-ease-out);
 }
 
-/* Dark palette: a light brand tint on the shell and the results body. */
+/* Dark palette: the brand tint of the dark shell, on the menu and its well. */
 .dark .command-palette {
-  border-color: rgb(147 180 255 / 0.22);
   background: color-mix(in oklab, var(--ui-accent) 10%, var(--ui-menu-bg));
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--ui-sidebar-tint) 22%, transparent);
 }
 
 .dark .command-palette-body {
-  border-color: rgb(147 180 255 / 0.12);
-  background: color-mix(in oklab, var(--ui-accent) 6%, rgb(0 0 0 / 34%));
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--ui-sidebar-tint) 12%, transparent);
+  background: color-mix(in oklab, color-mix(in oklab, var(--ui-accent) 10%, var(--ui-menu-bg)), white 3%);
 }
 
-.dark .command-palette-search-icon {
-  color: var(--ui-accent-light);
-}
-
-.dark .command-palette-input::placeholder {
-  color: rgb(147 180 255 / 0.55);
+@keyframes command-palette-fade {
+  from { opacity: 0; }
 }
 
 @keyframes command-palette-in {
-  from { opacity: 0; transform: translateY(-6px) scale(0.98); }
+  from { opacity: 0; transform: scale(0.97); }
 }
 
 .command-palette-header {
+  position: relative;
   display: flex;
-  min-height: 2.75rem;
+  flex-shrink: 0;
   align-items: center;
-  gap: 0.625rem;
-  padding: 0 0.5rem 0.375rem 0.625rem;
+  padding: 0.25rem 0.25rem 0;
+}
+
+.command-palette-search-icon {
+  position: absolute;
+  left: 0.75rem;
+  width: 1rem;
+  height: 1rem;
+  opacity: 0.5;
+  pointer-events: none;
 }
 
 .command-palette-input {
   min-width: 0;
   flex: 1;
-  height: 2.5rem;
+  height: 2rem;
   border: 0;
-  background: transparent;
+  border-radius: 10px;
+  background: color-mix(in oklab, var(--ui-hover) 30%, transparent);
+  padding: 0 2.75rem 0 2rem;
   font-size: 0.875rem;
   color: var(--ui-fg);
   outline: none;
+}
+
+.dark .command-palette-input {
+  background: rgb(255 255 255 / 4.5%);
 }
 
 .command-palette-input::placeholder {
   color: var(--ui-fg-faint);
 }
 
+/* Key caps (Orbit's Kbd): borderless on a muted fill. */
 .command-palette-kbd,
-.command-palette-footer kbd {
+.shortcut-keys kbd {
   display: inline-flex;
   height: 1.25rem;
+  min-width: 1.25rem;
   align-items: center;
-  border: 1px solid var(--ui-control-border);
+  justify-content: center;
+  border: 0;
   border-radius: 6px;
-  background: var(--ui-control-bg);
-  padding: 0 0.375rem;
+  background: color-mix(in oklab, var(--ui-fg) 4%, transparent);
+  padding: 0 0.25rem;
   font-family: inherit;
   font-size: 0.6875rem;
   font-weight: 500;
   color: var(--ui-fg-faint);
 }
 
+.dark :is(.command-palette-kbd, .shortcut-keys kbd) {
+  background: color-mix(in oklab, var(--ui-fg) 8%, transparent);
+}
+
+.command-palette-kbd {
+  position: absolute;
+  right: 0.75rem;
+  padding: 0 0.375rem;
+  pointer-events: none;
+}
+
+.shortcut-keys {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.125rem;
+}
+
 .command-palette-body {
-  max-height: min(60vh, 28rem);
+  min-height: 0;
+  flex: 1;
   overflow-y: auto;
-  border: 1px solid var(--ui-well-border);
-  border-radius: 8px;
-  background: var(--ui-well-bg);
-  box-shadow: var(--ui-well-shadow);
+  margin: 0.25rem 0.375rem 0.375rem;
+  border-radius: 10px;
+  background: var(--ui-panel);
+  box-shadow: 0 0 0 1px var(--ui-card-border);
   padding: 0.25rem;
   scrollbar-width: thin;
 }
 
 .command-palette-group-label {
-  padding: 0.5rem 0.5rem 0.25rem;
-  font-size: 0.6875rem;
+  padding: 0.375rem 0.5rem;
+  font-size: 0.75rem;
   font-weight: 500;
   color: var(--ui-fg-faint);
 }
 
-.command-palette-group-label.has-divider {
-  margin-top: 0.25rem;
-  border-top: 1px solid var(--ui-divider);
-}
-
 .command-palette-item {
-  position: relative;
   display: flex;
   width: 100%;
-  min-height: 2.5rem;
+  height: 2.5rem;
   align-items: center;
   gap: 0.625rem;
   border: 0;
-  border-radius: 6px;
+  border-radius: 10px;
   background: transparent;
-  padding: 0.375rem 0.5rem;
+  padding: 0 0.625rem;
   text-align: left;
-  color: inherit;
+  font-size: 0.8125rem;
+  color: var(--ui-fg);
   cursor: pointer;
 }
 
 .command-palette-item.is-active {
-  background: color-mix(in oklab, var(--ui-accent) 12%, transparent);
+  background: color-mix(in oklab, var(--ui-fg) 4%, transparent);
 }
 
 .dark .command-palette-item.is-active {
-  background: color-mix(in oklab, var(--ui-accent) 22%, transparent);
+  background: color-mix(in oklab, var(--ui-sidebar-tint) 10%, transparent);
 }
 
-.command-palette-item.is-active::before {
-  position: absolute;
-  top: 0.375rem;
-  bottom: 0.375rem;
-  left: 0;
-  width: 0.125rem;
-  border-radius: 999px;
-  background: var(--ui-accent);
-  content: "";
+.command-palette-item-icon {
+  width: 1rem;
+  height: 1rem;
+  flex-shrink: 0;
+  color: color-mix(in oklab, var(--ui-fg-faint) 70%, transparent);
 }
 
 .command-palette-item-name {
-  display: block;
+  min-width: 0;
+  flex: 1;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 0.8125rem;
-  font-weight: 500;
-  line-height: 1.25rem;
-  color: var(--ui-fg);
 }
 
 .command-palette-item-meta {
-  display: block;
+  max-width: 35%;
+  flex-shrink: 0;
+  margin-left: auto;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 0.6875rem;
-  line-height: 1rem;
+  color: color-mix(in oklab, var(--ui-fg-faint) 70%, transparent);
+}
+
+.command-palette-item.is-active :is(.command-palette-item-icon, .command-palette-item-meta) {
+  color: var(--ui-fg);
+}
+
+.command-palette-empty {
+  padding: 1.5rem;
+  font-size: 0.8125rem;
   color: var(--ui-fg-faint);
 }
 
-.command-palette-footer {
+/* Keyboard shortcuts dialog (Orbit's help): a filter, then the bindings by group. */
+.shortcut-help-search {
+  height: 1.75rem;
+  margin-bottom: 1rem;
+}
+
+.shortcut-help-empty {
+  padding: 2.5rem 0;
+  text-align: center;
+  font-size: 0.8125rem;
+  color: var(--ui-fg-faint);
+}
+
+.shortcut-help-group + .shortcut-help-group {
+  margin-top: 1.25rem;
+}
+
+.shortcut-help-group h3 {
+  margin-bottom: 0.25rem;
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--ui-fg-faint);
+}
+
+.shortcut-help-group li {
   display: flex;
-  flex-wrap: wrap;
+  min-height: 2rem;
+  align-items: center;
+  justify-content: space-between;
   gap: 1rem;
-  padding: 0.5rem 0.5rem 0.125rem;
-  font-size: 0.6875rem;
-  color: var(--ui-fg-faint);
+  font-size: 0.8125rem;
 }
 
-.command-palette-footer span {
-  display: inline-flex;
+.shortcut-help-keys {
+  display: flex;
+  flex-shrink: 0;
   align-items: center;
-  gap: 0.25rem;
+  gap: 0.375rem;
 }
 
 /* Sidebar search trigger (Coolify: a filled 32px row with a bare 16px icon
@@ -1666,6 +1873,7 @@ html:not([data-nav-items="flat"]) .sidebar-collapsed .sidebar-search .menu-item-
   box-sizing: content-box;
   padding: 0.375rem;
   border: 1px solid rgb(0 0 0 / 9%);
+  border-radius: 10px;
   background: #fafafa;
   box-shadow: 0 2px 0 var(--button-depth-color);
   opacity: 1;
@@ -1690,27 +1898,37 @@ html.dark:not([data-nav-items="flat"]) .sidebar-collapsed .sidebar-search:hover 
   color: #fff;
 }
 
-/* Collapsed rail tooltip (Coolify: fixed, right of the hovered row). */
+/* Collapsed rail tooltip: fixed, right of the hovered or focused row, in the
+   popover colours (Orbit). */
 .sidebar-tooltip {
   position: fixed;
   z-index: 10000;
   transform: translateY(-50%);
-  border: 1px solid #404040;
+  border: 1px solid var(--ui-card-border);
   border-radius: 8px;
-  background: #171717;
-  padding: 0.25rem 0.5rem;
+  background: var(--ui-panel);
+  padding: 0.375rem 0.75rem;
   font-size: 0.75rem;
   font-weight: 500;
   line-height: 1rem;
-  color: #fff;
+  color: var(--ui-fg);
   white-space: nowrap;
   pointer-events: none;
   box-shadow: var(--ui-menu-shadow);
+  animation: sidebar-tooltip-in 100ms ease-out;
 }
 
-.dark .sidebar-tooltip {
-  border-color: rgb(255 255 255 / 0.1);
-  background: oklch(25.2% 0 0);
+@keyframes sidebar-tooltip-in {
+  from {
+    opacity: 0;
+    transform: translateY(-50%) scale(0.95);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sidebar-tooltip {
+    animation: none;
+  }
 }
 
 /* ------------------------------------------------------------------------
@@ -1761,15 +1979,21 @@ html[data-nav-items="flat"] .menu-item-active .menu-item-icon {
   opacity: 1;
 }
 
+html[data-nav-items="flat"] .menu-back {
+  height: 2rem;
+  padding-left: 0.625rem;
+}
+
+/* As wide as the flat icon, so the chevron lines up with the icons below. */
 html[data-nav-items="flat"] .menu-back-icon {
-  width: 1rem;
+  width: 1.125rem;
   height: 1rem;
 }
 
 html[data-nav-items="flat"] .sidebar-collapsed .menu-item:not(.sidebar-toggle) {
-  width: 2rem;
+  width: 100%;
   height: 2rem;
-  margin-left: 0.1875rem;
+  margin-left: 0;
   justify-content: center;
   padding: 0;
 }
@@ -1779,14 +2003,13 @@ html[data-page-width="full"] .app-content {
   max-width: none;
 }
 
-/* Navigation style → Floating: the top bar (logo cell) and the sidebar are
-   framed panels on a dotted backdrop. Desktop only. */
+/* Navigation style → Floating: the sidebar is a framed panel on a dotted
+   backdrop. Desktop only. */
 @media (min-width: 1024px) {
   html[data-nav-style="floating"] {
     --floating-gap: 0.5rem;
     --floating-radius: 8px;
     --floating-line: oklch(0% 0 0 / 0.09);
-    --floating-top: calc(3rem + var(--floating-gap) * 2);
   }
 
   html.dark[data-nav-style="floating"] {
@@ -1809,30 +2032,11 @@ html[data-page-width="full"] .app-content {
     margin-left: calc(4rem + var(--floating-gap));
   }
 
-  html[data-nav-style="floating"] :is(.app-topbar, .app-sidebar) {
+  html[data-nav-style="floating"] .app-sidebar {
     overflow: hidden;
     border: 1px solid var(--floating-line);
     border-radius: var(--floating-radius);
-  }
-
-  html[data-nav-style="floating"] .app-topbar {
     top: var(--floating-gap);
-    left: var(--floating-gap);
-    width: 14rem;
-  }
-
-  html[data-nav-style="floating"] .app-shell.is-collapsed .app-topbar {
-    width: 4rem;
-  }
-
-  html[data-nav-style="floating"] .app-logo-cell {
-    width: 100%;
-    border-right: 0;
-    border-bottom: 0;
-  }
-
-  html[data-nav-style="floating"] .app-sidebar {
-    top: var(--floating-top);
     bottom: var(--floating-gap);
     left: var(--floating-gap);
   }
@@ -1924,14 +2128,32 @@ html[data-page-width="full"] .app-content {
   .modal-panel.is-wide {
     max-width: 64rem;
   }
+
+  .modal-panel.is-confirm {
+    max-width: 30rem;
+  }
 }
 
+/* Sticky, so the actions stay in view while a tall dialog scrolls. The
+   muted tint sits over an opaque panel color. */
 .modal-footer {
+  position: sticky;
+  bottom: -1rem;
   display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
+  flex-direction: column-reverse;
   gap: 0.5rem;
-  padding: 0.625rem 0.25rem 0.25rem;
+  margin: 0 -1rem -1rem;
+  padding: 1rem;
+  border-top: 1px solid var(--ui-divider);
+  border-radius: 0 0 14px 14px;
+  background: linear-gradient(color-mix(in oklab, var(--ui-muted) 50%, transparent), color-mix(in oklab, var(--ui-muted) 50%, transparent)), var(--ui-panel);
+}
+
+@media (min-width: 640px) {
+  .modal-footer {
+    flex-direction: row;
+    justify-content: flex-end;
+  }
 }
 
 /* Color theme → Custom. Every surface and text color comes from three
@@ -1962,7 +2184,7 @@ html[data-theme="custom"]:not(.dark) {
   --ui-accent-light: oklch(from var(--theme-accent) clamp(0.3, l, 0.48) min(c, 0.16) h);
 }
 
-html[data-theme="custom"] :is(.app-sidebar, .app-logo-cell, .app-drawer) {
+html[data-theme="custom"] :is(.app-sidebar, .app-drawer) {
   --t-bg: var(--theme-sidebar);
   --t-text: var(--theme-sidebar-text);
   --t-light: var(--theme-sidebar-light);
@@ -1972,7 +2194,7 @@ html[data-theme="custom"] :is(.app-sidebar, .app-logo-cell, .app-drawer) {
 }
 
 html[data-theme="custom"],
-html[data-theme="custom"] :is(.app-sidebar, .app-logo-cell, .app-drawer) {
+html[data-theme="custom"] :is(.app-sidebar, .app-drawer) {
   --ui-canvas: color-mix(in oklab, var(--t-text) calc(var(--t-light) * 3%), var(--t-bg));
   --ui-panel: color-mix(in oklab, var(--t-text) calc((1 - var(--t-light)) * 3%), var(--t-bg));
   --ui-card-bg: color-mix(in oklab, var(--t-text) calc(1% + (1 - var(--t-light)) * 5%), transparent);
@@ -1997,7 +2219,7 @@ html[data-theme="custom"] :is(.app-sidebar, .app-logo-cell, .app-drawer) {
 
 /* Custom sidebar: the flat sidebar color (no brand wash), and tiles, Search,
    and the account button colored from the sidebar text. */
-html[data-theme="custom"] :is(.app-sidebar, .app-logo-cell, .app-drawer) {
+html[data-theme="custom"] :is(.app-sidebar, .app-drawer) {
   border-color: var(--ui-sidebar-border);
   background: var(--theme-sidebar);
 }
@@ -2166,7 +2388,22 @@ html[data-theme="custom"] :is(.app-sidebar, .app-drawer) .profile-menu-divider {
 /* Workspace and project in one flat control: two lines of text, one menu. */
 .scope-switcher {
   flex: none;
-  margin: 0 0 0.5rem;
+  width: 100%;
+}
+
+.scope-switcher.is-topbar {
+  width: auto;
+  min-width: 0;
+  flex: 0 1 auto;
+}
+
+.scope-switcher.is-topbar .scope-trigger {
+  padding: 0.25rem 0.375rem;
+}
+
+.scope-switcher.is-topbar .profile-menu-panel {
+  width: max-content;
+  max-width: calc(100vw - 2rem);
 }
 
 .scope-trigger {
@@ -2311,9 +2548,9 @@ html[data-theme="custom"] :is(.app-sidebar, .app-drawer) .profile-menu-divider {
 .skeleton {
   display: block;
   max-width: 100%;
-  border-radius: 0.25rem;
+  border-radius: 8px;
   background: rgb(0 0 0 / 0.07);
-  animation: skeleton-pulse 1.6s ease-in-out infinite;
+  animation: skeleton-pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
 }
 
 .dark .skeleton {
@@ -2321,7 +2558,7 @@ html[data-theme="custom"] :is(.app-sidebar, .app-drawer) .profile-menu-divider {
 }
 
 @keyframes skeleton-pulse {
-  50% { opacity: 0.45; }
+  50% { opacity: 0.5; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -2470,27 +2707,34 @@ html[data-theme="custom"] :is(.app-sidebar, .app-drawer) .profile-menu-divider {
 .app-tooltip {
   position: fixed;
   z-index: 10000;
-  border: 1px solid #404040;
+  width: max-content;
+  max-width: 20rem;
+  border: 1px solid var(--ui-card-border);
   border-radius: 8px;
-  background: #171717;
-  padding: 0.25rem 0.5rem;
+  background: var(--ui-panel);
+  padding: 0.375rem 0.75rem;
   font-size: 0.75rem;
-  font-weight: 500;
+  font-weight: 400;
   line-height: 1rem;
-  color: #fff;
-  white-space: nowrap;
+  color: var(--ui-fg);
+  overflow-wrap: anywhere;
   pointer-events: none;
   box-shadow: var(--ui-menu-shadow);
-  animation: app-tooltip-in 0.1s ease-out;
+  animation: app-tooltip-in 100ms ease-out;
 }
 
-.dark .app-tooltip {
-  border-color: rgb(255 255 255 / 0.1);
-  background: oklch(25.2% 0 0);
-}
-
+/* `scale`, not `transform`: the inline transform places the tooltip. */
 @keyframes app-tooltip-in {
-  from { opacity: 0; }
+  from {
+    opacity: 0;
+    scale: 0.95;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-tooltip {
+    animation: none;
+  }
 }
 
 /* UI scale (Appearance). Only from 768px up, so phones stay at 100%. */

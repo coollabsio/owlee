@@ -58,7 +58,7 @@ export type Product = {
   groups: NavGroup[];
 };
 
-export const dashboard: NavLinkItem = { to: "/", label: "Dashboard", icon: Home, end: true };
+export const home: NavLinkItem = { to: "/", label: "Home", icon: Home, end: true };
 
 export const products: Product[] = [
   {
@@ -152,7 +152,7 @@ export const settings: Product = {
       links: [{ to: "/settings/privacy", label: "Privacy requests", icon: Data, requires: "editor" }],
     },
     {
-      label: "Developers",
+      label: "Integrations",
       links: [{ to: "/settings/api", label: "API & MCP", icon: Key }],
     },
     {

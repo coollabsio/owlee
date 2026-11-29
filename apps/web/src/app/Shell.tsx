@@ -1,13 +1,14 @@
-import { useQuery } from "@tanstack/react-query";
-import { ChevronLeft, ChevronRight, Search4 as Search, X } from "reicon-react";
-import { useEffect, useState } from "react";
+import { ChevronLeft, Search4 as Search, SidebarLeft, SidebarRight2, X } from "reicon-react";
+import { type SyntheticEvent, useEffect, useState } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
-import { type Access, account, admin, allowed, dashboard, manage, type NavLinkItem, type Product, products, settings } from "@/app/nav";
+import { type Access, account, admin, allowed, home, manage, type NavLinkItem, type Product, products, settings } from "@/app/nav";
 import { CommandPalette, modKeyLabel } from "@/components/command-palette";
+import { ShortcutHelp } from "@/components/shortcut-help";
+import { toggleTheme } from "@/lib/shortcuts";
 import { IconTooltips } from "@/components/icon-tooltips";
 import { ProfileMenu } from "@/components/profile-menu";
 import { ScopeSwitcher } from "@/components/scope-switcher";
-import { api, type Meta, signOut } from "@/lib/api";
+import { signOut } from "@/lib/api";
 import { useAccess, useMe } from "@/lib/me";
 import { cn } from "@/lib/utils";
 
@@ -29,7 +30,6 @@ function ownsPath(pathname: string, link: NavLinkItem, siblings: NavLinkItem[]) 
 function NavItems({
   pathname,
   shown,
-  swap,
   onOpenProduct,
   onBack,
   onNavigate,
@@ -38,18 +38,25 @@ function NavItems({
   access: Access;
   pathname: string;
   shown: Product | null;
-  swap: "" | "forward" | "back";
-  onOpenProduct: (id: string) => void;
+  onOpenProduct: () => void;
   onBack: () => void;
   onNavigate?: () => void;
 }) {
+  // Only a change of the shown area animates, so the first load and moves inside an area stay still.
+  const content = shown?.id ?? "root";
+  const [lastContent, setLastContent] = useState(content);
+  const [enter, setEnter] = useState<"forward" | "back" | null>(null);
+  if (lastContent !== content) {
+    setLastContent(content);
+    setEnter(content === "root" ? "back" : "forward");
+  }
   return (
     <ul
-      key={`${shown?.id ?? "root"}-${swap}`}
+      key={content}
       className={cn(
         "flex flex-1 flex-col gap-0.5",
-        swap === "forward" && "nav-swap-forward",
-        swap === "back" && "nav-swap-back",
+        enter === "forward" && "nav-swap-forward",
+        enter === "back" && "nav-swap-back",
       )}
     >
       {shown ? (
@@ -58,7 +65,7 @@ function NavItems({
             <button
               type="button"
               className="menu-item menu-back"
-              title="Back to the main menu"
+              data-tip="Back to the main menu"
               aria-label="Back to the main menu"
               onClick={onBack}
             >
@@ -70,14 +77,15 @@ function NavItems({
           </li>
           {shown.groups.map((group, index) => (
             <li key={group.label ?? index}>
-              {group.label ? <div className={cn("nav-section", index > 0 && "mt-3")}>{group.label}</div> : null}
+              {group.label ? <div className="nav-section mt-3">{group.label}</div> : null}
               <ul className="flex flex-col gap-0.5">
                 {group.links.filter((link) => allowed(link, access)).map((link) => (
                   <li key={link.to}>
                     <NavLink
                       to={link.to}
                       end={link.end}
-                      title={link.label}
+                      data-tip={link.label}
+                      aria-label={link.label}
                       onClick={onNavigate}
                       className={cn("menu-item", ownsPath(pathname, link, productLinks(shown)) && "menu-item-active")}
                     >
@@ -94,38 +102,40 @@ function NavItems({
         <>
           <li>
             <NavLink
-              to={dashboard.to}
+              to={home.to}
               end
-              title={dashboard.label}
+              data-tip={home.label}
+              aria-label={home.label}
               onClick={onNavigate}
               className={({ isActive }) => cn("menu-item", isActive && "menu-item-active")}
             >
-              <dashboard.icon className="menu-item-icon" />
-              <span className="menu-item-label">{dashboard.label}</span>
+              <home.icon className="menu-item-icon" />
+              <span className="menu-item-label">{home.label}</span>
             </NavLink>
           </li>
-          <li>
-            <div className="nav-section mt-3">Products</div>
-            <ul className="flex flex-col gap-0.5">
-              {products.map((product) => {
-                const active = productLinks(product).some((link) => linkActive(pathname, link));
-                return (
-                  <li key={product.id}>
-                    <button
-                      type="button"
-                      className={cn("menu-item", active && "menu-item-active")}
-                      title={product.label}
-                      onClick={() => onOpenProduct(product.id)}
-                    >
-                      <product.icon className="menu-item-icon" />
-                      <span className="menu-item-label">{product.label}</span>
-                      <ChevronRight className="menu-chevron" aria-hidden="true" />
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-          </li>
+          {products.map((product) => {
+            const links = productLinks(product);
+            const first = links.find((link) => allowed(link, access));
+            if (!first) return null;
+            const active = links.some((link) => linkActive(pathname, link));
+            return (
+              <li key={product.id}>
+                <NavLink
+                  to={first.to}
+                  data-tip={product.label}
+                  aria-label={product.label}
+                  onClick={() => {
+                    onOpenProduct();
+                    onNavigate?.();
+                  }}
+                  className={cn("menu-item", active && "menu-item-active")}
+                >
+                  <product.icon className="menu-item-icon" />
+                  <span className="menu-item-label">{product.label}</span>
+                </NavLink>
+              </li>
+            );
+          })}
           <li>
             <div className="nav-section mt-3">Manage</div>
             <ul className="flex flex-col gap-0.5">
@@ -134,7 +144,8 @@ function NavItems({
                   <NavLink
                     to={link.to}
                     end={link.end}
-                    title={link.label}
+                    data-tip={link.label}
+                    aria-label={link.label}
                     onClick={onNavigate}
                     className={({ isActive }) => cn("menu-item", isActive && "menu-item-active")}
                   >
@@ -147,12 +158,13 @@ function NavItems({
           </li>
           {access.admin ? (
             /* The install, not the workspace: it sits apart at the bottom. */
-            <li className="mt-auto pt-3">
+            <li className="mt-auto">
               <NavLink
                 to="/admin"
-                title={admin.label}
+                data-tip={admin.label}
+                aria-label={admin.label}
                 onClick={onNavigate}
-                className={({ isActive }) => cn("menu-item", isActive && "menu-item-active")}
+                className={({ isActive }) => cn("menu-item menu-item-neutral", isActive && "menu-item-active")}
               >
                 <admin.icon className="menu-item-icon" />
                 <span className="menu-item-label">{admin.label}</span>
@@ -170,57 +182,57 @@ export function Shell() {
   const location = useLocation();
   const me = useMe();
   const access = useAccess();
-  const meta = useQuery({ queryKey: ["meta"], queryFn: () => api<Meta>("/api/meta") });
   const [open, setOpen] = useState(false);
-  const [pinned, setPinned] = useState<string | "root" | null>(null);
-  const [swap, setSwap] = useState<"" | "forward" | "back">("");
+  // Set by Back: the main menu shows until the page moves.
+  const [mainMenu, setMainMenu] = useState(false);
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem("sidebarCollapsed") === "true");
   const [searchOpen, setSearchOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
+  const showShortcuts = () => setHelpOpen(true);
   const [tooltip, setTooltip] = useState<{ text: string; x: number; y: number } | null>(null);
-  const version = meta.data?.version ?? "0.1.0";
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
       const target = event.target as HTMLElement;
       const typing = target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName);
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
-        event.preventDefault();
+      const mod = event.metaKey || event.ctrlKey;
+      const key = event.key.toLowerCase();
+      if (mod && !event.shiftKey && !event.altKey && key === "k") {
+        setHelpOpen(false);
         setSearchOpen((value) => !value);
-      } else if (event.key === "/" && !typing) {
-        event.preventDefault();
+      } else if (mod && !event.shiftKey && !event.altKey && key === ",") {
+        setSearchOpen(false);
+        setHelpOpen(false);
+        navigate("/settings");
+      } else if (mod && event.shiftKey && !event.altKey && key === "l") {
+        toggleTheme();
+      } else if (!mod && !event.altKey && !typing && key === "/") {
         setSearchOpen(true);
-      }
+      } else if (!mod && !event.altKey && !typing && key === "?") {
+        setSearchOpen(false);
+        setHelpOpen(true);
+      } else return;
+      event.preventDefault();
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  }, [navigate]);
   const views = [...products, settings, account, admin];
   const routeProduct = views.find((product) =>
     productLinks(product).some((link) => linkActive(location.pathname, link)),
   );
-  const shownId = pinned === "root" ? null : (pinned ?? routeProduct?.id ?? null);
-  const shown = views.find((product) => product.id === shownId) ?? null;
+  const shown = mainMenu ? null : (routeProduct ?? null);
 
   useEffect(() => {
-    setPinned(null);
+    setMainMenu(false);
   }, [location.pathname]);
-
-  function openProduct(id: string) {
-    setSwap("forward");
-    setPinned(id);
-  }
-
-  function backToProducts() {
-    setSwap("back");
-    setPinned("root");
-  }
 
   const searchButton = (onClick?: () => void) => (
     <div className="sidebar-search-wrap px-1 pb-3">
       <button
         type="button"
         className="menu-item sidebar-search"
-        title="Search"
+        data-tip="Search"
         aria-label={`Search (${modKeyLabel} or /)`}
         onClick={() => {
           onClick?.();
@@ -235,6 +247,16 @@ export function Shell() {
       </button>
     </div>
   );
+
+  /** The collapsed rail names the hovered or focused row, right of it. */
+  function showTooltip(event: SyntheticEvent) {
+    if (!collapsed) return;
+    const row = (event.target as HTMLElement).closest<HTMLElement>(".menu-item");
+    const text = row?.dataset.tip;
+    if (!row || !text) return setTooltip(null);
+    const rect = row.getBoundingClientRect();
+    setTooltip({ text, x: rect.right + 4, y: rect.top + rect.height / 2 });
+  }
 
   function toggleSidebar() {
     setCollapsed((value) => {
@@ -252,9 +274,8 @@ export function Shell() {
     <NavItems
       pathname={location.pathname}
       shown={shown}
-      swap={swap}
-      onOpenProduct={openProduct}
-      onBack={backToProducts}
+      onOpenProduct={() => setMainMenu(false)}
+      onBack={() => setMainMenu(true)}
       onNavigate={onNavigate}
       access={access}
     />
@@ -262,32 +283,15 @@ export function Shell() {
 
   return (
     <div className={cn("app-shell min-h-svh text-[var(--color-fg)]", collapsed && "is-collapsed")}>
-      <header className="app-topbar fixed top-0 left-0 z-40 hidden h-12 items-center lg:flex">
-        <div
-          className={cn(
-            "app-logo-cell flex h-full shrink-0 items-center transition-[width] duration-200",
-            collapsed ? "is-collapsed w-16 justify-center" : "w-56 px-4",
-          )}
-        >
-          {collapsed ? (
-            <NavLink to="/" title="Owlee">
-              <Logo className="size-5" />
-            </NavLink>
-          ) : (
-            <Wordmark version={version} />
-          )}
-        </div>
-      </header>
-
-      <div className="mobile-topbar sticky top-0 z-40 flex items-center justify-between gap-3 px-4 py-3 sm:px-6 lg:hidden">
-        <NavLink to="/" className="flex min-w-0 items-center gap-2.5 text-[0.875rem] font-semibold tracking-tight text-[var(--ui-fg)]">
-          <span className="mobile-logo-tile">
+      <div className="mobile-topbar sticky top-0 z-40 flex items-center justify-between gap-3 px-4 py-2.5 sm:px-6 lg:hidden">
+        <div className="flex min-w-0 flex-1 items-center gap-2.5">
+          <NavLink to="/" className="mobile-logo-tile" aria-label="Home">
             <Logo className="size-[1.125rem]" />
-          </span>
-          <span className="truncate">Owlee</span>
-        </NavLink>
+          </NavLink>
+          <ScopeSwitcher topbar />
+        </div>
         <div className="flex shrink-0 items-center gap-1">
-          <ProfileMenu user={me.data} onLogout={() => void logout()} compact />
+          <ProfileMenu user={me.data} onLogout={logout} compact />
           <button
             type="button"
             className="icon-button mobile-drawer-toggle"
@@ -295,7 +299,7 @@ export function Shell() {
             aria-label="Open menu"
             aria-expanded={open}
           >
-            <SidebarGlyph />
+            <SidebarRight2 className="size-5" />
           </button>
         </div>
       </div>
@@ -304,19 +308,14 @@ export function Shell() {
         <div className="fixed inset-0 z-50 lg:hidden">
           <button className="absolute inset-0 bg-black/50" aria-label="Close menu" onClick={() => setOpen(false)} />
           <div className="app-drawer absolute inset-y-0 right-0 flex w-72 max-w-[85vw] flex-col shadow-[var(--ui-modal-shadow)]">
-            <div className="app-drawer-brand flex h-12 shrink-0 items-center justify-between pr-2 pl-4">
-              <Wordmark version={version} onClick={() => setOpen(false)} />
+            <div className="flex shrink-0 justify-end px-2 pt-2">
               <button type="button" className="icon-button" onClick={() => setOpen(false)} aria-label="Close menu">
                 <X className="size-4" />
               </button>
             </div>
-            <div className="flex-1 overflow-y-auto px-3 py-2">
-              <ScopeSwitcher onNavigate={() => setOpen(false)} />
+            <div className="flex flex-1 flex-col overflow-y-auto px-3 pb-3">
               {searchButton(() => setOpen(false))}
               {nav(() => setOpen(false))}
-            </div>
-            <div className="app-drawer-footer p-3">
-              <ProfileMenu user={me.data} onLogout={() => void logout()} onNavigate={() => setOpen(false)} />
             </div>
           </div>
         </div>
@@ -324,25 +323,20 @@ export function Shell() {
 
       <aside
         className={cn(
-          "app-sidebar fixed top-12 bottom-0 left-0 z-30 hidden flex-col transition-[width] duration-200 lg:flex",
+          "app-sidebar fixed top-0 bottom-0 left-0 z-30 hidden flex-col transition-[width] duration-200 lg:flex",
           collapsed ? "sidebar-collapsed w-16" : "w-56",
         )}
       >
         {/* Outside the scrolling nav, so its menu is not clipped by the overflow. */}
-        <div className="shrink-0 px-3 pt-2">
+        <div className="sidebar-header flex h-14 shrink-0 items-center px-3">
           <ScopeSwitcher />
         </div>
         <nav
           className="flex min-h-0 flex-1 flex-col overflow-y-auto px-3 pb-2"
-          onMouseOver={(event) => {
-            if (!collapsed) return;
-            const row = (event.target as HTMLElement).closest<HTMLElement>(".menu-item");
-            const text = row?.getAttribute("title");
-            if (!row || !text) return setTooltip(null);
-            const rect = row.getBoundingClientRect();
-            setTooltip({ text, x: rect.right + 8, y: rect.top + rect.height / 2 });
-          }}
+          onMouseOver={showTooltip}
+          onFocus={showTooltip}
           onMouseLeave={() => setTooltip(null)}
+          onBlur={() => setTooltip(null)}
         >
           {searchButton()}
           {nav()}
@@ -353,7 +347,7 @@ export function Shell() {
             collapsed && "flex-col",
           )}
         >
-          <ProfileMenu user={me.data} onLogout={() => void logout()} />
+          <ProfileMenu user={me.data} onLogout={logout} />
           <button
             type="button"
             className="menu-item sidebar-toggle"
@@ -362,7 +356,7 @@ export function Shell() {
             aria-expanded={!collapsed}
             onClick={toggleSidebar}
           >
-            <SidebarGlyph />
+            <SidebarLeft className={cn("sidebar-toggle-icon", collapsed && "rotate-180")} aria-hidden="true" />
           </button>
         </div>
       </aside>
@@ -382,7 +376,8 @@ export function Shell() {
           {tooltip.text}
         </div>
       ) : null}
-      <CommandPalette open={searchOpen} onClose={() => setSearchOpen(false)} />
+      <CommandPalette open={searchOpen} onClose={() => setSearchOpen(false)} onShowShortcuts={showShortcuts} />
+      <ShortcutHelp open={helpOpen} onClose={() => setHelpOpen(false)} />
       <IconTooltips />
     </div>
   );
@@ -396,25 +391,5 @@ export function Logo({ className }: { className?: string }) {
       draggable={false}
       className={cn("size-6 shrink-0", className)}
     />
-  );
-}
-
-function Wordmark({ version, onClick }: { version: string; onClick?: () => void }) {
-  return (
-    <span className="flex min-w-0 items-baseline gap-1.5">
-      <NavLink to="/" onClick={onClick} className="text-[0.9375rem] font-semibold tracking-tight text-[var(--ui-fg)]">
-        Owlee
-      </NavLink>
-      <span className="truncate text-[0.6562rem] font-medium text-[var(--ui-fg-faint)]">v{version}</span>
-    </span>
-  );
-}
-
-function SidebarGlyph() {
-  return (
-    <svg className="sidebar-toggle-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-      <rect x="3" y="5" width="18" height="14" rx="4" stroke="currentColor" strokeWidth="1.6" />
-      <path d="M16 9v6" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
-    </svg>
   );
 }

@@ -1,6 +1,7 @@
 import { Activity, ChartLine, Global, Home, TickCircle } from "reicon-react";
 import { useState, type ReactNode } from "react";
-import { Button, CopyButton, Dialog, Input, LayerCard, PageHeader } from "@/components/ui";
+import { SettingsView } from "@/components/settings-view";
+import { Button, CopyButton, Dialog, Input, LayerCard } from "@/components/ui";
 import {
   type Appearance,
   type CustomTheme,
@@ -22,8 +23,7 @@ export function AppearancePage() {
   const [dialogOpen, setDialogOpen] = useState(false);
 
   return (
-    <div className="flex w-full flex-col gap-6">
-      <PageHeader title="Appearance" description="How Owlee looks in this browser." />
+    <SettingsView title="Appearance">
 
       <LayerCard title="Color theme" description="Choose the color scheme used in this browser.">
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -80,13 +80,13 @@ export function AppearancePage() {
         />
       </LayerCard>
 
-      <LayerCard title="Navigation style" description="Choose how the top bar and sidebar sit on the page.">
+      <LayerCard title="Navigation style" description="Choose how the sidebar and the content sit on the page.">
         <ChoiceGrid
           value={appearance.navStyle}
           onChange={(navStyle) => setAppearance({ navStyle })}
           options={[
-            { value: "default", label: "Default", description: "Top bar and sidebar run edge to edge." },
-            { value: "floating", label: "Floating", description: "Framed panels float on a dotted backdrop." },
+            { value: "default", label: "Default", description: "The sidebar and the content run edge to edge." },
+            { value: "floating", label: "Floating", description: "Framed panels float on a dotted backdrop. Only on wide screens." },
           ]}
           preview={(value) => {
             const floating = value === "floating";
@@ -199,7 +199,7 @@ export function AppearancePage() {
       </LayerCard>
 
       {dialogOpen ? <CustomThemeDialog appearance={appearance} onClose={() => setDialogOpen(false)} /> : null}
-    </div>
+    </SettingsView>
   );
 }
 
@@ -364,7 +364,7 @@ function CustomThemeDialog({ appearance, onClose }: { appearance: Appearance; on
             <div className="flex w-2/5 flex-col gap-0.5 p-2.5" style={{ background: colors.sidebar, color: onSidebar }}>
               <div className="mb-2 px-2 text-sm font-semibold">Owlee</div>
               <div className="flex items-center gap-2 rounded-md px-2 py-1.5 opacity-75">
-                <Home className="size-3.5" /> Dashboard
+                <Home className="size-3.5" /> Home
               </div>
               <div
                 className="flex items-center gap-2 rounded-md px-2 py-1.5 font-medium"

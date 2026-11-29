@@ -6,13 +6,14 @@ import { ProjectDot } from "@/components/project";
 import { Button, ErrorText, Input } from "@/components/ui";
 import { createWorkspace } from "@/lib/api";
 import { useMe } from "@/lib/me";
+import { cn } from "@/lib/utils";
 import { selectProject, switchWorkspace, useWorkspace } from "@/lib/workspace";
 
 /**
- * One sidebar control for the current workspace and project, above the search row.
+ * The current workspace and project, at the top of the sidebar and in the phone top bar.
  * The menu lists the projects first (the frequent switch), then the workspaces.
  */
-export function ScopeSwitcher({ onNavigate }: { onNavigate?: () => void }) {
+export function ScopeSwitcher({ onNavigate, topbar = false }: { onNavigate?: () => void; topbar?: boolean }) {
   const navigate = useNavigate();
   const me = useMe();
   const { workspace, projects, project } = useWorkspace();
@@ -53,7 +54,7 @@ export function ScopeSwitcher({ onNavigate }: { onNavigate?: () => void }) {
   }
 
   return (
-    <div className="scope-switcher profile-menu" ref={menu.root}>
+    <div className={cn("scope-switcher profile-menu", topbar && "is-topbar")} ref={menu.root}>
       <button
         type="button"
         className="scope-trigger"

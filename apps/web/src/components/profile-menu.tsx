@@ -1,17 +1,21 @@
-import { ChevronDown, Logout, Profile, Setting2 } from "reicon-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { Brush, ChevronDown, Logout, User as UserIcon } from "reicon-react";
+import { type CSSProperties, useEffect, useId, useRef, useState } from "react";
 import { Link } from "react-router";
 import type { User } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
-function initial(name: string, email: string) {
-  const source = name.trim() || email.trim() || "A";
-  return source.charAt(0).toUpperCase();
+function initials(label: string) {
+  return label
+    .split(" ")
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase() ?? "")
+    .join("");
 }
 
-function roleLabel(user?: User) {
-  if (user?.root) return "Root";
-  return user?.installation_admin ? "Installation admin" : "";
+/** A stable hue per user, as in Orbit, so the avatar tint tells people apart. */
+function userColor(userId: string) {
+  const hue = [...userId].reduce((total, character) => total + character.charCodeAt(0), 0) % 360;
+  return `hsl(${hue} 55% 48%)`;
 }
 
 export function ProfileMenu({
@@ -21,20 +25,41 @@ export function ProfileMenu({
   compact = false,
 }: {
   user?: User;
-  onLogout: () => void;
+  onLogout: () => Promise<void>;
   onNavigate?: () => void;
-  /** Avatar-only trigger with the menu opening down, for the mobile top bar. */
+  /** Avatar and chevron with the menu opening down, for the mobile top bar. */
   compact?: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
+  const [logoutFailed, setLogoutFailed] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const panelId = useId();
   const name = user?.display_name || "Account";
-  const email = user?.email ?? "";
-  const role = roleLabel(user);
+  const avatarStyle = user ? ({ "--avatar-color": userColor(user.id) } as CSSProperties) : undefined;
 
   function close() {
     setOpen(false);
+    setLogoutFailed(false);
+  }
+
+  function go() {
+    close();
+    onNavigate?.();
+  }
+
+  async function logout() {
+    setLoggingOut(true);
+    setLogoutFailed(false);
+    try {
+      await onLogout();
+      close();
+      onNavigate?.();
+    } catch {
+      setLogoutFailed(true);
+    } finally {
+      setLoggingOut(false);
+    }
   }
 
   useEffect(() => {
@@ -66,10 +91,10 @@ export function ProfileMenu({
         aria-haspopup="true"
         aria-expanded={open}
         aria-controls={panelId}
-        onClick={() => setOpen((value) => !value)}
+        onClick={() => (open ? close() : setOpen(true))}
       >
-        <span className="profile-avatar" aria-hidden="true">
-          {initial(name, email)}
+        <span className={cn("profile-avatar", user && "is-tinted")} style={avatarStyle} aria-hidden="true">
+          {initials(user?.display_name || user?.email || "A")}
         </span>
         <span className="profile-trigger-name">{name}</span>
         <ChevronDown className={cn("profile-chevron", open && "is-open")} aria-hidden="true" />
@@ -78,51 +103,33 @@ export function ProfileMenu({
         <div id={panelId} className="profile-menu-panel">
           <div className="profile-menu-identity">
             <div className="profile-menu-name">{name}</div>
-            {email ? <div className="profile-menu-email">{email}</div> : null}
-            {role ? <div className="profile-menu-email">{role}</div> : null}
+            {user?.email ? <div className="profile-menu-email">{user.email}</div> : null}
           </div>
           <div className="profile-menu-divider" />
-          <Link
-            className="listbox-option"
-            to="/profile"
-            onClick={() => {
-              close();
-              onNavigate?.();
-            }}
-          >
+          <Link className="listbox-option" to="/profile" onClick={go}>
             <span className="flex items-center gap-2">
-              <Profile className="size-4 opacity-80" />
-              Profile
+              <UserIcon className="size-4 opacity-80" />
+              Account settings
             </span>
           </Link>
-          <Link
-            className="listbox-option"
-            to="/profile/appearance"
-            onClick={() => {
-              close();
-              onNavigate?.();
-            }}
-          >
+          <Link className="listbox-option" to="/profile/appearance" onClick={go}>
             <span className="flex items-center gap-2">
-              <Setting2 className="size-4 opacity-80" />
+              <Brush className="size-4 opacity-80" />
               Appearance
             </span>
           </Link>
           <div className="profile-menu-divider" />
-          <button
-            type="button"
-            className="listbox-option is-danger"
-            onClick={() => {
-              close();
-              onNavigate?.();
-              onLogout();
-            }}
-          >
+          <button type="button" className="listbox-option is-danger" disabled={loggingOut} onClick={() => void logout()}>
             <span className="flex items-center gap-2">
               <Logout className="size-4 opacity-90" />
-              Log out
+              {loggingOut ? "Logging out…" : "Log out"}
             </span>
           </button>
+          {logoutFailed ? (
+            <p className="px-2 py-1.5 text-xs text-[var(--color-error)]" role="alert">
+              Could not log out. Please try again.
+            </p>
+          ) : null}
         </div>
       ) : null}
     </div>

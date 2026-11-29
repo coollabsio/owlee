@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useId, useState } from "react";
 import { Item, SettingsView } from "@/components/settings-view";
 import { Button, ConfirmDialog, ErrorText, Field, Input, LayerCard, Spinner, StatusBadge } from "@/components/ui";
 import {
@@ -18,7 +18,7 @@ export function ProfilePage() {
   const me = useMe();
   const { workspace } = useWorkspace();
   return (
-    <SettingsView title="Profile" description="The operator signed in to this browser.">
+    <SettingsView title="Profile">
       <LayerCard title="Account">
         <dl className="grid gap-4 sm:grid-cols-2">
           <Item label="Name">{me.data?.display_name ?? "…"}</Item>
@@ -33,7 +33,7 @@ export function ProfilePage() {
 
 export function SecurityPage() {
   return (
-    <SettingsView title="Security" description="How you sign in to Owlee.">
+    <SettingsView title="Security">
       <PasswordCard />
     </SettingsView>
   );
@@ -41,7 +41,7 @@ export function SecurityPage() {
 
 export function SessionsPage() {
   return (
-    <SettingsView title="Sessions" description="Browsers signed in to your account.">
+    <SettingsView title="Sessions">
       <SessionsCard />
     </SettingsView>
   );
@@ -52,12 +52,15 @@ function PasswordCard() {
   const client = useQueryClient();
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
+  const [confirm, setConfirm] = useState("");
   const [fields, setFields] = useState<Record<string, string>>({});
+  const formId = useId();
   const save = useMutation({
     mutationFn: () => changePassword({ current_password: current, new_password: next }),
     onSuccess: () => {
       setCurrent("");
       setNext("");
+      setConfirm("");
       setFields({});
       void client.invalidateQueries({ queryKey: ["auth-sessions"] });
     },
@@ -65,25 +68,38 @@ function PasswordCard() {
   });
   function submit(event: FormEvent) {
     event.preventDefault();
+    if (next !== confirm) {
+      save.reset();
+      setFields({ confirm: "The new password confirmation does not match." });
+      return;
+    }
     setFields({});
     save.mutate();
   }
   return (
-    <LayerCard title="Password" description="Changing it signs out every other device.">
-      <form className="grid gap-3 sm:grid-cols-2" onSubmit={submit}>
-        <Field label="Current password" error={fields.current_password}>
-          <Input type="password" required autoComplete="current-password" value={current} onChange={(event) => setCurrent(event.target.value)} />
-        </Field>
+    <LayerCard
+      title="Password"
+      description="Other devices will be signed out."
+      actions={
+        <Button type="submit" form={formId} disabled={save.isPending}>
+          {save.isPending ? <><Spinner />Saving…</> : "Change password"}
+        </Button>
+      }
+    >
+      <form id={formId} className="grid gap-4 sm:grid-cols-2" onSubmit={submit}>
+        <div className="sm:col-span-2">
+          <Field label="Current password" error={fields.current_password}>
+            <Input type="password" required autoComplete="current-password" value={current} onChange={(event) => setCurrent(event.target.value)} />
+          </Field>
+        </div>
         <Field label="New password" hint="12+ characters" error={fields.new_password}>
           <Input type="password" required autoComplete="new-password" value={next} onChange={(event) => setNext(event.target.value)} />
         </Field>
-        <div className="sm:col-span-2">
-          <Button variant="primary" type="submit" disabled={save.isPending}>
-            {save.isPending ? <><Spinner />Saving…</> : "Change password"}
-          </Button>
-          {save.isSuccess ? <p className="mt-2 text-xs text-[var(--ui-fg-faint)]">Password changed. Other devices are signed out.</p> : null}
-          {Object.keys(fields).length === 0 ? <ErrorText error={save.error} /> : null}
-        </div>
+        <Field label="Confirm new password" error={fields.confirm}>
+          <Input type="password" required autoComplete="new-password" aria-invalid={fields.confirm ? true : undefined} value={confirm} onChange={(event) => setConfirm(event.target.value)} />
+        </Field>
+        {save.isSuccess ? <p className="text-xs text-[var(--ui-fg-faint)] sm:col-span-2">Password changed. Other devices are signed out.</p> : null}
+        {save.error && Object.keys(fields).length === 0 ? <div className="sm:col-span-2"><ErrorText error={save.error} /></div> : null}
       </form>
     </LayerCard>
   );
@@ -92,29 +108,39 @@ function PasswordCard() {
 function SessionsCard() {
   const client = useQueryClient();
   const sessions = useQuery({ queryKey: ["auth-sessions"], queryFn: listSessions });
-  const [revoking, setRevoking] = useState<AuthSession | null>(null);
+  const [revoking, setRevoking] = useState<AuthSession[] | null>(null);
+  const others = (sessions.data ?? []).filter((session) => !session.current);
   const revoke = useMutation({
-    mutationFn: revokeSession,
-    onSuccess: async () => {
-      await client.invalidateQueries({ queryKey: ["auth-sessions"] });
-      setRevoking(null);
+    mutationFn: async (targets: AuthSession[]) => {
+      const results = await Promise.allSettled(targets.map((session) => revokeSession(session.id)));
+      const failed = results.filter((result) => result.status === "rejected").length;
+      if (failed > 0) throw new Error(`${failed} of ${targets.length} sessions could not be revoked.`);
     },
+    onSettled: () => client.invalidateQueries({ queryKey: ["auth-sessions"] }),
+    onSuccess: () => setRevoking(null),
   });
+  const single = revoking?.length === 1 ? revoking[0] : null;
   return (
-    <LayerCard title="Signed-in browsers" description="Sign out a browser you no longer use.">
-      <ErrorText error={sessions.error} />
-      <ul className="divide-y divide-[var(--ui-well-border)]">
+    <LayerCard
+      title="Sessions"
+      description="Devices signed in to your account. Revoking a session signs that device out."
+      actions={others.length > 0 ? <Button type="button" onClick={() => setRevoking(others)}>Sign out all other sessions</Button> : null}
+      flush
+    >
+      {sessions.error ? <div className="px-4 py-3"><ErrorText error={sessions.error} /></div> : null}
+      <ul className="divide-y divide-[var(--ui-divider)]">
         {(sessions.data ?? []).map((session: AuthSession) => (
-          <li key={session.id} className="flex items-center gap-3 py-2.5">
+          <li key={session.id} className="flex items-center gap-3 px-4 py-3">
             <div className="min-w-0 flex-1">
-              <div className="truncate text-[0.8125rem] text-[var(--ui-fg)]">Signed in {formatTime(session.created_at)}</div>
+              <div className="flex items-center gap-2 text-[0.8125rem] font-medium text-[var(--ui-fg)]">
+                <span className="truncate">Signed in {formatTime(session.created_at)}</span>
+                {session.current ? <StatusBadge tone="info">Current</StatusBadge> : null}
+              </div>
               <div className="truncate text-xs text-[var(--ui-fg-faint)]">Last active {timeAgo(session.last_activity_at)}</div>
             </div>
-            {session.current ? (
-              <StatusBadge tone="info">This device</StatusBadge>
-            ) : (
-              <Button type="button" size="sm" onClick={() => setRevoking(session)}>
-                Sign out
+            {session.current ? null : (
+              <Button type="button" variant="ghost" className="w-auto px-2.5 text-[0.8125rem]" onClick={() => setRevoking([session])}>
+                Revoke
               </Button>
             )}
           </li>
@@ -122,12 +148,16 @@ function SessionsCard() {
       </ul>
       <ConfirmDialog
         open={revoking !== null}
-        title="Sign out session?"
-        description={`The browser signed in ${revoking ? formatTime(revoking.created_at) : ""} is signed out and has to sign in again.`}
-        confirmLabel="Sign out"
+        title={single ? "Revoke session?" : "Sign out all other sessions?"}
+        description={
+          single
+            ? `The device signed in ${formatTime(single.created_at)} is signed out and has to sign in again.`
+            : "Every other device signed in to your account is signed out and has to sign in again."
+        }
+        confirmLabel={single ? "Revoke" : "Sign out"}
         pending={revoke.isPending}
         error={revoke.error}
-        onConfirm={() => revoking && revoke.mutate(revoking.id)}
+        onConfirm={() => revoking && revoke.mutate(revoking)}
         onClose={() => {
           setRevoking(null);
           revoke.reset();

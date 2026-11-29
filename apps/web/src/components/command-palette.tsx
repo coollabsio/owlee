@@ -2,8 +2,9 @@ import { useQuery } from "@tanstack/react-query";
 import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "react-router";
-import { ArrowRight, Search4 as Search } from "reicon-react";
-import { account, admin, allowed, products, settings } from "@/app/nav";
+import { type IconComponent, Search4 as Search, Setting2 } from "reicon-react";
+import { account, admin, allowed, home, type NavLinkItem, products, settings } from "@/app/nav";
+import { ShortcutKeys } from "@/components/shortcut-help";
 import {
   type Agent,
   api,
@@ -16,18 +17,36 @@ import {
   type StatusPage,
 } from "@/lib/api";
 import { useAccess } from "@/lib/me";
+import { isMac, shortcutKeys, toggleTheme } from "@/lib/shortcuts";
 import { useListScope } from "@/lib/workspace";
 import { cn } from "@/lib/utils";
 
-type Item = { group: string; label: string; meta?: string; to: string };
+type Entry = {
+  id: string;
+  title: string;
+  icon: IconComponent;
+  /** Right-aligned hint; a binding's key caps replace it. */
+  meta?: string;
+  keys?: string;
+  /** Where the entry goes; without it, `run` acts in place. */
+  to?: string;
+  run?: () => void;
+};
 
+type Section = { heading: string; entries: Entry[] };
+
+/** Hits per data group while searching, so one kind never crowds out the others. */
 const RESULTS_PER_GROUP = 6;
+/** Navigation rows on the empty palette. */
+const EMPTY_NAVIGATION = 9;
 
-export const modKeyLabel = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘K" : "Ctrl K";
+export const modKeyLabel = isMac ? "⌘K" : "Ctrl K";
 
-/* Global search, after Coolify's command palette: a search row on top and the
-   results in an inset well, grouped by type. Lists share the page query keys. */
-export function CommandPalette({ open, onClose }: { open: boolean; onClose: () => void }) {
+const matches = (entry: Entry, needle: string) => `${entry.title} ${entry.meta ?? ""}`.toLowerCase().includes(needle);
+
+/* Global search, after Orbit's command menu: a filled search box on top and
+   the results in an inset well, grouped by kind. Lists share the page query keys. */
+export function CommandPalette({ open, onClose, onShowShortcuts }: { open: boolean; onClose: () => void; onShowShortcuts: () => void }) {
   const navigate = useNavigate();
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
@@ -49,40 +68,64 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
   const agents = useQuery(scopedList<Agent>("agents", "/api/agents"));
   const access = useAccess();
 
-  const items = useMemo<Item[]>(() => {
-    const pagesNav = [
-      { group: "Go to", label: "Dashboard", to: "/" },
+  const navigation = useMemo<Entry[]>(() => {
+    const go = (link: NavLinkItem, product?: string): Entry => ({
+      id: `nav-${link.to}`,
+      title: `Go to ${link.label}`,
+      icon: link.icon,
+      meta: product,
+      to: link.to,
+    });
+    return [
+      go(home),
       ...[...products, settings, account, admin].flatMap((product) =>
-        product.groups.flatMap((group) =>
-          group.links.filter((link) => allowed(link, access)).map((link) => ({ group: "Go to", label: link.label, meta: product.label, to: link.to })),
-        ),
+        product.groups.flatMap((group) => group.links.filter((link) => allowed(link, access)).map((link) => go(link, product.label))),
       ),
     ];
-    return [
-      ...pagesNav,
-      ...(monitors.data ?? []).map((m) => ({ group: "Monitors", label: m.name, meta: m.url, to: `/monitors/${m.id}` })),
-      ...(pages.data ?? []).map((p) => ({ group: "Status pages", label: p.title, meta: `/status/${p.slug}`, to: `/pages/${p.id}` })),
-      ...(incidents.data ?? []).map((i) => ({ group: "Incidents", label: i.title, meta: i.status, to: `/incidents/${i.id}` })),
-      ...(agents.data ?? []).map((a) => ({ group: "Agents", label: a.name, to: "/agents" })),
-      ...(apps.data ?? []).map((a) => ({ group: "Error apps", label: a.name, meta: a.platform, to: `/errors/apps/${a.id}` })),
-      ...(sites.data ?? []).map((s) => ({ group: "Sites", label: s.name, meta: s.domain, to: `/analytics/${s.id}` })),
-      ...(links.data ?? []).map((l) => ({ group: "Links", label: `/${l.slug}`, meta: l.destination, to: `/links/${l.id}` })),
-    ];
-  }, [access, monitors.data, pages.data, incidents.data, agents.data, apps.data, sites.data, links.data]);
+  }, [access]);
 
-  const results = useMemo(() => {
-    const needle = query.trim().toLowerCase();
-    const matches = needle
-      ? items.filter((item) => `${item.label} ${item.meta ?? ""} ${item.group}`.toLowerCase().includes(needle))
-      : items;
-    const counts = new Map<string, number>();
-    return matches.filter((item) => {
-      if (item.group === "Go to" && !needle) return true;
-      const count = counts.get(item.group) ?? 0;
-      counts.set(item.group, count + 1);
-      return count < RESULTS_PER_GROUP;
+  const general = useMemo<Entry[]>(
+    () => [
+      { id: "theme", title: "Change theme", icon: Setting2, keys: shortcutKeys("Change theme"), run: toggleTheme },
+      { id: "settings", title: "Open settings", icon: Setting2, keys: shortcutKeys("Open settings"), to: "/settings" },
+      { id: "shortcuts", title: "Show keyboard shortcuts", icon: Setting2, keys: shortcutKeys("Show keyboard shortcuts"), run: onShowShortcuts },
+    ],
+    [onShowShortcuts],
+  );
+
+  const data = useMemo<Section[]>(() => {
+    const icons = new Map(navigation.map((entry) => [entry.to, entry.icon]));
+    const icon = (to: string) => icons.get(to) ?? Search;
+    const section = <T,>(heading: string, rows: T[] | undefined, entry: (row: T) => Omit<Entry, "icon">, listPath: string): Section => ({
+      heading,
+      entries: (rows ?? []).map((row) => ({ ...entry(row), icon: icon(listPath) })),
     });
-  }, [items, query]);
+    return [
+      section("Monitors", monitors.data, (m) => ({ id: `monitor-${m.id}`, title: m.name, meta: m.url, to: `/monitors/${m.id}` }), "/monitors"),
+      section("Status pages", pages.data, (p) => ({ id: `page-${p.id}`, title: p.title, meta: `/status/${p.slug}`, to: `/pages/${p.id}` }), "/pages"),
+      section("Incidents", incidents.data, (i) => ({ id: `incident-${i.id}`, title: i.title, meta: i.status, to: `/incidents/${i.id}` }), "/incidents"),
+      section("Agents", agents.data, (a) => ({ id: `agent-${a.id}`, title: a.name, to: "/agents" }), "/agents"),
+      section("Error apps", apps.data, (a) => ({ id: `app-${a.id}`, title: a.name, meta: a.platform, to: `/errors/apps/${a.id}` }), "/errors/apps"),
+      section("Sites", sites.data, (s) => ({ id: `site-${s.id}`, title: s.name, meta: s.domain, to: `/analytics/${s.id}` }), "/analytics"),
+      section("Links", links.data, (l) => ({ id: `link-${l.id}`, title: `/${l.slug}`, meta: l.destination, to: `/links/${l.id}` }), "/links"),
+    ];
+  }, [navigation, monitors.data, pages.data, incidents.data, agents.data, apps.data, sites.data, links.data]);
+
+  const sections = useMemo<Section[]>(() => {
+    const needle = query.trim().toLowerCase();
+    const all: Section[] = needle
+      ? [
+          ...data.map((section) => ({ ...section, entries: section.entries.filter((entry) => matches(entry, needle)).slice(0, RESULTS_PER_GROUP) })),
+          { heading: "Navigation", entries: navigation.filter((entry) => matches(entry, needle)) },
+          { heading: "General", entries: general.filter((entry) => matches(entry, needle)) },
+        ]
+      : [
+          { heading: "Navigation", entries: navigation.slice(0, EMPTY_NAVIGATION) },
+          { heading: "General", entries: general },
+        ];
+    return all.filter((section) => section.entries.length > 0);
+  }, [data, navigation, general, query]);
+  const results = sections.flatMap((section) => section.entries);
 
   useEffect(() => {
     if (!open) return;
@@ -97,16 +140,17 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
     list.current?.querySelector(`[data-index="${active}"]`)?.scrollIntoView({ block: "nearest" });
   }, [active]);
 
-  function go(item: Item | undefined) {
-    if (!item) return;
+  function select(entry: Entry | undefined) {
+    if (!entry) return;
     onClose();
-    navigate(item.to);
+    if (entry.to) navigate(entry.to);
+    else entry.run?.();
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLInputElement>) {
     if (event.key === "ArrowDown") setActive((index) => Math.min(results.length - 1, index + 1));
     else if (event.key === "ArrowUp") setActive((index) => Math.max(0, index - 1));
-    else if (event.key === "Enter") go(results[active]);
+    else if (event.key === "Enter") select(results[active]);
     else if (event.key === "Escape") onClose();
     else return;
     event.preventDefault();
@@ -114,16 +158,19 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
 
   if (!open) return null;
   const loading = [monitors, pages, incidents, sites, links, apps, agents].some((q) => q.isLoading);
+  const description = "Search monitors, agents, status pages, incidents, error apps, sites and links, or jump to a page.";
+  let index = -1;
   return createPortal(
-    <div className="command-palette-root" role="dialog" aria-modal="true" aria-label="Search">
+    <div className="command-palette-root" role="dialog" aria-modal="true" aria-label="Command menu" aria-describedby="command-palette-description">
       <button type="button" className="command-palette-backdrop" aria-label="Close search" onClick={onClose} />
       <div className="command-palette">
+        <p id="command-palette-description" className="sr-only">{description}</p>
         <div className="command-palette-header">
-          <Search className="command-palette-search-icon size-4 shrink-0 text-[var(--ui-fg-faint)]" aria-hidden="true" />
+          <Search className="command-palette-search-icon" aria-hidden="true" />
           <input
             ref={input}
             className="command-palette-input"
-            placeholder="Search pages, monitors, sites, links…"
+            placeholder="Search monitors, status pages, incidents, sites and more…"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={onKeyDown}
@@ -134,43 +181,43 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
             autoComplete="off"
             spellCheck={false}
           />
-          <kbd className="command-palette-kbd">Esc</kbd>
+          <kbd className="command-palette-kbd">esc</kbd>
         </div>
         <div ref={list} id="command-palette-results" role="listbox" className="command-palette-body">
           {results.length === 0 ? (
-            <p className="px-4 py-10 text-center text-[0.8125rem] text-[var(--ui-fg-faint)]">
-              {loading ? "Loading…" : `No results for "${query.trim()}"`}
-            </p>
+            <p className="command-palette-empty">{loading ? "Loading…" : `No results for “${query}”`}</p>
           ) : (
-            results.map((item, index) => (
-              <div key={`${item.group}-${item.to}-${item.label}`}>
-                {index === 0 || results[index - 1].group !== item.group ? (
-                  <div className={cn("command-palette-group-label", index > 0 && "has-divider")}>{item.group}</div>
-                ) : null}
-                <button
-                  type="button"
-                  id={`command-palette-item-${index}`}
-                  role="option"
-                  aria-selected={index === active}
-                  data-index={index}
-                  className={cn("command-palette-item", index === active && "is-active")}
-                  onMouseMove={() => setActive(index)}
-                  onClick={() => go(item)}
-                >
-                  <span className="min-w-0 flex-1">
-                    <span className="command-palette-item-name">{item.label}</span>
-                    {item.meta ? <span className="command-palette-item-meta">{item.meta}</span> : null}
-                  </span>
-                  {index === active ? <ArrowRight className="size-3.5 shrink-0 text-[var(--ui-fg-faint)]" aria-hidden="true" /> : null}
-                </button>
+            sections.map((section) => (
+              <div key={section.heading} role="group" aria-label={section.heading}>
+                <div className="command-palette-group-label" aria-hidden="true">{section.heading}</div>
+                {section.entries.map((entry) => {
+                  index += 1;
+                  const at = index;
+                  return (
+                    <button
+                      key={entry.id}
+                      type="button"
+                      id={`command-palette-item-${at}`}
+                      role="option"
+                      aria-selected={at === active}
+                      data-index={at}
+                      className={cn("command-palette-item", at === active && "is-active")}
+                      onMouseMove={() => setActive(at)}
+                      onClick={() => select(entry)}
+                    >
+                      <entry.icon className="command-palette-item-icon" aria-hidden="true" />
+                      <span className="command-palette-item-name">{entry.title}</span>
+                      {entry.keys ? (
+                        <ShortcutKeys keys={entry.keys} className="command-palette-item-meta" />
+                      ) : entry.meta ? (
+                        <span className="command-palette-item-meta">{entry.meta}</span>
+                      ) : null}
+                    </button>
+                  );
+                })}
               </div>
             ))
           )}
-        </div>
-        <div className="command-palette-footer">
-          <span><kbd>↑</kbd><kbd>↓</kbd> to move</span>
-          <span><kbd>Enter</kbd> to open</span>
-          <span><kbd>{modKeyLabel}</kbd> or <kbd>/</kbd> to search</span>
         </div>
       </div>
     </div>,

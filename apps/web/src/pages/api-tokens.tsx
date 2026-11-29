@@ -54,7 +54,7 @@ export function ApiTokensPage() {
   const [creating, setCreating] = useState(false);
   const [issued, setIssued] = useState<Issued | null>(null);
   return (
-    <SettingsView title="API & MCP" description="Personal tokens let scripts and AI tools such as Claude Code and Cursor read and triage errors in this workspace.">
+    <SettingsView title="API & MCP">
       <LayerCard title="MCP endpoint" description="Add this URL to your AI tool as a remote MCP server, with a token in the Authorization header.">
         <div className="flex flex-col gap-3">
           <CopyInput value={`${origin}/api/mcp`} label="Copy MCP endpoint" />

@@ -106,7 +106,7 @@ export function HomePage() {
   if (!data) {
     return (
       <div className="flex flex-col gap-6">
-        <PageHeader title="Dashboard" description="Monitors, incidents, errors, and traffic." />
+        <PageHeader title="Home" description="Monitors, incidents, errors, and traffic." />
         {home.error ? (
           <ErrorText error={home.error} />
         ) : (
@@ -140,7 +140,7 @@ export function HomePage() {
 
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader title="Dashboard" description="Monitors, incidents, errors, and traffic." />
+      <PageHeader title="Home" description="Monitors, incidents, errors, and traffic." />
       <ErrorText error={home.error} />
       <QuotaNotice hits={data.quota_hits} />
       {used.status ? (

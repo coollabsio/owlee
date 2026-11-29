@@ -13,6 +13,7 @@ import {
   type Invitation,
   type InviteRole,
   type Member,
+  type Meta,
   type Project,
 } from "@/lib/api";
 import { downloadText } from "@/lib/dns";
@@ -31,16 +32,18 @@ const projectColors = ["#6366f1", "#0ea5e9", "#10b981", "#84cc16", "#f59e0b", "#
 
 export function WorkspaceGeneralPage() {
   const { workspace } = useWorkspace();
+  const version = useQuery({ queryKey: ["meta"], queryFn: () => api<Meta>("/api/meta") }).data?.version;
   return (
-    <SettingsView title="General" description="This workspace and your role in it.">
+    <SettingsView title="General">
       <NameCard key={workspace.name} />
+      {version ? <p className="text-center text-xs text-[var(--ui-fg-faint)] tabular-nums">Owlee v{version}</p> : null}
     </SettingsView>
   );
 }
 
 export function WorkspaceProjectsPage() {
   return (
-    <SettingsView title="Projects" description="The projects that group the records of this workspace.">
+    <SettingsView title="Projects">
       <ProjectsCard />
       <SourcesCard allProjects />
     </SettingsView>
@@ -50,7 +53,7 @@ export function WorkspaceProjectsPage() {
 export function WorkspaceMembersPage() {
   const canEdit = useCanEdit();
   return (
-    <SettingsView title="Members" description="The people in this workspace and the invitations sent to new ones.">
+    <SettingsView title="Members">
       <MembersCard />
       {canEdit ? <InvitationsCard /> : null}
     </SettingsView>
@@ -60,7 +63,7 @@ export function WorkspaceMembersPage() {
 export function WorkspacePrivacyPage() {
   const { workspace } = useWorkspace();
   return (
-    <SettingsView title="Privacy requests" description="Requests from the people your apps track." requires="editor">
+    <SettingsView title="Privacy requests" requires="editor">
       <PrivacyCard workspaceName={workspace.name} />
     </SettingsView>
   );
@@ -68,7 +71,7 @@ export function WorkspacePrivacyPage() {
 
 export function WorkspaceDangerZonePage() {
   return (
-    <SettingsView title="Danger zone" description="Actions that cannot be undone." requires="owner">
+    <SettingsView title="Danger zone" requires="owner">
       <DeleteCard />
     </SettingsView>
   );
@@ -88,7 +91,7 @@ function NameCard() {
     save.mutate();
   }
   return (
-    <LayerCard title="Name" description={`You are ${workspaceRoleLabel[workspace.role].toLowerCase()} of this workspace.`}>
+    <LayerCard title="Workspace" description={`You are ${workspaceRoleLabel[workspace.role].toLowerCase()} of this workspace.`}>
       <form className="flex flex-col gap-3 sm:flex-row sm:items-end" onSubmit={submit}>
         <div className="flex-1">
           <Field label="Name" error={save.error instanceof ApiError ? save.error.fields?.name : undefined}>
@@ -366,8 +369,8 @@ function DeleteCard() {
     },
   });
   return (
-    <LayerCard title="Delete workspace" description="Deletes every project, monitor, page, incident, app, site, and link in it, and removes every member.">
-      <Button variant="danger" onClick={() => setConfirming(true)}>Delete {workspace.name}</Button>
+    <LayerCard className="is-danger" title="Danger zone" description="Delete this workspace and remove access for all members.">
+      <Button variant="danger" onClick={() => setConfirming(true)}>Delete workspace</Button>
       <Dialog
         open={confirming}
         title={`Delete ${workspace.name}?`}
