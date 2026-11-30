@@ -41,10 +41,15 @@ pub fn api_routes() -> Router<AppState> {
             get(replay_http::detail).delete(replay_http::delete),
         )
         .route("/error-issues", get(http::list_issues))
-        .route("/error-issues/bulk", post(http::bulk_update))
+        .route(
+            "/error-issues/bulk",
+            post(http::bulk_update).delete(http::bulk_delete),
+        )
         .route(
             "/error-issues/{id}",
-            get(http::get_issue).patch(http::update_issue),
+            get(http::get_issue)
+                .patch(http::update_issue)
+                .delete(http::delete_issue),
         )
         .route("/error-issues/{id}/events", get(http::issue_events))
         .route(

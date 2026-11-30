@@ -298,7 +298,7 @@ export const API_PRODUCTS: { product: ScopeProduct; label: string; hint: string;
   {
     product: "errors",
     label: "Errors",
-    hint: "Read lists apps, issues, and events. Write also changes issue status and edits apps. Delete also deletes apps.",
+    hint: "Read lists apps, issues, and events. Write also changes issue status and edits apps. Delete also deletes apps and issues.",
     accesses: SCOPE_ACCESSES,
   },
   {

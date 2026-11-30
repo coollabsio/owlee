@@ -1200,6 +1200,50 @@ pub async fn update_many_status(
     Ok(updated)
 }
 
+/// Deletes the issues and their events. Ids outside the workspace or the visible apps are skipped.
+pub async fn delete_issues(
+    db: &Database,
+    workspace_id: Id,
+    visible: &Visible,
+    ids: &[String],
+) -> Result<usize, AppError> {
+    let [visible_flag, visible_apps] = visible.binds();
+    let find = statement(
+        db,
+        &format!(
+            "SELECT id FROM issues WHERE (id = ? OR short_id = ?) AND {IN_WORKSPACE} AND {}",
+            visible_filter("app_id")
+        ),
+    );
+    let delete_events = statement(db, "DELETE FROM events WHERE issue_id = ?");
+    let delete_issue = statement(db, "DELETE FROM issues WHERE id = ?");
+    let mut tx = db.pool().begin().await?;
+    let mut deleted = 0;
+    for id in ids {
+        let row = sqlx::query(&find)
+            .bind(id)
+            .bind(id)
+            .bind(workspace_id.to_string())
+            .bind(&visible_flag)
+            .bind(&visible_apps)
+            .fetch_optional(&mut *tx)
+            .await?;
+        let Some(row) = row else { continue };
+        let issue_id: String = row.try_get("id")?;
+        sqlx::query(&delete_events)
+            .bind(&issue_id)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(&delete_issue)
+            .bind(&issue_id)
+            .execute(&mut *tx)
+            .await?;
+        deleted += 1;
+    }
+    tx.commit().await?;
+    Ok(deleted)
+}
+
 pub async fn issue_analytics(
     db: &Database,
     issue_id: &str,

@@ -881,6 +881,12 @@ async fn members_only_read(app: &Router, state: &AppState, editor: &TestSession)
             "/api/error-issues/bulk".to_owned(),
             json!({"ids": [issue_id], "status": "resolved"}),
         ),
+        ("DELETE", format!("/api/error-issues/{issue_id}"), Value::Null),
+        (
+            "DELETE",
+            "/api/error-issues/bulk".to_owned(),
+            json!({"ids": [issue_id]}),
+        ),
     ];
     for (method, uri, body) in writes {
         let (status, _, _) = call(app, method, &uri, json_body(body), Some(&member), JSON).await;
@@ -916,6 +922,8 @@ async fn other_workspaces_get_404(app: &Router, state: &AppState, owner: &TestSe
             format!("/api/error-issues/{issue_id}"),
             json!({"status": "resolved"}),
         ),
+        ("DELETE", format!("/api/error-issues/{issue_id}"), Value::Null),
+        ("DELETE", format!("/api/error-issues/{short_id}"), Value::Null),
         ("GET", format!("/api/error-events/{event_id}"), Value::Null),
         (
             "GET",
@@ -943,6 +951,17 @@ async fn other_workspaces_get_404(app: &Router, state: &AppState, owner: &TestSe
     .await;
     assert_eq!(status, StatusCode::OK, "{bulk}");
     assert_eq!(bulk, json!({"updated": 0}));
+    let (status, bulk, _) = call(
+        app,
+        "DELETE",
+        "/api/error-issues/bulk",
+        json_body(json!({"ids": [issue_id, short_id]})),
+        Some(&outsider),
+        JSON,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{bulk}");
+    assert_eq!(bulk, json!({"deleted": 0}));
     let (_, listed, _) = call(
         app,
         "GET",
@@ -1122,6 +1141,85 @@ async fn a_bulk_update_takes_at_most_500_issues() {
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body, json!({"updated": 0}));
+}
+
+#[tokio::test]
+async fn deleting_issues_removes_them_and_their_events() {
+    let (app, state) = app().await;
+    let editor = editor_session(&state).await.unwrap();
+    let created = create_app(&app, &editor, "Deletable").await;
+    let app_id = created["id"].as_str().unwrap();
+    let mut first = sample();
+    let first_event = hex_id();
+    first["event_id"] = json!(first_event);
+    store(&app, &created, &first).await;
+    let mut second = sample();
+    second["event_id"] = json!(hex_id());
+    second["exception"]["values"][0]["type"] = json!("LogicException");
+    store(&app, &created, &second).await;
+    let issues = issue_ids(&state, app_id).await;
+    assert_eq!(issues.len(), 2);
+
+    let single = first_issue(&app, &editor, app_id).await;
+    let short_id = single["shortId"].as_str().unwrap();
+    let (status, body, _) = call(
+        &app,
+        "DELETE",
+        &format!("/api/error-issues/{short_id}"),
+        Vec::new(),
+        Some(&editor),
+        &[],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, _, _) = call(
+        &app,
+        "DELETE",
+        &format!("/api/error-issues/{short_id}"),
+        Vec::new(),
+        Some(&editor),
+        &[],
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let left = issue_ids(&state, app_id).await;
+    assert_eq!(left.len(), 1);
+    let (status, body, _) = call(
+        &app,
+        "DELETE",
+        "/api/error-issues/bulk",
+        json_body(json!({"ids": [left[0], "missing"]})),
+        Some(&editor),
+        JSON,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, json!({"deleted": 1}));
+    assert!(issue_ids(&state, app_id).await.is_empty());
+
+    let (status, kept, _) = call(
+        &app,
+        "GET",
+        &format!("/api/error-apps/{app_id}"),
+        Vec::new(),
+        Some(&editor),
+        &[],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{kept}");
+    assert_eq!(kept["eventCount"], json!(0));
+    assert_eq!(kept["issueCount"], json!(0));
+    let (status, _, _) = call(
+        &app,
+        "GET",
+        &format!("/api/error-events/{first_event}"),
+        Vec::new(),
+        Some(&editor),
+        &[],
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]

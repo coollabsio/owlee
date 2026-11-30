@@ -7,7 +7,7 @@ import { Histogram } from "@/components/error-charts";
 import { StackFrames } from "@/components/event-view";
 import { Badge } from "@/components/issue-badge";
 import { type Column, DataTable } from "@/components/data-table";
-import { Button, ErrorText, Input, LayerCard, LoadMore, PageHeader, Select, Skeleton, Spinner, useCopy } from "@/components/ui";
+import { Button, ConfirmDialog, ErrorText, Input, LayerCard, LoadMore, PageHeader, Select, Skeleton, Spinner, useCopy } from "@/components/ui";
 import { api, flattenPages, withCursor, type EventNeighbors, type EventPage, type EventSummary, type ExceptionInfo, type Issue, type IssueDetail, type NormalizedEvent } from "@/lib/api";
 import { useCanEdit } from "@/lib/me";
 import { TRACE_ID, traceLogsPath } from "@/lib/logs";
@@ -120,6 +120,14 @@ export function IssueDetailPage() {
     enabled: pickedOther,
     placeholderData: keepPreviousData,
   });
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const remove = useMutation({
+    mutationFn: () => api(`/api/error-issues/${encodeURIComponent(issue.data?.id ?? id)}`, { method: "DELETE" }),
+    onSuccess: async () => {
+      await client.invalidateQueries({ queryKey: ["issues"] });
+      navigate(listSearch ? `/errors?${listSearch}` : "/errors");
+    },
+  });
   const update = useMutation({
     mutationFn: (status: Issue["status"]) =>
       api(`/api/error-issues/${issue.data?.id ?? id}`, { method: "PATCH", body: JSON.stringify({ status }) }),
@@ -190,8 +198,9 @@ export function IssueDetailPage() {
           keepTitle
           description={parts.message || undefined}
           actions={
-            canEdit
-              ? statusActions[data.status].map((action) => (
+            canEdit ? (
+              <>
+                {statusActions[data.status].map((action) => (
                   <Button
                     key={action.status}
                     variant={action.highlighted ? "highlighted" : "default"}
@@ -200,8 +209,10 @@ export function IssueDetailPage() {
                   >
                     {update.isPending && update.variables === action.status ? <><Spinner />{action.pending}</> : action.label}
                   </Button>
-                ))
-              : null
+                ))}
+                <Button variant="danger" onClick={() => setConfirmingDelete(true)}>Delete</Button>
+              </>
+            ) : null
           }
         />
         <div className="-mt-3 flex flex-wrap items-center gap-2 text-[0.75rem] text-[var(--ui-fg-faint)]">
@@ -211,6 +222,16 @@ export function IssueDetailPage() {
           {data.culprit ? <span className="break-all font-mono text-[var(--ui-fg-dim)]">{data.culprit}</span> : null}
         </div>
         <ErrorText error={update.error} />
+        <ConfirmDialog
+          open={confirmingDelete}
+          title="Delete issue?"
+          description={`${data.shortId} and its ${data.eventCount.toLocaleString()} stored events are deleted. A new event of this error opens a new issue. This cannot be undone.`}
+          confirmLabel="Delete issue"
+          pending={remove.isPending}
+          error={remove.error}
+          onConfirm={() => remove.mutate()}
+          onClose={() => setConfirmingDelete(false)}
+        />
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ui-divider)]">

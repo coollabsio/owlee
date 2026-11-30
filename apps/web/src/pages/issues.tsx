@@ -5,7 +5,7 @@ import { Link, useNavigate, useSearchParams } from "react-router";
 import { PriorityMark, Sparkline } from "@/components/error-charts";
 import { Badge } from "@/components/issue-badge";
 import { type Column, DataTable, type SortDirection } from "@/components/data-table";
-import { Button, Input, LayerCard, LoadMore, PageHeader, Select } from "@/components/ui";
+import { Button, ConfirmDialog, Input, LayerCard, LoadMore, PageHeader, Select } from "@/components/ui";
 import { api, flattenPages, withCursor, type ErrorApp, type Issue, type IssueFeed } from "@/lib/api";
 import { useCanEdit } from "@/lib/me";
 import { cn, fullTime, oneOf, splitTitle, timeAgo } from "@/lib/utils";
@@ -118,6 +118,16 @@ export function IssuesPage() {
     },
   });
 
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const remove = useMutation({
+    mutationFn: (ids: string[]) => api("/api/error-issues/bulk", { method: "DELETE", body: JSON.stringify({ ids }) }),
+    onSuccess: async () => {
+      setConfirmingDelete(false);
+      setSelection({ query: "", ids: [] });
+      await client.invalidateQueries({ queryKey: ["issues"] });
+    },
+  });
+
   const issues = flattenPages(feed.data?.pages.map((page) => page.issues));
   const counts = firstPage?.counts;
   const total = counts ? counts.unresolved + counts.resolved + counts.ignored : 0;
@@ -160,6 +170,9 @@ export function IssuesPage() {
                     {action.label}
                   </Button>
                 ))}
+                <Button variant="danger" size="sm" disabled={bulk.isPending || remove.isPending} onClick={() => setConfirmingDelete(true)}>
+                  Delete
+                </Button>
               </>
             ) : null}
             <ViewsMenu current={viewQuery} onApply={(query) => setSearchParams(filterSearch(parseFilters(new URLSearchParams(query))))} />
@@ -282,6 +295,16 @@ export function IssuesPage() {
         ) : null}
         <LoadMore query={feed} label="Load more issues" />
       </LayerCard>
+      <ConfirmDialog
+        open={confirmingDelete}
+        title={selected.length === 1 ? "Delete issue?" : `Delete ${selected.length} issues?`}
+        description="The selected issues and their stored events are deleted. A new event of the same error opens a new issue. This cannot be undone."
+        confirmLabel="Delete"
+        pending={remove.isPending}
+        error={remove.error}
+        onConfirm={() => remove.mutate(selected)}
+        onClose={() => setConfirmingDelete(false)}
+      />
     </div>
   );
 }

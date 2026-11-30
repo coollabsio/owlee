@@ -546,6 +546,41 @@ pub async fn bulk_update(
     Ok(Json(serde_json::json!({ "updated": updated })))
 }
 
+#[derive(Deserialize)]
+pub struct BulkDeleteBody {
+    pub ids: Vec<String>,
+}
+
+pub async fn bulk_delete(
+    State(state): State<AppState>,
+    member: Member,
+    Json(body): Json<BulkDeleteBody>,
+) -> Result<Json<Value>, AppError> {
+    member.require_editor()?;
+    if body.ids.len() > MAX_BULK_ISSUES {
+        return Err(AppError::field(
+            "ids",
+            format!("Select at most {MAX_BULK_ISSUES} issues."),
+        ));
+    }
+    let visible = visible(&state, &member).await?;
+    let deleted = store::delete_issues(&state.db, member.workspace_id, &visible, &body.ids).await?;
+    Ok(Json(serde_json::json!({ "deleted": deleted })))
+}
+
+pub async fn delete_issue(
+    State(state): State<AppState>,
+    member: Member,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, AppError> {
+    member.require_editor()?;
+    let visible = visible(&state, &member).await?;
+    if store::delete_issues(&state.db, member.workspace_id, &visible, &[id]).await? == 0 {
+        return Err(AppError::NotFound);
+    }
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
 pub async fn update_issue(
     State(state): State<AppState>,
     member: Member,
