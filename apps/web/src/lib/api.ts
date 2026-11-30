@@ -549,9 +549,6 @@ export type InsightSite = {
   public_sections: string[];
   created_at: number;
   verified: boolean;
-  verified_at: number | null;
-  verify_name: string;
-  verify_value: string;
   ingest_open: boolean;
   /** The script URL, from the server's public origin. */
   tracker_url: string;
@@ -610,17 +607,29 @@ export type InsightOverview = {
 
 export type InsightRow = { label: string; count: number; visitors?: number };
 
-export type InsightDomain = {
+/** An owned zone. Verifying it verifies every site and link host on it or on a subdomain. */
+export type Domain = {
+  id: string;
+  domain: string;
+  verified: boolean;
+  verified_at: number | null;
+  verify_name: string;
+  verify_value: string;
+  created_at: number;
+  sites: { id: string; name: string; domain: string }[];
+  link_hosts: { id: string; hostname: string }[];
+};
+
+/** A hostname that serves short-link redirects. */
+export type LinkHost = {
   id: string;
   site_id: string | null;
   hostname: string;
   note: string;
   enabled: boolean;
   created_at: number;
+  /** True when a verified domain covers the hostname. */
   verified: boolean;
-  verified_at: number | null;
-  verify_name: string;
-  verify_value: string;
   /** False when redirects on this hostname wait for verification. */
   redirect_open: boolean;
 };
@@ -628,7 +637,7 @@ export type InsightDomain = {
 export type InsightLink = {
   id: string;
   project_id: string;
-  domain_id: string;
+  host_id: string;
   hostname: string;
   slug: string;
   destination: string;

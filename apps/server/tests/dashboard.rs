@@ -282,24 +282,27 @@ async fn dashboard_aggregates_monitors_errors_and_traffic() {
     let (status, domain, _, _) = call(
         &app,
         "POST",
-        "/api/domains",
+        "/api/link-hosts",
         Some(json!({"hostname": "go.owlee.test", "enabled": true})),
         Some(&cookie),
         &[],
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "{domain}");
-    sqlx::query("UPDATE insight_domains SET verified = 1 WHERE id = $1")
-        .bind(domain["id"].as_str().unwrap())
-        .execute(state.db.pool())
-        .await
-        .unwrap();
+    sqlx::query(
+        "INSERT INTO domains (id, workspace_id, domain, verify_token, verified, created_at) \
+         SELECT id, workspace_id, hostname, 'token', 1, 0 FROM insight_link_hosts WHERE id = $1",
+    )
+    .bind(domain["id"].as_str().unwrap())
+    .execute(state.db.pool())
+    .await
+    .unwrap();
     let (status, link, _, _) = call(
         &app,
         "POST",
         "/api/links",
         Some(json!({
-            "domain_id": domain["id"],
+            "host_id": domain["id"],
             "slug": "coolify",
             "destination": "https://coolify.io",
             "redirect_type": "temporary",

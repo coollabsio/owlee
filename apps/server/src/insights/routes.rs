@@ -25,7 +25,6 @@ use crate::intake::DropReason;
 use crate::peer::Client;
 use crate::quota;
 use crate::state::AppState;
-use crate::verify::Owned;
 use crate::workspaces::{Member, ProjectFilter, require_project};
 
 const SCRIPT: &str = include_str!("tracker.js");
@@ -39,7 +38,6 @@ pub fn api_routes() -> Router<AppState> {
                 .put(update_site)
                 .delete(delete_site),
         )
-        .route("/sites/{id}/verify", axum::routing::post(verify_site))
         .route("/sites/{id}/quota", axum::routing::put(set_site_quota))
         .route("/sites/{id}/analytics", axum::routing::delete(reset_site))
         .route("/sites/{id}/public", axum::routing::put(update_site_public))
@@ -64,11 +62,16 @@ pub fn api_routes() -> Router<AppState> {
             "/domains",
             axum::routing::get(list_domains).post(create_domain),
         )
-        .route(
-            "/domains/{id}",
-            axum::routing::put(update_domain).delete(delete_domain),
-        )
+        .route("/domains/{id}", axum::routing::delete(delete_domain))
         .route("/domains/{id}/verify", axum::routing::post(verify_domain))
+        .route(
+            "/link-hosts",
+            axum::routing::get(list_link_hosts).post(create_link_host),
+        )
+        .route(
+            "/link-hosts/{id}",
+            axum::routing::put(update_link_host).delete(delete_link_host),
+        )
         .route("/links", axum::routing::get(list_links).post(create_link))
         .route(
             "/links/{id}",
@@ -212,7 +215,8 @@ async fn accept_event(
         return Err(AppError::field("type", "Invalid event type."));
     }
     let site = sqlx::query(
-        "SELECT id, domain, verified, daily_quota FROM insight_sites WHERE public_id = $1",
+        "SELECT s.id, s.domain, s.daily_quota, p.workspace_id FROM insight_sites s \
+         JOIN projects p ON p.id = s.project_id WHERE s.public_id = $1",
     )
     .bind(&payload.site)
     .fetch_optional(state.db.pool())
@@ -223,7 +227,6 @@ async fn accept_event(
     let site_id: String = site.try_get("id")?;
     let intake = &state.analytics_intake;
     let domain: String = site.try_get("domain")?;
-    let verified: i64 = site.try_get("verified")?;
     let custom_quota: Option<i64> = site.try_get("daily_quota")?;
     let allowed = allowed_hosts(&state.db, &site_id, &domain).await?;
     if !origin_allowed(
@@ -235,7 +238,14 @@ async fn accept_event(
         intake.dropped(&site_id, DropReason::OriginNotAllowed);
         return Err(AppError::Forbidden("Origin is not allowed for this site."));
     }
-    if verified == 0 && state.config.environment != EnvironmentMode::Development {
+    if state.config.environment != EnvironmentMode::Development
+        && !crate::verify::covered(
+            &state.db,
+            &site.try_get::<String, _>("workspace_id")?,
+            &domain,
+        )
+        .await?
+    {
         intake.dropped(&site_id, DropReason::UnverifiedDomain);
         return Err(AppError::Forbidden(
             "Verify this domain before it can collect analytics.",
@@ -377,19 +387,22 @@ async fn host_redirect(
     if app.as_deref() == Some(host.as_str()) {
         return None;
     }
-    // Development serves an unverified hostname, the same rule as for sites.
-    sqlx::query(
-        "SELECT id FROM insight_domains \
-         WHERE hostname = $1 AND enabled = 1 AND (verified = 1 OR $2 = 1)",
+    let workspace_id: String = sqlx::query_scalar(
+        "SELECT workspace_id FROM insight_link_hosts WHERE hostname = $1 AND enabled = 1",
     )
     .bind(&host)
-    .bind(i64::from(
-        state.config.environment == EnvironmentMode::Development,
-    ))
     .fetch_optional(state.db.pool())
     .await
     .ok()
     .flatten()?;
+    // Development serves an unverified hostname, the same rule as for sites.
+    if state.config.environment != EnvironmentMode::Development
+        && !crate::verify::covered(&state.db, &workspace_id, &host)
+            .await
+            .ok()?
+    {
+        return None;
+    }
     let slug = uri.path().trim_matches('/');
     Some(resolve_slug(state, method.clone(), headers, client, Some(&host), slug).await)
 }
@@ -405,7 +418,7 @@ async fn resolve_slug(
     let rows = if let Some(host) = host {
         sqlx::query(
             "SELECT l.id, l.destination, l.redirect_type FROM insight_links l \
-             JOIN insight_domains d ON d.id = l.domain_id \
+             JOIN insight_link_hosts d ON d.id = l.host_id \
              WHERE d.hostname = $1 AND l.slug = $2 AND d.enabled = 1 AND l.enabled = 1",
         )
         .bind(host)
@@ -415,7 +428,7 @@ async fn resolve_slug(
     } else {
         sqlx::query(
             "SELECT l.id, l.destination, l.redirect_type FROM insight_links l \
-             JOIN insight_domains d ON d.id = l.domain_id \
+             JOIN insight_link_hosts d ON d.id = l.host_id \
              WHERE l.slug = $1 AND d.enabled = 1 AND l.enabled = 1",
         )
         .bind(slug)
@@ -523,6 +536,11 @@ struct Create<T> {
 
 #[derive(Deserialize)]
 struct DomainBody {
+    domain: String,
+}
+
+#[derive(Deserialize)]
+struct LinkHostBody {
     hostname: String,
     note: Option<String>,
     enabled: Option<bool>,
@@ -531,7 +549,7 @@ struct DomainBody {
 
 #[derive(Deserialize)]
 struct LinkBody {
-    domain_id: String,
+    host_id: String,
     slug: String,
     destination: String,
     redirect_type: Option<String>,
@@ -599,10 +617,9 @@ async fn create_site(
     let slug = format!("{}-{}", slugify(&name), &id[id.len().saturating_sub(6)..]);
     let slug = field("name", clean_public_slug(&slug))
         .unwrap_or_else(|_| format!("site-{}", &id[id.len().saturating_sub(6)..]));
-    let verify_token = generate_token();
     sqlx::query(
-        "INSERT INTO insight_sites (id, project_id, public_id, name, domain, color, public_slug, public_sections, created_at, verify_token) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+        "INSERT INTO insight_sites (id, project_id, public_id, name, domain, color, public_slug, public_sections, created_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
     )
     .bind(&id)
     .bind(project_id.to_string())
@@ -613,7 +630,6 @@ async fn create_site(
     .bind(&slug)
     .bind(sections_json(SITE_SECTIONS))
     .bind(now_secs())
-    .bind(&verify_token)
     .execute(state.db.pool())
     .await
     .map_err(map_db)?;
@@ -643,20 +659,16 @@ async fn update_site(
         Some(color) => field("color", clean_color(&color))?,
         None => "#4f46e5".to_owned(),
     };
-    let changed = sqlx::query(
-        "UPDATE insight_sites SET name = $1, domain = $2, color = $3, \
-         verified = CASE WHEN domain = $2 THEN verified ELSE 0 END, \
-         verified_at = CASE WHEN domain = $2 THEN verified_at ELSE NULL END \
-         WHERE id = $4",
-    )
-    .bind(name)
-    .bind(domain)
-    .bind(color)
-    .bind(&id)
-    .execute(state.db.pool())
-    .await
-    .map_err(map_db)?
-    .rows_affected();
+    let changed =
+        sqlx::query("UPDATE insight_sites SET name = $1, domain = $2, color = $3 WHERE id = $4")
+            .bind(name)
+            .bind(domain)
+            .bind(color)
+            .bind(&id)
+            .execute(state.db.pool())
+            .await
+            .map_err(map_db)?
+            .rows_affected();
     if changed == 0 {
         return Err(AppError::NotFound);
     }
@@ -1002,23 +1014,172 @@ async fn list_domains(
     State(state): State<AppState>,
     member: Member,
 ) -> Result<Json<Value>, AppError> {
-    let rows = sqlx::query(&format!(
-        "SELECT {DOMAIN_COLUMNS} FROM insight_domains WHERE workspace_id = $1 ORDER BY hostname"
-    ))
-    .bind(member.workspace_id.to_string())
-    .fetch_all(state.db.pool())
-    .await?;
-    let mut output = Vec::new();
-    for row in &rows {
-        output.push(domain_json(&state, row).await?);
-    }
-    Ok(Json(Value::Array(output)))
+    Ok(Json(Value::Array(
+        domains_json(&state.db, member.workspace_id, None).await?,
+    )))
 }
 
 async fn create_domain(
     State(state): State<AppState>,
     member: Member,
     Json(body): Json<DomainBody>,
+) -> Result<(StatusCode, Json<Value>), AppError> {
+    member.require_editor()?;
+    let domain = field("domain", clean_host(&body.domain))?;
+    let id = Id::new().to_string();
+    sqlx::query(
+        "INSERT INTO domains (id, workspace_id, domain, verify_token, created_at) \
+         VALUES ($1, $2, $3, $4, $5)",
+    )
+    .bind(&id)
+    .bind(member.workspace_id.to_string())
+    .bind(&domain)
+    .bind(generate_token())
+    .bind(now_secs())
+    .execute(state.db.pool())
+    .await
+    .map_err(map_db)?;
+    Ok((
+        StatusCode::CREATED,
+        Json(fetch_domain(&state.db, member.workspace_id, &id).await?),
+    ))
+}
+
+async fn verify_domain(
+    State(state): State<AppState>,
+    member: Member,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, AppError> {
+    member.require_editor()?;
+    require_domain(&state.db, member.workspace_id, &id).await?;
+    if crate::verify::verify(&state, &id).await? {
+        Ok(Json(
+            fetch_domain(&state.db, member.workspace_id, &id).await?,
+        ))
+    } else {
+        Err(AppError::BadRequest(
+            "The TXT record does not match this domain yet.".into(),
+        ))
+    }
+}
+
+async fn delete_domain(
+    State(state): State<AppState>,
+    member: Member,
+    Path(id): Path<String>,
+) -> Result<StatusCode, AppError> {
+    member.require_editor()?;
+    let changed = sqlx::query("DELETE FROM domains WHERE id = $1 AND workspace_id = $2")
+        .bind(id)
+        .bind(member.workspace_id.to_string())
+        .execute(state.db.pool())
+        .await?
+        .rows_affected();
+    if changed == 0 {
+        return Err(AppError::NotFound);
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn fetch_domain(db: &Database, workspace_id: Id, id: &str) -> Result<Value, AppError> {
+    domains_json(db, workspace_id, Some(id))
+        .await?
+        .pop()
+        .ok_or(AppError::NotFound)
+}
+
+/// The workspace's domains, or the one with `id`, each with the sites and
+/// link hosts it covers.
+async fn domains_json(
+    db: &Database,
+    workspace_id: Id,
+    id: Option<&str>,
+) -> Result<Vec<Value>, AppError> {
+    let workspace_id = workspace_id.to_string();
+    let sql = format!(
+        "SELECT id, domain, verify_token, verified, verified_at, created_at FROM domains \
+         WHERE workspace_id = $1{} ORDER BY domain",
+        if id.is_some() { " AND id = $2" } else { "" },
+    );
+    let mut query = sqlx::query(&sql).bind(&workspace_id);
+    if let Some(id) = id {
+        query = query.bind(id);
+    }
+    let rows = query.fetch_all(db.pool()).await?;
+    let sites = sqlx::query(
+        "SELECT s.id, s.name, s.domain FROM insight_sites s JOIN projects p ON p.id = s.project_id \
+         WHERE p.workspace_id = $1 ORDER BY s.name",
+    )
+    .bind(&workspace_id)
+    .fetch_all(db.pool())
+    .await?;
+    let hosts = sqlx::query(
+        "SELECT id, hostname FROM insight_link_hosts WHERE workspace_id = $1 ORDER BY hostname",
+    )
+    .bind(&workspace_id)
+    .fetch_all(db.pool())
+    .await?;
+    let mut output = Vec::with_capacity(rows.len());
+    for row in &rows {
+        let domain: String = row.try_get("domain")?;
+        let token: String = row.try_get("verify_token")?;
+        let mut covered_sites = Vec::new();
+        for site in &sites {
+            let host: String = site.try_get("domain")?;
+            if crate::verify::covers(&domain, &host) {
+                covered_sites.push(json!({
+                    "id": site.try_get::<String, _>("id")?,
+                    "name": site.try_get::<String, _>("name")?,
+                    "domain": host,
+                }));
+            }
+        }
+        let mut covered_hosts = Vec::new();
+        for link_host in &hosts {
+            let hostname: String = link_host.try_get("hostname")?;
+            if crate::verify::covers(&domain, &hostname) {
+                covered_hosts.push(json!({
+                    "id": link_host.try_get::<String, _>("id")?,
+                    "hostname": hostname,
+                }));
+            }
+        }
+        output.push(json!({
+            "id": row.try_get::<String, _>("id")?,
+            "verified": row.try_get::<i64, _>("verified")? != 0,
+            "verified_at": row.try_get::<Option<i64>, _>("verified_at")?,
+            "verify_name": crate::verify::record_name(&domain),
+            "verify_value": crate::verify::record_value(&token),
+            "created_at": row.try_get::<i64, _>("created_at")?,
+            "domain": domain,
+            "sites": covered_sites,
+            "link_hosts": covered_hosts,
+        }));
+    }
+    Ok(output)
+}
+
+async fn list_link_hosts(
+    State(state): State<AppState>,
+    member: Member,
+) -> Result<Json<Value>, AppError> {
+    let rows = sqlx::query(&format!(
+        "SELECT {LINK_HOST_COLUMNS} FROM insight_link_hosts WHERE workspace_id = $1 ORDER BY hostname"
+    ))
+    .bind(member.workspace_id.to_string())
+    .fetch_all(state.db.pool())
+    .await?;
+    let mut output = Vec::new();
+    for row in &rows {
+        output.push(link_host_json(&state, row).await?);
+    }
+    Ok(Json(Value::Array(output)))
+}
+
+async fn create_link_host(
+    State(state): State<AppState>,
+    member: Member,
+    Json(body): Json<LinkHostBody>,
 ) -> Result<(StatusCode, Json<Value>), AppError> {
     member.require_editor()?;
     let id = Id::new().to_string();
@@ -1031,8 +1192,8 @@ async fn create_domain(
         require_site(&state.db, member.workspace_id, site_id).await?;
     }
     sqlx::query(
-        "INSERT INTO insight_domains (id, workspace_id, site_id, hostname, note, enabled, created_at, verify_token) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+        "INSERT INTO insight_link_hosts (id, workspace_id, site_id, hostname, note, enabled, created_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7)",
     )
     .bind(&id)
     .bind(member.workspace_id.to_string())
@@ -1041,30 +1202,29 @@ async fn create_domain(
     .bind(&note)
     .bind(i64::from(body.enabled.unwrap_or(true)))
     .bind(now_secs())
-    .bind(generate_token())
     .execute(state.db.pool())
     .await
     .map_err(map_db)?;
-    Ok((StatusCode::CREATED, Json(fetch_domain(&state, &id).await?)))
+    Ok((
+        StatusCode::CREATED,
+        Json(fetch_link_host(&state, &id).await?),
+    ))
 }
 
-async fn update_domain(
+async fn update_link_host(
     State(state): State<AppState>,
     member: Member,
     Path(id): Path<String>,
-    Json(body): Json<DomainBody>,
+    Json(body): Json<LinkHostBody>,
 ) -> Result<Json<Value>, AppError> {
     member.require_editor()?;
-    require_domain(&state.db, member.workspace_id, &id).await?;
+    require_link_host(&state.db, member.workspace_id, &id).await?;
     let hostname = link_hostname(&state, &body.hostname)?;
     if let Some(site_id) = &body.site_id {
         require_site(&state.db, member.workspace_id, site_id).await?;
     }
     let changed = sqlx::query(
-        "UPDATE insight_domains SET \
-         verified = CASE WHEN hostname = $1 THEN verified ELSE 0 END, \
-         verified_at = CASE WHEN hostname = $1 THEN verified_at ELSE NULL END, \
-         hostname = $1, note = $2, enabled = $3, site_id = $4 WHERE id = $5",
+        "UPDATE insight_link_hosts SET hostname = $1, note = $2, enabled = $3, site_id = $4 WHERE id = $5",
     )
     .bind(hostname)
     .bind(body.note.unwrap_or_default())
@@ -1078,23 +1238,7 @@ async fn update_domain(
     if changed == 0 {
         return Err(AppError::NotFound);
     }
-    Ok(Json(fetch_domain(&state, &id).await?))
-}
-
-async fn verify_domain(
-    State(state): State<AppState>,
-    member: Member,
-    Path(id): Path<String>,
-) -> Result<Json<Value>, AppError> {
-    member.require_editor()?;
-    require_domain(&state.db, member.workspace_id, &id).await?;
-    if crate::verify::verify(&state, Owned::LinkDomain, &id).await? {
-        Ok(Json(fetch_domain(&state, &id).await?))
-    } else {
-        Err(AppError::BadRequest(
-            "The TXT record does not match this hostname yet.".into(),
-        ))
-    }
+    Ok(Json(fetch_link_host(&state, &id).await?))
 }
 
 /// A link hostname is never this server's own host, which serves the app.
@@ -1109,14 +1253,14 @@ fn link_hostname(state: &AppState, raw: &str) -> Result<String, AppError> {
     Ok(hostname)
 }
 
-async fn delete_domain(
+async fn delete_link_host(
     State(state): State<AppState>,
     member: Member,
     Path(id): Path<String>,
 ) -> Result<StatusCode, AppError> {
     member.require_editor()?;
-    require_domain(&state.db, member.workspace_id, &id).await?;
-    let changed = sqlx::query("DELETE FROM insight_domains WHERE id = $1")
+    require_link_host(&state.db, member.workspace_id, &id).await?;
+    let changed = sqlx::query("DELETE FROM insight_link_hosts WHERE id = $1")
         .bind(id)
         .execute(state.db.pool())
         .await?
@@ -1159,7 +1303,7 @@ async fn create_link(
 ) -> Result<(StatusCode, Json<Value>), AppError> {
     member.require_editor()?;
     let project_id = owning_project(&state.db, &member, &project_id).await?;
-    require_verified_domain(&state.db, member.workspace_id, &body.domain_id).await?;
+    require_covered_host(&state.db, member.workspace_id, &body.host_id).await?;
     let id = insert_link(&state.db, project_id, &body).await?;
     Ok((StatusCode::CREATED, Json(fetch_link(&state.db, &id).await?)))
 }
@@ -1184,17 +1328,17 @@ async fn update_link(
     let slug = field("slug", clean_link_slug(&body.slug))?;
     let destination = field("destination", clean_destination(&body.destination))?;
     let redirect_type = redirect_type(body.redirect_type.as_deref())?;
-    let current: String = sqlx::query_scalar("SELECT domain_id FROM insight_links WHERE id = $1")
+    let current: String = sqlx::query_scalar("SELECT host_id FROM insight_links WHERE id = $1")
         .bind(&id)
         .fetch_one(state.db.pool())
         .await?;
-    if current != body.domain_id {
-        require_verified_domain(&state.db, member.workspace_id, &body.domain_id).await?;
+    if current != body.host_id {
+        require_covered_host(&state.db, member.workspace_id, &body.host_id).await?;
     }
     let changed = sqlx::query(
-        "UPDATE insight_links SET domain_id = $1, slug = $2, destination = $3, redirect_type = $4, enabled = $5 WHERE id = $6",
+        "UPDATE insight_links SET host_id = $1, slug = $2, destination = $3, redirect_type = $4, enabled = $5 WHERE id = $6",
     )
-    .bind(&body.domain_id)
+    .bind(&body.host_id)
     .bind(slug)
     .bind(destination)
     .bind(redirect_type)
@@ -1645,7 +1789,7 @@ async fn public_site(db: &Database, slug: &str) -> Result<PublicResource, AppErr
 async fn public_link(db: &Database, slug: &str) -> Result<PublicResource, AppError> {
     let row = sqlx::query(
         "SELECT l.id, d.hostname, l.slug, l.public_threshold, l.public_sections FROM insight_links l \
-         JOIN insight_domains d ON d.id = l.domain_id \
+         JOIN insight_link_hosts d ON d.id = l.host_id \
          WHERE l.public_slug = $1 AND l.public_enabled = 1",
     )
     .bind(slug)
@@ -1717,12 +1861,12 @@ async fn insert_link(db: &Database, project_id: Id, body: &LinkBody) -> Result<S
     let redirect_type = redirect_type(body.redirect_type.as_deref())?;
     let public_slug = format!("link-{}", &id[id.len().saturating_sub(8)..]);
     sqlx::query(
-        "INSERT INTO insight_links (id, project_id, domain_id, slug, destination, redirect_type, enabled, public_slug, public_sections, created_at) \
+        "INSERT INTO insight_links (id, project_id, host_id, slug, destination, redirect_type, enabled, public_slug, public_sections, created_at) \
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
     )
     .bind(&id)
     .bind(project_id.to_string())
-    .bind(&body.domain_id)
+    .bind(&body.host_id)
     .bind(slug)
     .bind(destination)
     .bind(redirect_type)
@@ -1750,8 +1894,8 @@ fn redirect_type(value: Option<&str>) -> Result<&'static str, AppError> {
 /// Every site query selects these, binding `$1` to the start of the last 24 hours. The subqueries
 /// run per site on the `(site_id, timestamp)` index, so the list stays one statement.
 const SITE_COLUMNS: &str = "s.id, s.project_id, s.public_id, s.name, s.domain, s.color, s.public_slug, \
-     s.public_enabled, s.public_threshold, s.public_sections, s.created_at, s.verified, s.verify_token, \
-     s.verified_at, s.daily_quota, \
+     s.public_enabled, s.public_threshold, s.public_sections, s.created_at, s.daily_quota, \
+     (SELECT wp.workspace_id FROM projects wp WHERE wp.id = s.project_id) AS workspace_id, \
      (SELECT MAX(e.timestamp) FROM insight_events e WHERE e.site_id = s.id) AS last_event_at, \
      (SELECT CAST(COUNT(DISTINCT e.session_id) AS BIGINT) FROM insight_events e \
       WHERE e.site_id = s.id AND e.timestamp >= $1 AND e.event_type <> 'performance') AS visitors_24h, \
@@ -1773,16 +1917,13 @@ async fn fetch_site(state: &AppState, id: &str) -> Result<Value, AppError> {
 async fn site_json(state: &AppState, row: &sqlx::any::AnyRow) -> Result<Value, AppError> {
     let id: String = row.try_get("id")?;
     let domain: String = row.try_get("domain")?;
-    let token = verify_token(state, "insight_sites", &id, row).await?;
-    let verified = row.try_get::<i64, _>("verified")? != 0;
+    let workspace_id: String = row.try_get("workspace_id")?;
+    let verified = crate::verify::covered(&state.db, &workspace_id, &domain).await?;
     let custom: Option<i64> = row.try_get("daily_quota")?;
     let global = quota::analytics_quota(&state.db).await?;
     let quota = quota::effective(global, custom);
     let used = quota::used(&state.db, quota::ANALYTICS, &id).await?;
     let dev = state.config.environment == EnvironmentMode::Development;
-    let verify_name = crate::verify::record_name(&domain);
-    let verify_value = crate::verify::record_value(&token);
-    let verified_at: Option<i64> = row.try_get("verified_at")?;
     Ok(json!({
         "id": id,
         "project_id": row.try_get::<String, _>("project_id")?,
@@ -1796,13 +1937,10 @@ async fn site_json(state: &AppState, row: &sqlx::any::AnyRow) -> Result<Value, A
         "public_sections": serde_json::from_str::<Vec<String>>(&row.try_get::<String, _>("public_sections")?).unwrap_or_default(),
         "created_at": row.try_get::<i64, _>("created_at")?,
         "verified": verified,
-        "verified_at": verified_at,
         "tracker_url": format!("{}/data.js", state.config.public_origin.trim_end_matches('/')),
         "last_event_at": row.try_get::<Option<i64>, _>("last_event_at")?,
         "visitors_24h": row.try_get::<i64, _>("visitors_24h")?,
         "pageviews_24h": row.try_get::<i64, _>("pageviews_24h")?,
-        "verify_name": verify_name,
-        "verify_value": verify_value,
         "ingest_open": verified || dev,
         "intake": state.analytics_intake.get(&id),
         "daily_quota": quota,
@@ -1846,73 +1984,27 @@ async fn set_site_quota(
     Ok(Json(fetch_site(&state, &id).await?))
 }
 
-async fn verify_site(
-    State(state): State<AppState>,
-    member: Member,
-    Path(id): Path<String>,
-) -> Result<Json<Value>, AppError> {
-    member.require_editor()?;
-    require_site(&state.db, member.workspace_id, &id).await?;
-    let ok = crate::verify::verify(&state, Owned::Site, &id).await?;
-    let site = fetch_site(&state, &id).await?;
-    if ok {
-        Ok(Json(site))
-    } else {
-        Err(AppError::BadRequest(
-            "The TXT record does not match this site yet.".into(),
-        ))
-    }
-}
+const LINK_HOST_COLUMNS: &str = "id, workspace_id, site_id, hostname, note, enabled, created_at";
 
-const DOMAIN_COLUMNS: &str =
-    "id, site_id, hostname, note, enabled, created_at, verified, verify_token, verified_at";
-
-async fn fetch_domain(state: &AppState, id: &str) -> Result<Value, AppError> {
+async fn fetch_link_host(state: &AppState, id: &str) -> Result<Value, AppError> {
     let row = sqlx::query(&format!(
-        "SELECT {DOMAIN_COLUMNS} FROM insight_domains WHERE id = $1"
+        "SELECT {LINK_HOST_COLUMNS} FROM insight_link_hosts WHERE id = $1"
     ))
     .bind(id)
     .fetch_optional(state.db.pool())
     .await?
     .ok_or(AppError::NotFound)?;
-    domain_json(state, &row).await
+    link_host_json(state, &row).await
 }
 
-/// Rows made before verification existed have no token. Give them one the
-/// first time they are shown.
-async fn verify_token(
-    state: &AppState,
-    table: &str,
-    id: &str,
-    row: &sqlx::any::AnyRow,
-) -> Result<String, AppError> {
-    let token: String = row.try_get("verify_token")?;
-    if !token.is_empty() {
-        return Ok(token);
-    }
-    let token = generate_token();
-    sqlx::query(&format!(
-        "UPDATE {table} SET verify_token = $1 WHERE id = $2 AND verify_token = ''"
-    ))
-    .bind(&token)
-    .bind(id)
-    .execute(state.db.pool())
-    .await?;
-    Ok(token)
-}
-
-async fn domain_json(state: &AppState, row: &sqlx::any::AnyRow) -> Result<Value, AppError> {
-    let id: String = row.try_get("id")?;
-    let token = verify_token(state, "insight_domains", &id, row).await?;
+async fn link_host_json(state: &AppState, row: &sqlx::any::AnyRow) -> Result<Value, AppError> {
     let hostname: String = row.try_get("hostname")?;
-    let verified = row.try_get::<i64, _>("verified")? != 0;
+    let workspace_id: String = row.try_get("workspace_id")?;
+    let verified = crate::verify::covered(&state.db, &workspace_id, &hostname).await?;
     Ok(json!({
-        "id": id,
+        "id": row.try_get::<String, _>("id")?,
         "site_id": row.try_get::<Option<String>, _>("site_id")?,
         "verified": verified,
-        "verified_at": row.try_get::<Option<i64>, _>("verified_at")?,
-        "verify_name": crate::verify::record_name(&hostname),
-        "verify_value": crate::verify::record_value(&token),
         "redirect_open": verified || state.config.environment == EnvironmentMode::Development,
         "hostname": hostname,
         "note": row.try_get::<String, _>("note")?,
@@ -1921,10 +2013,10 @@ async fn domain_json(state: &AppState, row: &sqlx::any::AnyRow) -> Result<Value,
     }))
 }
 
-const LINK_SELECT: &str = "SELECT l.id, l.project_id, l.domain_id, d.hostname, l.slug, l.destination, l.redirect_type, l.enabled, \
+const LINK_SELECT: &str = "SELECT l.id, l.project_id, l.host_id, d.hostname, l.slug, l.destination, l.redirect_type, l.enabled, \
      l.public_slug, l.public_enabled, l.public_threshold, l.public_sections, l.created_at, \
      CAST(COALESCE(SUM(s.clicks), 0) AS BIGINT) AS total_clicks \
-     FROM insight_links l JOIN insight_domains d ON d.id = l.domain_id \
+     FROM insight_links l JOIN insight_link_hosts d ON d.id = l.host_id \
      LEFT JOIN insight_link_daily s ON s.link_id = l.id";
 
 async fn fetch_link(db: &Database, id: &str) -> Result<Value, AppError> {
@@ -1942,7 +2034,7 @@ fn link_json(row: &sqlx::any::AnyRow) -> Result<Value, AppError> {
     Ok(json!({
         "id": row.try_get::<String, _>("id")?,
         "project_id": row.try_get::<String, _>("project_id")?,
-        "domain_id": row.try_get::<String, _>("domain_id")?,
+        "host_id": row.try_get::<String, _>("host_id")?,
         "hostname": row.try_get::<String, _>("hostname")?,
         "slug": row.try_get::<String, _>("slug")?,
         "destination": row.try_get::<String, _>("destination")?,
@@ -2009,31 +2101,38 @@ async fn require_link(db: &Database, workspace_id: Id, id: &str) -> Result<(), A
 async fn require_domain(db: &Database, workspace_id: Id, id: &str) -> Result<(), AppError> {
     require_row(
         db,
-        "SELECT id FROM insight_domains WHERE id = $1 AND workspace_id = $2",
+        "SELECT id FROM domains WHERE id = $1 AND workspace_id = $2",
         workspace_id,
         id,
     )
     .await
 }
 
-/// A link can move to or start on a domain only after its TXT record verifies.
-async fn require_verified_domain(
-    db: &Database,
-    workspace_id: Id,
-    id: &str,
-) -> Result<(), AppError> {
-    let verified: i64 = sqlx::query_scalar(
-        "SELECT verified FROM insight_domains WHERE id = $1 AND workspace_id = $2",
+async fn require_link_host(db: &Database, workspace_id: Id, id: &str) -> Result<(), AppError> {
+    require_row(
+        db,
+        "SELECT id FROM insight_link_hosts WHERE id = $1 AND workspace_id = $2",
+        workspace_id,
+        id,
+    )
+    .await
+}
+
+/// A link can move to or start on a host only after a verified domain covers it.
+async fn require_covered_host(db: &Database, workspace_id: Id, id: &str) -> Result<(), AppError> {
+    let workspace_id = workspace_id.to_string();
+    let hostname: String = sqlx::query_scalar(
+        "SELECT hostname FROM insight_link_hosts WHERE id = $1 AND workspace_id = $2",
     )
     .bind(id)
-    .bind(workspace_id.to_string())
+    .bind(&workspace_id)
     .fetch_optional(db.pool())
     .await?
     .ok_or(AppError::NotFound)?;
-    if verified == 0 {
+    if !crate::verify::covered(db, &workspace_id, &hostname).await? {
         return Err(AppError::field(
-            "domain_id",
-            "Verify this domain before you add links to it.",
+            "host_id",
+            "Verify a domain that covers this hostname before you add links to it.",
         ));
     }
     Ok(())
@@ -2084,7 +2183,7 @@ async fn allowed_hosts(
 ) -> Result<Vec<String>, AppError> {
     let mut hosts = vec![domain.to_owned()];
     let rows =
-        sqlx::query("SELECT hostname FROM insight_domains WHERE site_id = $1 AND enabled = 1")
+        sqlx::query("SELECT hostname FROM insight_link_hosts WHERE site_id = $1 AND enabled = 1")
             .bind(site_id)
             .fetch_all(db.pool())
             .await?;

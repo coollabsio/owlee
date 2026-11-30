@@ -17,6 +17,7 @@ import { ApiTokensPage } from "@/pages/api-tokens";
 import { AnalyticsPage, VisitorPage } from "@/pages/analytics";
 import { DashboardPage } from "@/pages/dashboard";
 import { HomePage } from "@/pages/home";
+import { DomainsPage } from "@/pages/domains";
 import { LinkDetailPage, LinksPage } from "@/pages/links";
 import { LogSourcesPage, LogsPage } from "@/pages/logs";
 import { LogSourceDetailPage } from "@/pages/telemetry-sources";
@@ -116,6 +117,7 @@ export function App() {
           <Route path="analytics/:siteId/visitors/:visitorId" element={<VisitorPage />} />
           <Route path="links" element={<LinksPage />} />
           <Route path="links/:linkId" element={<LinkDetailPage />} />
+          <Route path="domains" element={<DomainsPage />} />
           <Route path="errors" element={<IssuesPage />} />
           <Route path="errors/:id" element={<IssueDetailPage />} />
           <Route path="errors/:id/events/:eventId" element={<IssueDetailPage />} />

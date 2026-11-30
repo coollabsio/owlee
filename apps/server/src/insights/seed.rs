@@ -28,24 +28,36 @@ pub async fn seed_demo(state: &AppState, scope: &DemoScope) -> Result<(), AppErr
     .execute(state.db.pool())
     .await?;
 
-    let domain_id = Id::new().to_string();
+    for domain in ["coolify.io", "owlee.test"] {
+        sqlx::query(
+            "INSERT INTO domains (id, workspace_id, domain, verify_token, verified, verified_at, created_at) VALUES ($1, $2, $3, $4, 1, $5, $5)",
+        )
+        .bind(Id::new().to_string())
+        .bind(scope.workspace_id.to_string())
+        .bind(domain)
+        .bind(owlee_platform::generate_token())
+        .bind(now)
+        .execute(state.db.pool())
+        .await?;
+    }
+
+    let host_id = Id::new().to_string();
     sqlx::query(
-        "INSERT INTO insight_domains (id, workspace_id, site_id, hostname, note, enabled, created_at, verify_token) VALUES ($1, $2, $3, $4, $5, 1, $6, $7)",
+        "INSERT INTO insight_link_hosts (id, workspace_id, site_id, hostname, note, enabled, created_at) VALUES ($1, $2, $3, $4, $5, 1, $6)",
     )
-    .bind(&domain_id)
+    .bind(&host_id)
     .bind(scope.workspace_id.to_string())
     .bind(&site_id)
     .bind("go.owlee.test")
     .bind("Demo short domain. On this server, open /go/{slug}.")
     .bind(now)
-    .bind(owlee_platform::generate_token())
     .execute(state.db.pool())
     .await?;
 
     let coolify = insert_link(
         state,
         scope.website_project_id,
-        &domain_id,
+        &host_id,
         "coolify",
         "https://coolify.io",
         "temporary",
@@ -55,7 +67,7 @@ pub async fn seed_demo(state: &AppState, scope: &DemoScope) -> Result<(), AppErr
     let docs = insert_link(
         state,
         scope.api_project_id,
-        &domain_id,
+        &host_id,
         "docs",
         "https://coolify.io/docs",
         "temporary",
@@ -229,7 +241,7 @@ pub async fn seed_demo(state: &AppState, scope: &DemoScope) -> Result<(), AppErr
 async fn insert_link(
     state: &AppState,
     project_id: Id,
-    domain_id: &str,
+    host_id: &str,
     slug: &str,
     destination: &str,
     redirect_type: &str,
@@ -237,12 +249,12 @@ async fn insert_link(
 ) -> Result<String, AppError> {
     let id = Id::new().to_string();
     sqlx::query(
-        "INSERT INTO insight_links (id, project_id, domain_id, slug, destination, redirect_type, enabled, public_slug, public_sections, created_at) \
+        "INSERT INTO insight_links (id, project_id, host_id, slug, destination, redirect_type, enabled, public_slug, public_sections, created_at) \
          VALUES ($1, $2, $3, $4, $5, $6, 1, $7, $8, $9)",
     )
     .bind(&id)
     .bind(project_id.to_string())
-    .bind(domain_id)
+    .bind(host_id)
     .bind(slug)
     .bind(destination)
     .bind(redirect_type)

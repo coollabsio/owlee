@@ -174,7 +174,7 @@ async fn sqlite_collects_pageviews_and_counts_short_link_clicks() {
     let (status, domain, _) = call(
         &app,
         "POST",
-        "/api/domains",
+        "/api/link-hosts",
         Some(json!({"hostname": "go.owlee.test", "enabled": true})),
         Some(&editor),
         Some(BROWSER),
@@ -188,7 +188,7 @@ async fn sqlite_collects_pageviews_and_counts_short_link_clicks() {
         "/api/links",
         Some(json!({
             "project_id": editor.project_id,
-            "domain_id": domain["id"],
+            "host_id": domain["id"],
             "slug": "coolify",
             "destination": "https://coolify.io",
             "redirect_type": "temporary"
@@ -325,7 +325,7 @@ async fn another_workspace_cannot_reach_insights_by_id() {
     let (status, domain, _) = call(
         &app,
         "POST",
-        "/api/domains",
+        "/api/link-hosts",
         Some(json!({"hostname": "go.owlee.test", "site_id": site_id})),
         Some(&owner),
         Some(BROWSER),
@@ -333,10 +333,21 @@ async fn another_workspace_cannot_reach_insights_by_id() {
     .await;
     assert_eq!(status, StatusCode::CREATED, "{domain}");
     mark_verified(&state, &domain).await;
-    let domain_id = domain["id"].as_str().unwrap();
+    let host_id = domain["id"].as_str().unwrap();
+    let (status, registry, _) = call(
+        &app,
+        "POST",
+        "/api/domains",
+        Some(json!({"domain": "coolify.io"})),
+        Some(&owner),
+        Some(BROWSER),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{registry}");
+    let registry_id = registry["id"].as_str().unwrap();
     let link_body = json!({
         "project_id": owner.project_id,
-        "domain_id": domain_id,
+        "host_id": host_id,
         "slug": "coolify",
         "destination": "https://coolify.io"
     });
@@ -373,7 +384,14 @@ async fn another_workspace_cannot_reach_insights_by_id() {
             Some(link_body.clone()),
         ),
         ("DELETE", format!("/api/links/{link_id}"), None),
-        ("DELETE", format!("/api/domains/{domain_id}"), None),
+        ("DELETE", format!("/api/link-hosts/{host_id}"), None),
+        (
+            "PUT",
+            format!("/api/link-hosts/{host_id}"),
+            Some(json!({"hostname": "go.owlee.test"})),
+        ),
+        ("POST", format!("/api/domains/{registry_id}/verify"), None),
+        ("DELETE", format!("/api/domains/{registry_id}"), None),
     ] {
         let (status, body, _) =
             call(&app, method, &uri, body, Some(&outsider), Some(BROWSER)).await;
@@ -385,13 +403,13 @@ async fn another_workspace_cannot_reach_insights_by_id() {
             "/api/links",
             json!({
                 "project_id": outsider.project_id,
-                "domain_id": domain_id,
+                "host_id": host_id,
                 "slug": "borrowed",
                 "destination": "https://coolify.io"
             }),
         ),
         (
-            "/api/domains",
+            "/api/link-hosts",
             json!({"hostname": "go.evil.test", "site_id": site_id}),
         ),
         (
@@ -415,7 +433,12 @@ async fn another_workspace_cannot_reach_insights_by_id() {
         );
     }
 
-    for uri in ["/api/sites", "/api/links", "/api/domains"] {
+    for uri in [
+        "/api/sites",
+        "/api/links",
+        "/api/link-hosts",
+        "/api/domains",
+    ] {
         let (status, rows, _) = call(&app, "GET", uri, None, Some(&outsider), Some(BROWSER)).await;
         assert_eq!(status, StatusCode::OK, "{rows}");
         assert_eq!(rows, json!([]), "{uri} lists only the caller's workspace");
@@ -522,7 +545,7 @@ async fn another_workspace_cannot_take_a_go_slug() {
         let (status, domain, _) = call(
             &app,
             "POST",
-            "/api/domains",
+            "/api/link-hosts",
             Some(json!({"hostname": hostname})),
             Some(session),
             Some(BROWSER),
@@ -536,7 +559,7 @@ async fn another_workspace_cannot_take_a_go_slug() {
             "/api/links",
             Some(json!({
                 "project_id": session.project_id,
-                "domain_id": domain["id"],
+                "host_id": domain["id"],
                 "slug": "launch",
                 "destination": format!("https://{hostname}/launch")
             })),
@@ -719,7 +742,6 @@ async fn members_can_read_a_site_but_not_change_it() {
             format!("/api/sites/{site_id}/quota"),
             Some(json!({"daily_quota": 5})),
         ),
-        ("POST", format!("/api/sites/{site_id}/verify"), None),
         (
             "PUT",
             format!("/api/sites/{site_id}/public"),
@@ -774,13 +796,16 @@ async fn get_with(
     (response.status(), location)
 }
 
-/// Marks a domain verified, as if its TXT record resolved.
-async fn mark_verified(state: &AppState, domain: &Value) {
-    sqlx::query("UPDATE insight_domains SET verified = 1 WHERE id = $1")
-        .bind(domain["id"].as_str().unwrap())
-        .execute(state.db.pool())
-        .await
-        .unwrap();
+/// Adds a verified domain for a link host's hostname, as if its TXT record resolved.
+async fn mark_verified(state: &AppState, host: &Value) {
+    sqlx::query(
+        "INSERT INTO domains (id, workspace_id, domain, verify_token, verified, created_at) \
+         SELECT id, workspace_id, hostname, 'token', 1, 0 FROM insight_link_hosts WHERE id = $1",
+    )
+    .bind(host["id"].as_str().unwrap())
+    .execute(state.db.pool())
+    .await
+    .unwrap();
 }
 
 async fn create_link(
@@ -793,7 +818,7 @@ async fn create_link(
     let (status, domain, _) = call(
         app,
         "POST",
-        "/api/domains",
+        "/api/link-hosts",
         Some(json!({"hostname": hostname})),
         Some(session),
         Some(BROWSER),
@@ -807,7 +832,7 @@ async fn create_link(
         "/api/links",
         Some(json!({
             "project_id": session.project_id,
-            "domain_id": domain["id"],
+            "host_id": domain["id"],
             "slug": slug,
             "destination": "https://example.org/landing"
         })),
@@ -838,7 +863,7 @@ async fn a_link_destination_with_a_control_character_is_refused() {
                 uri,
                 Some(json!({
                     "project_id": editor.project_id,
-                    "domain_id": link["domain_id"],
+                    "host_id": link["host_id"],
                     "slug": slug,
                     "destination": format!("https://example.org/a{control}b")
                 })),
@@ -1028,22 +1053,62 @@ async fn public_stats_are_limited_per_client() {
     );
 }
 
-#[tokio::test]
-async fn a_link_hostname_redirects_only_after_its_txt_record_verifies() {
+async fn production_app() -> (Router, AppState, owlee_server::MapResolver) {
     let dir = tempfile::tempdir().unwrap();
     let mut config = testing_config(dir.path().join("owlee.sqlite"));
+    std::mem::forget(dir);
     config.environment = owlee_platform::EnvironmentMode::Production;
     config.public_origin = "http://owlee.example.com".to_owned();
     let mut state = boot(config).await.unwrap();
     let dns = owlee_server::MapResolver::default();
     state.dns = std::sync::Arc::new(dns.clone());
-    let app = router(state.clone());
+    (router(state.clone()), state, dns)
+}
+
+async fn create_link_host(app: &Router, session: &TestSession, hostname: &str) -> Value {
+    let (status, host, _) = call(
+        app,
+        "POST",
+        "/api/link-hosts",
+        Some(json!({"hostname": hostname})),
+        Some(session),
+        Some(BROWSER),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{host}");
+    host
+}
+
+async fn get_json(app: &Router, session: &TestSession, uri: &str) -> Value {
+    let (status, body, _) = call(app, "GET", uri, None, Some(session), Some(BROWSER)).await;
+    assert_eq!(status, StatusCode::OK, "{uri}: {body}");
+    body
+}
+
+async fn receive_from(app: &Router, public_id: &str, host: &str) -> StatusCode {
+    let origin = format!("https://{host}");
+    let request = Request::builder()
+        .method("POST")
+        .uri("/api/receive")
+        .header("user-agent", BROWSER)
+        .header("content-type", "application/json")
+        .header("origin", &origin)
+        .body(Body::from(
+            json!({"site": public_id, "type": "pageview", "url": format!("{origin}/")}).to_string(),
+        ))
+        .unwrap();
+    app.clone().oneshot(request).await.unwrap().status()
+}
+
+#[tokio::test]
+async fn one_verified_domain_covers_its_sites_and_link_hosts() {
+    let (app, state, dns) = production_app().await;
     let editor = editor_session(&state).await.unwrap();
 
     let (status, own, _) = call(
         &app,
         "POST",
-        "/api/domains",
+        "/api/link-hosts",
         Some(json!({"hostname": "Owlee.Example.com"})),
         Some(&editor),
         Some(BROWSER),
@@ -1051,21 +1116,31 @@ async fn a_link_hostname_redirects_only_after_its_txt_record_verifies() {
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{own}");
 
-    let (status, domain, _) = call(
-        &app,
-        "POST",
-        "/api/domains",
-        Some(json!({"hostname": "go.brand.test"})),
-        Some(&editor),
-        Some(BROWSER),
-    )
-    .await;
-    assert_eq!(status, StatusCode::CREATED, "{domain}");
-    let domain_id = domain["id"].as_str().unwrap();
+    let site = create_site(&app, &editor, "www.brand.test").await;
+    let site_id = site["id"].as_str().unwrap();
+    let public_id = site["public_id"].as_str().unwrap();
+    assert_eq!(
+        (&site["verified"], &site["ingest_open"]),
+        (&json!(false), &json!(false))
+    );
+    assert_eq!(site.get("verify_name"), None, "{site}");
+    let host = create_link_host(&app, &editor, "go.brand.test").await;
+    let host_id = host["id"].as_str().unwrap();
+    assert_eq!(
+        (&host["verified"], &host["redirect_open"]),
+        (&json!(false), &json!(false))
+    );
+    assert_eq!(host.get("verify_value"), None, "{host}");
+    let stranger = create_link_host(&app, &editor, "notbrand.test").await;
+    assert_eq!(
+        receive_from(&app, public_id, "www.brand.test").await,
+        StatusCode::FORBIDDEN
+    );
+
     let link_body = |slug: &str| {
         json!({
             "project_id": editor.project_id,
-            "domain_id": domain_id,
+            "host_id": host_id,
             "slug": slug,
             "destination": "https://example.org/landing"
         })
@@ -1080,35 +1155,83 @@ async fn a_link_hostname_redirects_only_after_its_txt_record_verifies() {
     )
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
-    assert!(body.to_string().contains("Verify this domain"), "{body}");
+    assert!(body.to_string().contains("host_id"), "{body}");
 
-    let verify = format!("/api/domains/{domain_id}/verify");
-    let (status, body, _) = call(&app, "POST", &verify, None, Some(&editor), Some(BROWSER)).await;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
-
-    // A domain made before verification existed has no token yet.
-    sqlx::query("UPDATE insight_domains SET verify_token = ''")
-        .execute(state.db.pool())
-        .await
-        .unwrap();
-    let (_, domains, _) = call(
+    let (status, domain, _) = call(
         &app,
-        "GET",
+        "POST",
         "/api/domains",
-        None,
+        Some(json!({"domain": "Brand.test"})),
         Some(&editor),
         Some(BROWSER),
     )
     .await;
-    assert_eq!(domains[0]["verified"], false);
-    assert_eq!(domains[0]["redirect_open"], false);
-    assert_eq!(domains[0]["verify_name"], "_owlee-verify.go.brand.test");
-    let value = domains[0]["verify_value"].as_str().unwrap().to_owned();
-    assert!(value.len() > "owlee-verify=".len(), "{value}");
-    dns.set("_owlee-verify.go.brand.test", vec![value]);
+    assert_eq!(status, StatusCode::CREATED, "{domain}");
+    assert_eq!(domain["domain"], "brand.test");
+    assert_eq!(domain["verified"], false);
+    assert_eq!(domain["verify_name"], "_owlee-verify.brand.test");
+    let (status, again, _) = call(
+        &app,
+        "POST",
+        "/api/domains",
+        Some(json!({"domain": "brand.test"})),
+        Some(&editor),
+        Some(BROWSER),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{again}");
+    let (status, bad, _) = call(
+        &app,
+        "POST",
+        "/api/domains",
+        Some(json!({"domain": "not a host"})),
+        Some(&editor),
+        Some(BROWSER),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{bad}");
+    assert!(bad.to_string().contains("domain"), "{bad}");
+
+    let domain_id = domain["id"].as_str().unwrap();
+    let verify = format!("/api/domains/{domain_id}/verify");
+    let (status, body, _) = call(&app, "POST", &verify, None, Some(&editor), Some(BROWSER)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let value = domain["verify_value"].as_str().unwrap().to_owned();
+    dns.set("_owlee-verify.brand.test", vec![value.clone()]);
     let (status, body, _) = call(&app, "POST", &verify, None, Some(&editor), Some(BROWSER)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["verified"], true);
+    assert_eq!(
+        (&body["sites"], &body["link_hosts"]),
+        (
+            &json!([{"id": site_id, "name": "Docs", "domain": "www.brand.test"}]),
+            &json!([{"id": host_id, "hostname": "go.brand.test"}]),
+        ),
+        "notbrand.test is not under brand.test"
+    );
+
+    let site = get_json(&app, &editor, &format!("/api/sites/{site_id}")).await;
+    assert_eq!(
+        (&site["verified"], &site["ingest_open"]),
+        (&json!(true), &json!(true))
+    );
+    let hosts = get_json(&app, &editor, "/api/link-hosts").await;
+    let by_name = |name: &str| {
+        hosts
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["hostname"] == name)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(by_name("go.brand.test")["verified"], true);
+    assert_eq!(by_name("go.brand.test")["redirect_open"], true);
+    assert_eq!(by_name("notbrand.test")["verified"], false);
+    assert_eq!(
+        receive_from(&app, public_id, "www.brand.test").await,
+        StatusCode::ACCEPTED
+    );
 
     let (status, link, _) = call(
         &app,
@@ -1120,6 +1243,22 @@ async fn a_link_hostname_redirects_only_after_its_txt_record_verifies() {
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "{link}");
+    assert_eq!(link["host_id"], host_id);
+    let (status, body, _) = call(
+        &app,
+        "POST",
+        "/api/links",
+        Some(json!({
+            "project_id": editor.project_id,
+            "host_id": stranger["id"],
+            "slug": "other",
+            "destination": "https://example.org/landing"
+        })),
+        Some(&editor),
+        Some(BROWSER),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     for slug in ["api", "login/now"] {
         let (status, body, _) = call(
             &app,
@@ -1133,16 +1272,127 @@ async fn a_link_hostname_redirects_only_after_its_txt_record_verifies() {
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{slug}: {body}");
     }
     let on_host = [("host", "go.brand.test")];
-
     let (status, location) = get_with(&app, "/launch", &on_host).await;
     assert_eq!(status, StatusCode::TEMPORARY_REDIRECT);
     assert_eq!(location.as_deref(), Some("https://example.org/landing"));
 
-    dns.set("_owlee-verify.go.brand.test", Vec::new());
+    dns.set("_owlee-verify.brand.test", Vec::new());
     assert_eq!(owlee_server::recheck_verified(&state).await.unwrap(), 1);
     let (status, location) = get_with(&app, "/launch", &on_host).await;
     assert!(!status.is_redirection(), "{status}");
     assert_eq!(location, None);
+
+    dns.set("_owlee-verify.brand.test", vec![value]);
+    let (status, body, _) = call(&app, "POST", &verify, None, Some(&editor), Some(BROWSER)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        get_with(&app, "/launch", &on_host).await.0,
+        StatusCode::TEMPORARY_REDIRECT
+    );
+
+    let (status, body, _) = call(
+        &app,
+        "DELETE",
+        &format!("/api/domains/{domain_id}"),
+        None,
+        Some(&editor),
+        Some(BROWSER),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    assert_eq!(get_json(&app, &editor, "/api/domains").await, json!([]));
+    let site = get_json(&app, &editor, &format!("/api/sites/{site_id}")).await;
+    assert_eq!(
+        (&site["verified"], &site["ingest_open"]),
+        (&json!(false), &json!(false))
+    );
+    let hosts = get_json(&app, &editor, "/api/link-hosts").await;
+    assert!(
+        hosts
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|row| row["verified"] == false),
+        "{hosts}"
+    );
+    assert_eq!(
+        receive_from(&app, public_id, "www.brand.test").await,
+        StatusCode::FORBIDDEN
+    );
+    assert!(!get_with(&app, "/launch", &on_host).await.0.is_redirection());
+}
+
+#[tokio::test]
+async fn a_verified_domain_does_not_cover_another_workspace() {
+    let (app, state, dns) = production_app().await;
+    let owner = editor_session(&state).await.unwrap();
+    let outsider = editor_session(&state).await.unwrap();
+    let (status, domain, _) = call(
+        &app,
+        "POST",
+        "/api/domains",
+        Some(json!({"domain": "brand.test"})),
+        Some(&owner),
+        Some(BROWSER),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{domain}");
+    dns.set(
+        "_owlee-verify.brand.test",
+        vec![domain["verify_value"].as_str().unwrap().to_owned()],
+    );
+    let (status, body, _) = call(
+        &app,
+        "POST",
+        &format!("/api/domains/{}/verify", domain["id"].as_str().unwrap()),
+        None,
+        Some(&owner),
+        Some(BROWSER),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let theirs = create_link_host(&app, &outsider, "go.brand.test").await;
+    assert_eq!(theirs["verified"], false);
+    let site = create_site(&app, &outsider, "www.brand.test").await;
+    assert_eq!(site["verified"], false);
+    assert_eq!(
+        receive_from(&app, site["public_id"].as_str().unwrap(), "www.brand.test").await,
+        StatusCode::FORBIDDEN
+    );
+    let (status, body, _) = call(
+        &app,
+        "POST",
+        "/api/links",
+        Some(json!({
+            "project_id": outsider.project_id,
+            "host_id": theirs["id"],
+            "slug": "launch",
+            "destination": "https://example.org/landing"
+        })),
+        Some(&outsider),
+        Some(BROWSER),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(get_json(&app, &outsider, "/api/domains").await, json!([]));
+
+    let (status, own, _) = call(
+        &app,
+        "POST",
+        "/api/domains",
+        Some(json!({"domain": "brand.test"})),
+        Some(&outsider),
+        Some(BROWSER),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "each workspace claims its own copy: {own}"
+    );
+    assert_eq!(own["verified"], false);
+    assert_ne!(own["verify_value"], domain["verify_value"]);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

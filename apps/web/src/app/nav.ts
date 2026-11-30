@@ -22,6 +22,7 @@ import {
   People,
   Profile,
   SecurityUser,
+  ShieldTick,
   Sms,
   Link,
   Siren,
@@ -117,13 +118,14 @@ export const products: Product[] = [
   {
     id: "analytics",
     label: "Analytics",
-    description: "Cookieless site analytics and short links.",
+    description: "Cookieless site analytics, short links, and the domains they run on.",
     icon: ChartLine,
     groups: [
       {
         links: [
           { to: "/analytics", label: "Sites", icon: ChartLine },
           { to: "/links", label: "Links", icon: Link },
+          { to: "/domains", label: "Domains", icon: ShieldTick },
         ],
       },
     ],

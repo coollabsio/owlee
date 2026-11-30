@@ -1,15 +1,15 @@
-//! DNS TXT ownership for analytics domains and short-link hostnames.
+//! DNS TXT ownership for the workspace domain registry (`domains`).
 //!
 //! Record: `_owlee-verify.example.com` TXT `owlee-verify=<token>`.
 //!
-//! Unverified domains may collect only while `OWLEE_ENV` is development (or
-//! unset, which is development). Production refuses the event until Verify
-//! succeeds. A later re-check clears `verified` when DNS answers and the
-//! token is gone. A lookup error leaves the flag alone so a resolver blip
-//! does not drop traffic. A short-link hostname follows the same rule for
-//! redirects served on that hostname. Status pages have no custom hostname.
+//! A site or short-link hostname is verified when a verified domain in the
+//! same workspace covers it. Unverified hosts may collect and redirect only
+//! while `OWLEE_ENV` is development (or unset, which is development). A later
+//! re-check clears `verified` when DNS answers and the token is gone. A lookup
+//! error leaves the flag alone so a resolver blip does not drop traffic.
 
 use owlee_insights::now_secs;
+use owlee_platform::Database;
 use sqlx::Row;
 
 use crate::error::AppError;
@@ -31,39 +31,42 @@ pub fn txt_matches(records: &[String], token: &str) -> bool {
     })
 }
 
-/// A row that holds a hostname, a token, and the `verified` flag.
-#[derive(Clone, Copy)]
-pub enum Owned {
-    Site,
-    LinkDomain,
+/// A verified `domain` covers itself and every subdomain. Only the zone owner
+/// can write `_owlee-verify.<domain>`, and that owner controls the subdomains.
+pub fn covers(domain: &str, host: &str) -> bool {
+    host == domain
+        || host
+            .strip_suffix(domain)
+            .is_some_and(|prefix| prefix.ends_with('.'))
 }
 
-impl Owned {
-    /// Table and the column that holds the hostname.
-    fn table(self) -> (&'static str, &'static str) {
-        match self {
-            Self::Site => ("insight_sites", "domain"),
-            Self::LinkDomain => ("insight_domains", "hostname"),
-        }
-    }
+/// The verified domains of a workspace.
+pub async fn verified_domains(
+    db: &Database,
+    workspace_id: &str,
+) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_scalar("SELECT domain FROM domains WHERE workspace_id = $1 AND verified = 1")
+        .bind(workspace_id)
+        .fetch_all(db.pool())
+        .await
 }
 
-pub async fn verify(state: &AppState, owned: Owned, id: &str) -> Result<bool, AppError> {
-    let (table, host) = owned.table();
-    let row = sqlx::query(&format!(
-        "SELECT {host} AS host, verify_token FROM {table} WHERE id = $1"
-    ))
-    .bind(id)
-    .fetch_optional(state.db.pool())
-    .await?
-    .ok_or(AppError::NotFound)?;
-    let domain: String = row.try_get("host")?;
+/// Whether a verified domain in the workspace covers `host`.
+pub async fn covered(db: &Database, workspace_id: &str, host: &str) -> Result<bool, sqlx::Error> {
+    Ok(verified_domains(db, workspace_id)
+        .await?
+        .iter()
+        .any(|domain| covers(domain, host)))
+}
+
+pub async fn verify(state: &AppState, id: &str) -> Result<bool, AppError> {
+    let row = sqlx::query("SELECT domain, verify_token FROM domains WHERE id = $1")
+        .bind(id)
+        .fetch_optional(state.db.pool())
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let domain: String = row.try_get("domain")?;
     let token: String = row.try_get("verify_token")?;
-    if token.is_empty() {
-        return Err(AppError::BadRequest(
-            "This domain has no verification token yet.".into(),
-        ));
-    }
     let name = record_name(&domain);
     let records = state.dns.lookup_txt(&name).await.map_err(|error| {
         tracing::warn!(%error, %name, "domain verification lookup failed");
@@ -71,57 +74,62 @@ pub async fn verify(state: &AppState, owned: Owned, id: &str) -> Result<bool, Ap
     })?;
     let ok = txt_matches(&records, &token);
     if ok {
-        sqlx::query(&format!(
-            "UPDATE {table} SET verified = 1, verified_at = $1 WHERE id = $2"
-        ))
-        .bind(now_secs())
-        .bind(id)
-        .execute(state.db.pool())
-        .await?;
+        sqlx::query("UPDATE domains SET verified = 1, verified_at = $1 WHERE id = $2")
+            .bind(now_secs())
+            .bind(id)
+            .execute(state.db.pool())
+            .await?;
     } else {
-        clear(state, table, id).await?;
+        clear(state, id).await?;
     }
     Ok(ok)
 }
 
-async fn clear(state: &AppState, table: &str, id: &str) -> Result<(), sqlx::Error> {
-    sqlx::query(&format!(
-        "UPDATE {table} SET verified = 0, verified_at = NULL WHERE id = $1"
-    ))
-    .bind(id)
-    .execute(state.db.pool())
-    .await?;
+async fn clear(state: &AppState, id: &str) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE domains SET verified = 0, verified_at = NULL WHERE id = $1")
+        .bind(id)
+        .execute(state.db.pool())
+        .await?;
     Ok(())
 }
 
 /// Hourly pass. Lookup failures are logged and do not clear a verified domain.
 pub async fn recheck_verified(state: &AppState) -> Result<usize, sqlx::Error> {
-    let mut cleared = 0;
-    for owned in [Owned::Site, Owned::LinkDomain] {
-        let (table, host) = owned.table();
-        let rows = sqlx::query(&format!(
-            "SELECT id, {host} AS host, verify_token FROM {table} \
-             WHERE verified = 1 AND verify_token != ''"
-        ))
+    let rows = sqlx::query("SELECT id, domain, verify_token FROM domains WHERE verified = 1")
         .fetch_all(state.db.pool())
         .await?;
-        for row in &rows {
-            let id: String = row.try_get("id")?;
-            let domain: String = row.try_get("host")?;
-            let token: String = row.try_get("verify_token")?;
-            let name = record_name(&domain);
-            match state.dns.lookup_txt(&name).await {
-                Ok(records) if txt_matches(&records, &token) => {}
-                Ok(_) => {
-                    clear(state, table, &id).await?;
-                    cleared += 1;
-                    tracing::info!(%domain, "domain verification lapsed");
-                }
-                Err(error) => {
-                    tracing::warn!(%error, %domain, "skipped domain re-check");
-                }
+    let mut cleared = 0;
+    for row in &rows {
+        let id: String = row.try_get("id")?;
+        let domain: String = row.try_get("domain")?;
+        let token: String = row.try_get("verify_token")?;
+        let name = record_name(&domain);
+        match state.dns.lookup_txt(&name).await {
+            Ok(records) if txt_matches(&records, &token) => {}
+            Ok(_) => {
+                clear(state, &id).await?;
+                cleared += 1;
+                tracing::info!(%domain, "domain verification lapsed");
+            }
+            Err(error) => {
+                tracing::warn!(%error, %domain, "skipped domain re-check");
             }
         }
     }
     Ok(cleared)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::covers;
+
+    #[test]
+    fn a_domain_covers_itself_and_its_subdomains_only() {
+        assert!(covers("example.com", "example.com"));
+        assert!(covers("example.com", "www.example.com"));
+        assert!(covers("example.com", "a.b.example.com"));
+        assert!(!covers("example.com", "notexample.com"));
+        assert!(!covers("www.example.com", "example.com"));
+        assert!(!covers("example.com", "example.com.evil.test"));
+    }
 }

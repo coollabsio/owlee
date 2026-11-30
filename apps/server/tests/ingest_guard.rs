@@ -1523,40 +1523,45 @@ async fn txt_verification(mut config: Config) {
     assert_eq!(created.body["ingest_open"], false);
     let site_id = created.body["id"].as_str().unwrap();
     let public_id = created.body["public_id"].as_str().unwrap();
-    let name = created.body["verify_name"].as_str().unwrap().to_owned();
-    let value = created.body["verify_value"].as_str().unwrap().to_owned();
     let origin = format!("https://{domain}");
-    assert_eq!(name, format!("_owlee-verify.{domain}"));
-    assert!(value.starts_with("owlee-verify="));
     let early = receive(&app, public_id, &origin).await;
     assert_eq!(early.status, StatusCode::FORBIDDEN, "{}", early.body);
 
-    dns.set(&name, vec!["unrelated".into()]);
-    let failed = send(
+    let registered = send(
         &app,
         "POST",
-        &format!("/api/sites/{site_id}/verify"),
-        Vec::new(),
+        "/api/domains",
+        json!({"domain": domain.clone()}).to_string().into_bytes(),
         Some(&cookie),
-        &[],
+        &[("content-type", "application/json")],
     )
     .await;
+    assert_eq!(
+        registered.status,
+        StatusCode::CREATED,
+        "{}",
+        registered.body
+    );
+    let name = registered.body["verify_name"].as_str().unwrap().to_owned();
+    let value = registered.body["verify_value"].as_str().unwrap().to_owned();
+    assert_eq!(name, format!("_owlee-verify.{domain}"));
+    assert!(value.starts_with("owlee-verify="));
+    let verify = format!(
+        "/api/domains/{}/verify",
+        registered.body["id"].as_str().unwrap()
+    );
+
+    dns.set(&name, vec!["unrelated".into()]);
+    let failed = send(&app, "POST", &verify, Vec::new(), Some(&cookie), &[]).await;
     assert_eq!(failed.status, StatusCode::BAD_REQUEST, "{}", failed.body);
     let still = get_site(&app, site_id, &cookie).await;
     assert_eq!(still["verified"], false);
 
     dns.set(&name, vec![value.clone()]);
-    let ok = send(
-        &app,
-        "POST",
-        &format!("/api/sites/{site_id}/verify"),
-        Vec::new(),
-        Some(&cookie),
-        &[],
-    )
-    .await;
+    let ok = send(&app, "POST", &verify, Vec::new(), Some(&cookie), &[]).await;
     assert_eq!(ok.status, StatusCode::OK, "{}", ok.body);
     assert_eq!(ok.body["verified"], true);
+    assert_eq!(ok.body["sites"][0]["id"], site_id);
     let accepted = receive(&app, public_id, &origin).await;
     assert_eq!(accepted.status, StatusCode::ACCEPTED, "{}", accepted.body);
 

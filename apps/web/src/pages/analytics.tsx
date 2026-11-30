@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, type ReactNode, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { BarList, DailyBars, Stat } from "@/components/charts";
-import { CodeBlock, GuideStep, ZoneDownload } from "@/components/setup-guide";
+import { CodeBlock, GuideStep } from "@/components/setup-guide";
 import { type Column, DataTable } from "@/components/data-table";
 import { Button, ConfirmDialog, Dialog, Empty, ErrorText, Field, Input, LayerCard, PageHeader, Select, Skeleton, Spinner, StatusBadge } from "@/components/ui";
 import { api, type InsightOverview, type InsightRow, type InsightSite } from "@/lib/api";
@@ -227,7 +227,7 @@ function SiteDetail({ siteId }: { siteId: string }) {
           ) : null
         }
       />
-      {site.ingest_open ? null : <UnverifiedBanner site={site} onOpen={() => setView({ tab: "settings" })} />}
+      {site.ingest_open ? null : <UnverifiedBanner site={site} />}
       {/* The rule lives on the wrapper. The nav overlaps it by 1px so the
           active underline covers that rule. Putting the overlap on the
           buttons, inside overflow-x-auto, computes overflow-y to auto and
@@ -260,7 +260,7 @@ function SiteDetail({ siteId }: { siteId: string }) {
   );
 }
 
-function UnverifiedBanner({ site, onOpen }: { site: InsightSite; onOpen: () => void }) {
+function UnverifiedBanner({ site }: { site: InsightSite }) {
   const canEdit = useCanEdit();
   return (
     <div
@@ -270,10 +270,10 @@ function UnverifiedBanner({ site, onOpen }: { site: InsightSite; onOpen: () => v
       <div className="min-w-0 flex-1 space-y-1">
         <p className="font-medium text-[var(--ui-fg)]">Page views from {site.domain} are dropped.</p>
         <p className="text-[var(--ui-fg-dim)]">
-          This server accepts events only after the domain's TXT record verifies.{canEdit ? "" : " An editor has to verify the domain."}
+          This server accepts events only after a verified domain covers {site.domain}.{canEdit ? "" : " An editor has to verify the domain."}
         </p>
       </div>
-      {canEdit ? <Button size="sm" onClick={onOpen}>Verify domain</Button> : null}
+      {canEdit ? <Link className="button is-sm" to={verifyLink(site.domain)}>Verify domain</Link> : null}
     </div>
   );
 }
@@ -537,27 +537,14 @@ const visitorActivityColumns: Column<VisitorActivity>[] = [
   { key: "type", header: "Type", className: "text-right!", sort: (item) => item.type, cell: (item) => item.type },
 ];
 
-function VerifyRecord({ site }: { site: InsightSite }) {
-  const client = useQueryClient();
-  const canEdit = useCanEdit();
-  const verify = useMutation({
-    mutationFn: () => api<InsightSite>(`/api/sites/${site.id}/verify`, { method: "POST" }),
-    onSuccess: () => client.invalidateQueries({ queryKey: ["sites"] }),
-  });
+const verifyLink = (host: string) => `/domains?add=${encodeURIComponent(host)}`;
+
+function VerifyNote({ site }: { site: InsightSite }) {
   return (
-    <>
-      <CodeBlock file="TXT name" code={site.verify_name} />
-      <CodeBlock file="TXT value" code={site.verify_value} />
-      <ZoneDownload hostname={site.domain} records={[{ name: site.verify_name, type: "TXT", value: site.verify_value }]} />
-      {canEdit ? (
-        <div>
-          <Button variant="primary" type="button" disabled={verify.isPending} onClick={() => verify.mutate()}>
-            {verify.isPending ? <><Spinner />Verifying…</> : "Verify"}
-          </Button>
-        </div>
-      ) : null}
-      <ErrorText error={verify.error} />
-    </>
+    <p className="text-[0.8125rem] text-[var(--ui-fg-dim)]">
+      <StatusBadge tone="warning">Unverified</StatusBadge> Verify {site.domain} or a parent domain on the{" "}
+      <Link className="row-link" to={verifyLink(site.domain)}>Domains page</Link>.
+    </p>
   );
 }
 
@@ -584,7 +571,6 @@ type TrackerVariant = (typeof trackerVariants)[number]["id"];
 function SetupPanel({ site, sawWaiting, overviewLink }: { site: InsightSite; sawWaiting: boolean; overviewLink: string }) {
   const [variantId, setVariantId] = useState<TrackerVariant>("html");
   const variant = trackerVariants.find((item) => item.id === variantId)!;
-  const canEdit = useCanEdit();
   const tag = `<script defer src="${site.tracker_url}" data-site="${site.public_id}"></script>`;
   const last = site.last_event_at;
   return (
@@ -595,11 +581,10 @@ function SetupPanel({ site, sawWaiting, overviewLink }: { site: InsightSite; saw
             <p className="text-[0.8125rem] text-[var(--ui-fg-dim)]"><StatusBadge tone="success">Verified</StatusBadge> {site.domain} is verified.</p>
           ) : (
             <>
+              <VerifyNote site={site} />
               <p className="text-[0.8125rem] text-[var(--ui-fg-dim)]">
-                {canEdit ? "Add this TXT record at your DNS host, then verify." : "An editor adds this TXT record at the DNS host and verifies the domain."}
-                {site.ingest_open ? " This server runs in development, so it accepts events before the domain verifies." : " Events are dropped until it verifies."}
+                {site.ingest_open ? "This server runs in development, so it accepts events before the domain verifies." : "Events are dropped until it verifies."}
               </p>
-              <VerifyRecord site={site} />
             </>
           )}
         </GuideStep>
@@ -655,6 +640,7 @@ function SettingsPanel({ site }: { site: InsightSite }) {
         actions={<StatusBadge tone={site.verified ? "success" : "warning"}>{site.verified ? "Verified" : "Unverified"}</StatusBadge>}
       >
         <div className="flex flex-col gap-3">
+          {site.verified ? null : <VerifyNote site={site} />}
           <p className="text-[0.8125rem] text-[var(--ui-fg-dim)]">
             {site.verified
               ? `${site.domain} is verified.`
@@ -662,7 +648,6 @@ function SettingsPanel({ site }: { site: InsightSite }) {
                 ? "This server runs in development, so it accepts events before the domain verifies. Production drops them."
                 : "Events are dropped until the domain verifies."}
           </p>
-          <VerifyRecord site={site} />
         </div>
       </LayerCard>
       <SiteQuota key={String(site.quota_override ?? "inherit")} site={site} />

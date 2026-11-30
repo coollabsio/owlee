@@ -6,82 +6,73 @@ import { type Column, DataTable } from "@/components/data-table";
 import { Button, ConfirmDialog, Dialog, ErrorText, Field, Input, LayerCard, PageHeader, Select, Skeleton, Spinner, StatusBadge } from "@/components/ui";
 import { ProjectField, ProjectTag } from "@/components/project";
 import { CodeBlock, ZoneDownload } from "@/components/setup-guide";
-import { api, type InsightDomain, type InsightLink, type InsightRow, type LinkOverview, type Meta } from "@/lib/api";
-import { type DnsRecord, pointRecord } from "@/lib/dns";
+import { api, type LinkHost, type InsightLink, type InsightRow, type LinkOverview, type Meta } from "@/lib/api";
+import { pointRecord } from "@/lib/dns";
 import { useCanEdit } from "@/lib/me";
 import { useListScope, useProjectChoice } from "@/lib/workspace";
 
-function VerifyDomain({ domain, onDone }: { domain: InsightDomain; onDone: () => void }) {
-  const client = useQueryClient();
-  const verify = useMutation({
-    mutationFn: () => api<InsightDomain>(`/api/domains/${domain.id}/verify`, { method: "POST" }),
-    onSuccess: async () => {
-      await client.invalidateQueries({ queryKey: ["domains"] });
-      onDone();
-    },
-  });
+function PointHost({ host }: { host: LinkHost }) {
   const origin = useQuery({ queryKey: ["meta"], queryFn: () => api<Meta>("/api/meta") }).data?.public_origin;
-  const point = origin ? pointRecord(domain.hostname, origin) : undefined;
-  const records: DnsRecord[] = [{ name: domain.verify_name, type: "TXT", value: domain.verify_value }, ...(point ? [point] : [])];
+  const point = origin ? pointRecord(host.hostname, origin) : undefined;
   return (
     <div className="space-y-4">
-      <p className="text-[0.8125rem] text-[var(--ui-fg-dim)]">
-        Add these records at your DNS host, then verify. The TXT record proves that you own the hostname. The {point?.type ?? "CNAME"} record sends its visitors to Owlee.
-        {domain.redirect_open ? "" : " Links on this hostname do not redirect until it verifies."}
-      </p>
-      <CodeBlock file="TXT name" code={domain.verify_name} />
-      <CodeBlock file="TXT value" code={domain.verify_value} />
-      {point ? <CodeBlock file={`${point.type} ${point.name}`} code={point.value} /> : null}
-      <ZoneDownload hostname={domain.hostname} records={records} />
-      <ErrorText error={verify.error} />
-      <Button variant="primary" type="button" disabled={verify.isPending} onClick={() => verify.mutate()}>
-        {verify.isPending ? <><Spinner />Verifying…</> : "Verify"}
-      </Button>
+      <p className="text-[0.8125rem] text-[var(--ui-fg-dim)]">Add this record at your DNS host. It sends visitors of {host.hostname} to Owlee.</p>
+      {point ? <CodeBlock file={`${point.type} ${point.name}`} code={point.value} /> : <Spinner />}
+      {point ? <ZoneDownload hostname={host.hostname} records={[point]} /> : null}
+      {host.verified ? null : (
+        <p className="text-[0.8125rem] text-[var(--ui-fg-dim)]">
+          {host.redirect_open ? "" : "Links on this hostname do not redirect until it verifies. "}
+          Verify {host.hostname} or a parent domain on the <Link className="row-link" to={verifyLink(host.hostname)}>Domains page</Link>.
+        </p>
+      )}
     </div>
   );
 }
 
-function domainStatus(domain: InsightDomain) {
-  if (!domain.enabled) return { label: "Off", tone: "neutral" } as const;
-  if (!domain.verified) return { label: "Unverified", tone: "warning" } as const;
+const verifyLink = (host: string) => `/domains?add=${encodeURIComponent(host)}`;
+
+function hostStatus(host: LinkHost) {
+  if (!host.enabled) return { label: "Off", tone: "neutral" } as const;
+  if (!host.verified) return { label: "Unverified", tone: "warning" } as const;
   return { label: "Enabled", tone: "success" } as const;
 }
 
 export function LinksPage() {
   const client = useQueryClient();
   const canEdit = useCanEdit();
-  const domains = useQuery({ queryKey: ["domains"], queryFn: () => api<InsightDomain[]>("/api/domains") });
+  const hosts = useQuery({ queryKey: ["link-hosts"], queryFn: () => api<LinkHost[]>("/api/link-hosts") });
   const scope = useListScope();
   const links = useQuery({ queryKey: scope.key("links"), queryFn: () => api<InsightLink[]>(scope.path("/api/links")) });
   const [projectId, setProjectId] = useProjectChoice();
-  const [openDomain, setOpenDomain] = useState(false);
+  const [openHost, setOpenHost] = useState(false);
   const [openLink, setOpenLink] = useState(false);
   const [hostname, setHostname] = useState("");
-  const [verifyId, setVerifyId] = useState("");
+  const [pointId, setPointId] = useState("");
   const [deleteId, setDeleteId] = useState("");
   const [slug, setSlug] = useState("");
   const [destination, setDestination] = useState("https://");
-  const [domainId, setDomainId] = useState("");
-  const createDomain = useMutation({
-    mutationFn: () => api<InsightDomain>("/api/domains", { method: "POST", body: JSON.stringify({ hostname, enabled: true }) }),
-    onSuccess: async () => {
-      setOpenDomain(false);
+  const [hostId, setHostId] = useState("");
+  const createHost = useMutation({
+    mutationFn: () => api<LinkHost>("/api/link-hosts", { method: "POST", body: JSON.stringify({ hostname, enabled: true }) }),
+    onSuccess: async (host) => {
+      setOpenHost(false);
       setHostname("");
-      await client.invalidateQueries({ queryKey: ["domains"] });
+      await Promise.all([client.invalidateQueries({ queryKey: ["link-hosts"] }), client.invalidateQueries({ queryKey: ["domains"] })]);
+      setPointId(host.id);
     },
   });
-  const deleteDomain = useMutation({
-    mutationFn: (id: string) => api(`/api/domains/${id}`, { method: "DELETE" }),
+  const deleteHost = useMutation({
+    mutationFn: (id: string) => api(`/api/link-hosts/${id}`, { method: "DELETE" }),
     onSuccess: async () => {
       setDeleteId("");
-      await Promise.all([client.invalidateQueries({ queryKey: ["domains"] }), client.invalidateQueries({ queryKey: ["links"] })]);
+      await Promise.all(["link-hosts", "links", "domains"].map((key) => client.invalidateQueries({ queryKey: [key] })));
     },
   });
   const createLink = useMutation({
     mutationFn: () =>
       api<InsightLink>("/api/links", {
         method: "POST",
-        body: JSON.stringify({ domain_id: domainId || verifiedDomains[0]?.id, slug, destination, redirect_type: "temporary", enabled: true, project_id: projectId }),
+        body: JSON.stringify({ host_id: hostId || verifiedHosts[0]?.id, slug, destination, redirect_type: "temporary", enabled: true, project_id: projectId }),
       }),
     onSuccess: async () => {
       setOpenLink(false);
@@ -89,23 +80,24 @@ export function LinksPage() {
       await client.invalidateQueries({ queryKey: ["links"] });
     },
   });
-  const domainRows = domains.data ?? [];
-  const verifiedDomains = domainRows.filter((domain) => domain.verified);
+  const hostRows = hosts.data ?? [];
+  const verifiedHosts = hostRows.filter((host) => host.verified);
   const linkRows = links.data ?? [];
-  const verifying = domains.data?.find((domain) => domain.id === verifyId);
-  const deleting = domains.data?.find((domain) => domain.id === deleteId);
-  const domainColumns: Column<InsightDomain>[] = [
-    { key: "hostname", header: "Hostname", sort: (domain) => domain.hostname, cellClassName: "font-medium text-[var(--ui-fg)]", cell: (domain) => domain.hostname },
+  const pointing = hostRows.find((host) => host.id === pointId);
+  const deleting = hostRows.find((host) => host.id === deleteId);
+  const hostColumns: Column<LinkHost>[] = [
+    { key: "hostname", header: "Hostname", sort: (host) => host.hostname, cellClassName: "font-medium text-[var(--ui-fg)]", cell: (host) => host.hostname },
     {
       key: "status",
       header: "Status",
       className: "text-right!",
-      sort: (domain) => domainStatus(domain).label,
-      cell: (domain) => (
+      sort: (host) => hostStatus(host).label,
+      cell: (host) => (
         <span className="inline-flex items-center gap-2">
-          {domain.verified || !canEdit ? null : <Button size="sm" onClick={() => setVerifyId(domain.id)}>Verify</Button>}
-          <StatusBadge tone={domainStatus(domain).tone}>{domainStatus(domain).label}</StatusBadge>
-          {canEdit ? <Button size="sm" variant="danger" onClick={() => { deleteDomain.reset(); setDeleteId(domain.id); }}>Delete</Button> : null}
+          {host.verified || !canEdit ? null : <Link className="button is-sm" to={verifyLink(host.hostname)}>Verify</Link>}
+          <Button size="sm" onClick={() => setPointId(host.id)}>DNS</Button>
+          <StatusBadge tone={hostStatus(host).tone}>{hostStatus(host).label}</StatusBadge>
+          {canEdit ? <Button size="sm" variant="danger" onClick={() => { deleteHost.reset(); setDeleteId(host.id); }}>Delete</Button> : null}
         </span>
       ),
     },
@@ -116,10 +108,10 @@ export function LinksPage() {
         title="Links"
         description="Short links on your own hostnames, plus /go/{slug} on this Owlee server. Clicks are counted the same way as page views: no cookies."
       />
-      {domainRows.length === 0 ? null : <LayerCard
+      {hostRows.length === 0 ? null : <LayerCard
         title="Short links"
         description="Open a link to see its clicks and referrers."
-        actions={canEdit ? <Button variant="primary" onClick={() => setOpenLink(true)} disabled={verifiedDomains.length === 0} title={verifiedDomains.length === 0 ? "Verify a domain before you add a link." : undefined}>New link</Button> : null}
+        actions={canEdit ? <Button variant="primary" onClick={() => setOpenLink(true)} disabled={verifiedHosts.length === 0} title={verifiedHosts.length === 0 ? "Verify a link host's domain before you add a link." : undefined}>New link</Button> : null}
         flush
       >
         {!links.isLoading && linkRows.length === 0 ? (
@@ -129,43 +121,43 @@ export function LinksPage() {
         )}
       </LayerCard>}
       <LayerCard
-        title="Domains"
-        description="A hostname redirects after its DNS TXT record verifies. /go/{slug} on this server works without it."
-        actions={canEdit ? <Button onClick={() => setOpenDomain(true)}>New domain</Button> : null}
+        title="Link hosts"
+        description="A hostname redirects once a verified domain covers it and its DNS points at Owlee. /go/{slug} on this server works without it."
+        actions={canEdit ? <Button onClick={() => setOpenHost(true)}>New link host</Button> : null}
         flush
       >
-        {!domains.isLoading && domainRows.length === 0 ? <CardEmpty title="No domains" body="Add a domain before you create a link." /> : (
-          <DataTable columns={domainColumns} rows={domainRows} rowKey={(domain) => domain.id} loading={domains.isLoading} />
+        {!hosts.isLoading && hostRows.length === 0 ? <CardEmpty title="No link hosts" body="Add a link host before you create a link." /> : (
+          <DataTable columns={hostColumns} rows={hostRows} rowKey={(host) => host.id} loading={hosts.isLoading} />
         )}
       </LayerCard>
-      <Dialog open={canEdit && openDomain} title="New domain" onClose={() => setOpenDomain(false)}>
-        <form className="space-y-4" onSubmit={(event: FormEvent) => { event.preventDefault(); createDomain.mutate(); }}>
+      <Dialog open={canEdit && openHost} title="New link host" onClose={() => setOpenHost(false)}>
+        <form className="space-y-4" onSubmit={(event: FormEvent) => { event.preventDefault(); createHost.mutate(); }}>
           <Field label="Hostname"><Input required value={hostname} onChange={(event) => setHostname(event.target.value)} placeholder="go.example.com" /></Field>
-          <ErrorText error={createDomain.error} />
-          <Button variant="primary" type="submit" disabled={createDomain.isPending}>{createDomain.isPending ? <><Spinner />Saving…</> : "Save domain"}</Button>
+          <ErrorText error={createHost.error} />
+          <Button variant="primary" type="submit" disabled={createHost.isPending}>{createHost.isPending ? <><Spinner />Saving…</> : "Save link host"}</Button>
         </form>
       </Dialog>
-      <Dialog open={canEdit && verifying !== undefined} title={`Verify ${verifying?.hostname ?? "domain"}`} onClose={() => setVerifyId("")}>
-        {verifying ? <VerifyDomain domain={verifying} onDone={() => setVerifyId("")} /> : null}
+      <Dialog open={pointing !== undefined} title={`Point ${pointing?.hostname ?? "link host"} at Owlee`} onClose={() => setPointId("")}>
+        {pointing ? <PointHost host={pointing} /> : null}
       </Dialog>
       <ConfirmDialog
         open={canEdit && deleting !== undefined}
-        title={`Delete ${deleting?.hostname ?? "domain"}?`}
-        description="The domain and every short link on it are deleted, with their click history. This cannot be undone."
-        pending={deleteDomain.isPending}
-        error={deleteDomain.error}
-        onConfirm={() => deleting && deleteDomain.mutate(deleting.id)}
+        title={`Delete ${deleting?.hostname ?? "link host"}?`}
+        description="The link host and every short link on it are deleted, with their click history. This cannot be undone."
+        pending={deleteHost.isPending}
+        error={deleteHost.error}
+        onConfirm={() => deleting && deleteHost.mutate(deleting.id)}
         onClose={() => setDeleteId("")}
       />
       <Dialog open={canEdit && openLink} title="New link" onClose={() => setOpenLink(false)}>
         <form className="space-y-4" onSubmit={(event: FormEvent) => { event.preventDefault(); createLink.mutate(); }}>
-          <Field label="Domain">
+          <Field label="Link host">
             <Select
-              aria-label="Domain"
+              aria-label="Link host"
               className="w-full"
-              value={domainId || verifiedDomains[0]?.id || ""}
-              options={verifiedDomains.map((domain) => ({ value: domain.id, label: domain.hostname }))}
-              onChange={(value) => setDomainId(value)}
+              value={hostId || verifiedHosts[0]?.id || ""}
+              options={verifiedHosts.map((host) => ({ value: host.id, label: host.hostname }))}
+              onChange={(value) => setHostId(value)}
             />
           </Field>
           <ProjectField value={projectId} onChange={setProjectId} />
@@ -245,7 +237,7 @@ const linkColumns: Column<InsightLink>[] = [
     ),
   },
   { key: "destination", header: "Destination", className: "hidden md:table-cell", sort: (link) => link.destination, cell: (link) => <div className="max-w-[24rem] truncate">{link.destination}</div> },
-  { key: "domain", header: "Domain", className: "hidden sm:table-cell", sort: (link) => link.hostname, cell: (link) => link.hostname },
+  { key: "host", header: "Host", className: "hidden sm:table-cell", sort: (link) => link.hostname, cell: (link) => link.hostname },
   { key: "clicks", header: "Clicks", className: "text-right!", cellClassName: "font-mono text-[0.75rem]", sort: (link) => link.total_clicks, cell: (link) => link.total_clicks },
 ];
 

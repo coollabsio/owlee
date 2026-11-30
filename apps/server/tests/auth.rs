@@ -225,8 +225,8 @@ async fn members_get_403_on_every_mutating_route_and_still_read() {
     });
     let channel = json!({"name": "Ops", "provider": "webhook", "config": {}, "monitor_ids": []});
     let public = json!({"enabled": true, "slug": "share", "threshold": 0, "sections": []});
-    let domain = json!({"hostname": "go.example.com"});
-    let link = json!({"project_id": project, "domain_id": id, "slug": "x", "destination": "https://example.com"});
+    let host = json!({"hostname": "go.example.com"});
+    let link = json!({"project_id": project, "host_id": id, "slug": "x", "destination": "https://example.com"});
     let quota = json!({"daily_quota": 10});
     let routes: Vec<(&str, String, Option<Value>)> = vec![
         ("POST", "/api/monitors".into(), Some(monitor.clone())),
@@ -283,7 +283,6 @@ async fn members_get_403_on_every_mutating_route_and_still_read() {
             Some(json!({"name": "Site", "domain": "example.com"})),
         ),
         ("DELETE", format!("/api/sites/{id}"), None),
-        ("POST", format!("/api/sites/{id}/verify"), None),
         ("PUT", format!("/api/sites/{id}/quota"), Some(quota.clone())),
         ("DELETE", format!("/api/sites/{id}/analytics"), None),
         (
@@ -291,9 +290,16 @@ async fn members_get_403_on_every_mutating_route_and_still_read() {
             format!("/api/sites/{id}/public"),
             Some(public.clone()),
         ),
-        ("POST", "/api/domains".into(), Some(domain.clone())),
-        ("PUT", format!("/api/domains/{id}"), Some(domain)),
+        (
+            "POST",
+            "/api/domains".into(),
+            Some(json!({"domain": "example.com"})),
+        ),
+        ("POST", format!("/api/domains/{id}/verify"), None),
         ("DELETE", format!("/api/domains/{id}"), None),
+        ("POST", "/api/link-hosts".into(), Some(host.clone())),
+        ("PUT", format!("/api/link-hosts/{id}"), Some(host)),
+        ("DELETE", format!("/api/link-hosts/{id}"), None),
         ("POST", "/api/links".into(), Some(link.clone())),
         ("PUT", format!("/api/links/{id}"), Some(link)),
         ("DELETE", format!("/api/links/{id}"), None),
