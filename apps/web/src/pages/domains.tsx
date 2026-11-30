@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { type Column, DataTable } from "@/components/data-table";
 import { Button, CardText, ConfirmDialog, Dialog, ErrorText, Field, Input, LayerCard, PageHeader, Spinner, StatusBadge } from "@/components/ui";
@@ -65,14 +65,23 @@ export function DomainsPage() {
   const refresh = useRefresh();
   const domains = useQuery({ queryKey: ["domains"], queryFn: () => api<Domain[]>("/api/domains") });
   const [params, setParams] = useSearchParams();
-  const [name, setName] = useState(() => params.get("add") ?? "");
-  const [open, setOpen] = useState(() => params.has("add"));
+  const [name, setName] = useState("");
+  const [open, setOpen] = useState(false);
   const [verifyId, setVerifyId] = useState("");
   const [deleteId, setDeleteId] = useState("");
-  const closeNew = () => {
-    setOpen(false);
-    if (params.has("add")) setParams({}, { replace: true });
-  };
+  const wanted = params.get("add");
+  // `?add=<host>` opens the domain that covers the host, or a new one for it.
+  useEffect(() => {
+    if (!wanted || !domains.data) return;
+    const match = domains.data.find((domain) => wanted === domain.domain || wanted.endsWith(`.${domain.domain}`));
+    if (match) setVerifyId(match.id);
+    else {
+      setName(wanted);
+      setOpen(true);
+    }
+    setParams({}, { replace: true });
+  }, [wanted, domains.data, setParams]);
+  const closeNew = () => setOpen(false);
   const create = useMutation({
     mutationFn: () => api<Domain>("/api/domains", { method: "POST", body: JSON.stringify({ domain: name }) }),
     onSuccess: async (domain) => {

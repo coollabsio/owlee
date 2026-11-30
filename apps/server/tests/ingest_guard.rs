@@ -1527,29 +1527,22 @@ async fn txt_verification(mut config: Config) {
     let early = receive(&app, public_id, &origin).await;
     assert_eq!(early.status, StatusCode::FORBIDDEN, "{}", early.body);
 
-    let registered = send(
-        &app,
-        "POST",
-        "/api/domains",
-        json!({"domain": domain.clone()}).to_string().into_bytes(),
-        Some(&cookie),
-        &[("content-type", "application/json")],
-    )
-    .await;
-    assert_eq!(
-        registered.status,
-        StatusCode::CREATED,
-        "{}",
-        registered.body
-    );
-    let name = registered.body["verify_name"].as_str().unwrap().to_owned();
-    let value = registered.body["verify_value"].as_str().unwrap().to_owned();
+    let listed = send(&app, "GET", "/api/domains", Vec::new(), Some(&cookie), &[]).await;
+    assert_eq!(listed.status, StatusCode::OK, "{}", listed.body);
+    let registered = listed
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["domain"] == domain.as_str())
+        .cloned();
+    let registered = registered.expect("saving the site adds its domain");
+    assert_eq!(registered["verified"], false);
+    let name = registered["verify_name"].as_str().unwrap().to_owned();
+    let value = registered["verify_value"].as_str().unwrap().to_owned();
     assert_eq!(name, format!("_owlee-verify.{domain}"));
     assert!(value.starts_with("owlee-verify="));
-    let verify = format!(
-        "/api/domains/{}/verify",
-        registered.body["id"].as_str().unwrap()
-    );
+    let verify = format!("/api/domains/{}/verify", registered["id"].as_str().unwrap());
 
     dns.set(&name, vec!["unrelated".into()]);
     let failed = send(&app, "POST", &verify, Vec::new(), Some(&cookie), &[]).await;

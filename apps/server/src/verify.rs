@@ -59,6 +59,35 @@ pub async fn covered(db: &Database, workspace_id: &str, host: &str) -> Result<bo
         .any(|domain| covers(domain, host)))
 }
 
+/// Adds `host` to the workspace's domains, unverified, unless a domain there
+/// already covers it. Runs when a site or link host is saved.
+pub async fn ensure_domain(
+    db: &Database,
+    workspace_id: &str,
+    host: &str,
+) -> Result<(), sqlx::Error> {
+    let domains: Vec<String> =
+        sqlx::query_scalar("SELECT domain FROM domains WHERE workspace_id = $1")
+            .bind(workspace_id)
+            .fetch_all(db.pool())
+            .await?;
+    if domains.iter().any(|domain| covers(domain, host)) {
+        return Ok(());
+    }
+    sqlx::query(
+        "INSERT INTO domains (id, workspace_id, domain, verify_token, created_at) \
+         VALUES ($1, $2, $3, $4, $5) ON CONFLICT (workspace_id, domain) DO NOTHING",
+    )
+    .bind(owlee_platform::Id::new().to_string())
+    .bind(workspace_id)
+    .bind(host)
+    .bind(owlee_platform::generate_token())
+    .bind(now_secs())
+    .execute(db.pool())
+    .await?;
+    Ok(())
+}
+
 pub async fn verify(state: &AppState, id: &str) -> Result<bool, AppError> {
     let row = sqlx::query("SELECT domain, verify_token FROM domains WHERE id = $1")
         .bind(id)

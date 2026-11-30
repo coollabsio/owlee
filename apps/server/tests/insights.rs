@@ -338,7 +338,7 @@ async fn another_workspace_cannot_reach_insights_by_id() {
         &app,
         "POST",
         "/api/domains",
-        Some(json!({"domain": "coolify.io"})),
+        Some(json!({"domain": "owner-only.test"})),
         Some(&owner),
         Some(BROWSER),
     )
@@ -796,12 +796,13 @@ async fn get_with(
     (response.status(), location)
 }
 
-/// Adds a verified domain for a link host's hostname, as if its TXT record resolved.
+/// Marks the domain that saving the link host added as verified, as if its TXT record resolved.
 async fn mark_verified(state: &AppState, host: &Value) {
     sqlx::query(
-        "INSERT INTO domains (id, workspace_id, domain, verify_token, verified, created_at) \
-         SELECT id, workspace_id, hostname, 'token', 1, 0 FROM insight_link_hosts WHERE id = $1",
+        "UPDATE domains SET verified = 1 WHERE domain = $1 AND workspace_id = \
+         (SELECT workspace_id FROM insight_link_hosts WHERE id = $2)",
     )
+    .bind(host["hostname"].as_str().unwrap())
     .bind(host["id"].as_str().unwrap())
     .execute(state.db.pool())
     .await
@@ -1300,7 +1301,14 @@ async fn one_verified_domain_covers_its_sites_and_link_hosts() {
     )
     .await;
     assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
-    assert_eq!(get_json(&app, &editor, "/api/domains").await, json!([]));
+    let left = get_json(&app, &editor, "/api/domains").await;
+    assert!(
+        left.as_array()
+            .unwrap()
+            .iter()
+            .all(|domain| domain["domain"] != "brand.test" && domain["verified"] == false),
+        "{left}"
+    );
     let site = get_json(&app, &editor, &format!("/api/sites/{site_id}")).await;
     assert_eq!(
         (&site["verified"], &site["ingest_open"]),
@@ -1375,7 +1383,15 @@ async fn a_verified_domain_does_not_cover_another_workspace() {
     )
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
-    assert_eq!(get_json(&app, &outsider, "/api/domains").await, json!([]));
+    let theirs_domains = get_json(&app, &outsider, "/api/domains").await;
+    assert!(
+        theirs_domains
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|domain| domain["verified"] == false),
+        "{theirs_domains}"
+    );
 
     let (status, own, _) = call(
         &app,
@@ -1430,4 +1446,46 @@ async fn sqlite_accepts_concurrent_pageviews() {
         .await
         .unwrap();
     assert_eq!(stored, 64);
+}
+
+#[tokio::test]
+async fn saving_a_site_or_link_host_adds_its_domain_once() {
+    let (app, state, _dns) = production_app().await;
+    let editor = editor_session(&state).await.unwrap();
+    let domains = || async {
+        let (status, body, _) = call(
+            &app,
+            "GET",
+            "/api/domains",
+            None,
+            Some(&editor),
+            Some(BROWSER),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        body.as_array()
+            .unwrap()
+            .iter()
+            .map(|domain| {
+                (
+                    domain["domain"].as_str().unwrap().to_owned(),
+                    domain["verified"].clone(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+
+    create_site(&app, &editor, "asd.test").await;
+    assert_eq!(domains().await, vec![("asd.test".to_owned(), json!(false))]);
+
+    create_site(&app, &editor, "www.asd.test").await;
+    create_link_host(&app, &editor, "go.asd.test").await;
+    create_link_host(&app, &editor, "go.other.test").await;
+    assert_eq!(
+        domains().await,
+        vec![
+            ("asd.test".to_owned(), json!(false)),
+            ("go.other.test".to_owned(), json!(false)),
+        ]
+    );
 }

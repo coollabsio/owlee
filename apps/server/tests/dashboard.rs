@@ -289,14 +289,11 @@ async fn dashboard_aggregates_monitors_errors_and_traffic() {
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "{domain}");
-    sqlx::query(
-        "INSERT INTO domains (id, workspace_id, domain, verify_token, verified, created_at) \
-         SELECT id, workspace_id, hostname, 'token', 1, 0 FROM insight_link_hosts WHERE id = $1",
-    )
-    .bind(domain["id"].as_str().unwrap())
-    .execute(state.db.pool())
-    .await
-    .unwrap();
+    sqlx::query("UPDATE domains SET verified = 1 WHERE domain = $1")
+        .bind("go.owlee.test")
+        .execute(state.db.pool())
+        .await
+        .unwrap();
     let (status, link, _, _) = call(
         &app,
         "POST",

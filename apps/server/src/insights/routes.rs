@@ -633,6 +633,7 @@ async fn create_site(
     .execute(state.db.pool())
     .await
     .map_err(map_db)?;
+    crate::verify::ensure_domain(&state.db, &member.workspace_id.to_string(), &domain).await?;
     Ok((StatusCode::CREATED, Json(fetch_site(&state, &id).await?)))
 }
 
@@ -662,7 +663,7 @@ async fn update_site(
     let changed =
         sqlx::query("UPDATE insight_sites SET name = $1, domain = $2, color = $3 WHERE id = $4")
             .bind(name)
-            .bind(domain)
+            .bind(&domain)
             .bind(color)
             .bind(&id)
             .execute(state.db.pool())
@@ -672,6 +673,7 @@ async fn update_site(
     if changed == 0 {
         return Err(AppError::NotFound);
     }
+    crate::verify::ensure_domain(&state.db, &member.workspace_id.to_string(), &domain).await?;
     Ok(Json(fetch_site(&state, &id).await?))
 }
 
@@ -1205,6 +1207,7 @@ async fn create_link_host(
     .execute(state.db.pool())
     .await
     .map_err(map_db)?;
+    crate::verify::ensure_domain(&state.db, &member.workspace_id.to_string(), &hostname).await?;
     Ok((
         StatusCode::CREATED,
         Json(fetch_link_host(&state, &id).await?),
@@ -1226,7 +1229,7 @@ async fn update_link_host(
     let changed = sqlx::query(
         "UPDATE insight_link_hosts SET hostname = $1, note = $2, enabled = $3, site_id = $4 WHERE id = $5",
     )
-    .bind(hostname)
+    .bind(&hostname)
     .bind(body.note.unwrap_or_default())
     .bind(i64::from(body.enabled.unwrap_or(true)))
     .bind(&body.site_id)
@@ -1238,6 +1241,7 @@ async fn update_link_host(
     if changed == 0 {
         return Err(AppError::NotFound);
     }
+    crate::verify::ensure_domain(&state.db, &member.workspace_id.to_string(), &hostname).await?;
     Ok(Json(fetch_link_host(&state, &id).await?))
 }
 
