@@ -4,6 +4,7 @@ import { UptimeBars } from "@/components/charts";
 import { type Column, DataTable } from "@/components/data-table";
 import { Empty, LayerCard, PageHeader, StatusBadge } from "@/components/ui";
 import { api, type Overview } from "@/lib/api";
+import { useCanEdit } from "@/lib/me";
 import { formatTime, percent, stateLabel, timeAgo } from "@/lib/utils";
 import { useListScope } from "@/lib/workspace";
 
@@ -17,6 +18,7 @@ function tone(state: string): "success" | "warning" | "error" | "neutral" | "inf
 
 export function DashboardPage() {
   const scope = useListScope();
+  const canEdit = useCanEdit();
   const overview = useQuery({
     queryKey: scope.key("overview"),
     queryFn: () => api<Overview>(scope.path("/api/overview")),
@@ -27,7 +29,7 @@ export function DashboardPage() {
   const degraded = monitors.filter((monitor) => monitor.state === "degraded").length;
   const summary =
     monitors.length === 0
-      ? { tone: "neutral" as const, title: "No monitors yet", body: "Add a check and Owlee will start recording it." }
+      ? { tone: "neutral" as const, title: "Loading", body: "Reading the latest checks." }
       : down === monitors.length
         ? { tone: "error" as const, title: "Major outage", body: "Every monitor is down." }
         : down > 0
@@ -43,35 +45,42 @@ export function DashboardPage() {
   const incidents = overview.data?.incidents ?? [];
   const activity = overview.data?.activity ?? [];
 
+  const header = <PageHeader title="Overview" description="Live checks, uptime, and the incidents customers can see." />;
+
+  if (monitors.length === 0 && !overview.isLoading && !overview.error) {
+    return (
+      <div className="flex flex-col gap-6">
+        {header}
+        <Empty
+          title="Nothing is being watched"
+          body="Create an HTTP or TCP monitor. The scheduler probes it on the interval you set and opens an incident after repeated failures."
+          action={canEdit ? <Link className="button button-highlighted" to="/monitors">Create a monitor</Link> : undefined}
+        />
+      </div>
+    );
+  }
+
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader title="Overview" description="Live checks, uptime, and the incidents customers can see." />
+      {header}
       <LayerCard title="System status" actions={<StatusBadge tone={summary.tone}>{summary.title}</StatusBadge>}>
         <p className="text-[0.8125rem] text-[var(--ui-fg-dim)]">{summary.body}</p>
       </LayerCard>
       {overview.error ? <p className="field-error">{(overview.error as Error).message}</p> : null}
-      {monitors.length === 0 && !overview.isLoading ? (
-        <Empty
-          title="Nothing is being watched"
-          body="Create an HTTP or TCP monitor. The scheduler probes it on the interval you set and opens an incident after repeated failures."
-          action={<Link className="auth-text-link" to="/monitors">Create a monitor</Link>}
+      <LayerCard
+        title="Monitors"
+        description="30-day history"
+        actions={<Link className="text-[0.6875rem] font-medium text-[var(--ui-fg-faint)] hover:text-[var(--ui-fg)]" to="/monitors">View all</Link>}
+        flush
+      >
+        <DataTable
+          columns={monitorColumns}
+          rows={monitors}
+          rowKey={(monitor) => monitor.id}
+          rowLink={(monitor) => `/monitors/${monitor.id}`}
+          loading={overview.isLoading}
         />
-      ) : (
-        <LayerCard
-          title="Monitors"
-          description="30-day history"
-          actions={<Link className="text-[0.6875rem] font-medium text-[var(--ui-fg-faint)] hover:text-[var(--ui-fg)]" to="/monitors">View all</Link>}
-          flush
-        >
-          <DataTable
-            columns={monitorColumns}
-            rows={monitors}
-            rowKey={(monitor) => monitor.id}
-            rowLink={(monitor) => `/monitors/${monitor.id}`}
-            loading={overview.isLoading}
-          />
-        </LayerCard>
-      )}
+      </LayerCard>
       <div className="grid items-start gap-6 lg:grid-cols-2">
         <LayerCard title="Open incidents" flush>
           {incidents.length === 0 ? (
