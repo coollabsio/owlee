@@ -289,6 +289,11 @@ async fn dashboard_aggregates_monitors_errors_and_traffic() {
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "{domain}");
+    sqlx::query("UPDATE insight_domains SET verified = 1 WHERE id = $1")
+        .bind(domain["id"].as_str().unwrap())
+        .execute(state.db.pool())
+        .await
+        .unwrap();
     let (status, link, _, _) = call(
         &app,
         "POST",

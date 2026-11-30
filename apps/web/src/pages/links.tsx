@@ -3,7 +3,7 @@ import { type FormEvent, useState } from "react";
 import { Link, useParams } from "react-router";
 import { BarList, DailyBars, Stat } from "@/components/charts";
 import { type Column, DataTable } from "@/components/data-table";
-import { Button, Dialog, ErrorText, Field, Input, LayerCard, PageHeader, Select, Skeleton, Spinner, StatusBadge } from "@/components/ui";
+import { Button, ConfirmDialog, Dialog, ErrorText, Field, Input, LayerCard, PageHeader, Select, Skeleton, Spinner, StatusBadge } from "@/components/ui";
 import { ProjectField, ProjectTag } from "@/components/project";
 import { CodeBlock, ZoneDownload } from "@/components/setup-guide";
 import { api, type InsightDomain, type InsightLink, type InsightRow, type LinkOverview, type Meta } from "@/lib/api";
@@ -58,6 +58,7 @@ export function LinksPage() {
   const [openLink, setOpenLink] = useState(false);
   const [hostname, setHostname] = useState("");
   const [verifyId, setVerifyId] = useState("");
+  const [deleteId, setDeleteId] = useState("");
   const [slug, setSlug] = useState("");
   const [destination, setDestination] = useState("https://");
   const [domainId, setDomainId] = useState("");
@@ -69,11 +70,18 @@ export function LinksPage() {
       await client.invalidateQueries({ queryKey: ["domains"] });
     },
   });
+  const deleteDomain = useMutation({
+    mutationFn: (id: string) => api(`/api/domains/${id}`, { method: "DELETE" }),
+    onSuccess: async () => {
+      setDeleteId("");
+      await Promise.all([client.invalidateQueries({ queryKey: ["domains"] }), client.invalidateQueries({ queryKey: ["links"] })]);
+    },
+  });
   const createLink = useMutation({
     mutationFn: () =>
       api<InsightLink>("/api/links", {
         method: "POST",
-        body: JSON.stringify({ domain_id: domainId || domains.data?.[0]?.id, slug, destination, redirect_type: "temporary", enabled: true, project_id: projectId }),
+        body: JSON.stringify({ domain_id: domainId || verifiedDomains[0]?.id, slug, destination, redirect_type: "temporary", enabled: true, project_id: projectId }),
       }),
     onSuccess: async () => {
       setOpenLink(false);
@@ -82,8 +90,10 @@ export function LinksPage() {
     },
   });
   const domainRows = domains.data ?? [];
+  const verifiedDomains = domainRows.filter((domain) => domain.verified);
   const linkRows = links.data ?? [];
   const verifying = domains.data?.find((domain) => domain.id === verifyId);
+  const deleting = domains.data?.find((domain) => domain.id === deleteId);
   const domainColumns: Column<InsightDomain>[] = [
     { key: "hostname", header: "Hostname", sort: (domain) => domain.hostname, cellClassName: "font-medium text-[var(--ui-fg)]", cell: (domain) => domain.hostname },
     {
@@ -95,6 +105,7 @@ export function LinksPage() {
         <span className="inline-flex items-center gap-2">
           {domain.verified || !canEdit ? null : <Button size="sm" onClick={() => setVerifyId(domain.id)}>Verify</Button>}
           <StatusBadge tone={domainStatus(domain).tone}>{domainStatus(domain).label}</StatusBadge>
+          {canEdit ? <Button size="sm" variant="danger" onClick={() => { deleteDomain.reset(); setDeleteId(domain.id); }}>Delete</Button> : null}
         </span>
       ),
     },
@@ -105,10 +116,10 @@ export function LinksPage() {
         title="Links"
         description="Short links on your own hostnames, plus /go/{slug} on this Owlee server. Clicks are counted the same way as page views: no cookies."
       />
-      <LayerCard
+      {domainRows.length === 0 ? null : <LayerCard
         title="Short links"
         description="Open a link to see its clicks and referrers."
-        actions={canEdit ? <Button variant="primary" onClick={() => setOpenLink(true)} disabled={domainRows.length === 0}>New link</Button> : null}
+        actions={canEdit ? <Button variant="primary" onClick={() => setOpenLink(true)} disabled={verifiedDomains.length === 0} title={verifiedDomains.length === 0 ? "Verify a domain before you add a link." : undefined}>New link</Button> : null}
         flush
       >
         {!links.isLoading && linkRows.length === 0 ? (
@@ -116,7 +127,7 @@ export function LinksPage() {
         ) : (
           <DataTable columns={linkColumns} rows={linkRows} rowKey={(link) => link.id} rowLink={(link) => `/links/${link.id}`} loading={links.isLoading} />
         )}
-      </LayerCard>
+      </LayerCard>}
       <LayerCard
         title="Domains"
         description="A hostname redirects after its DNS TXT record verifies. /go/{slug} on this server works without it."
@@ -137,14 +148,23 @@ export function LinksPage() {
       <Dialog open={canEdit && verifying !== undefined} title={`Verify ${verifying?.hostname ?? "domain"}`} onClose={() => setVerifyId("")}>
         {verifying ? <VerifyDomain domain={verifying} onDone={() => setVerifyId("")} /> : null}
       </Dialog>
+      <ConfirmDialog
+        open={canEdit && deleting !== undefined}
+        title={`Delete ${deleting?.hostname ?? "domain"}?`}
+        description="The domain and every short link on it are deleted, with their click history. This cannot be undone."
+        pending={deleteDomain.isPending}
+        error={deleteDomain.error}
+        onConfirm={() => deleting && deleteDomain.mutate(deleting.id)}
+        onClose={() => setDeleteId("")}
+      />
       <Dialog open={canEdit && openLink} title="New link" onClose={() => setOpenLink(false)}>
         <form className="space-y-4" onSubmit={(event: FormEvent) => { event.preventDefault(); createLink.mutate(); }}>
           <Field label="Domain">
             <Select
               aria-label="Domain"
               className="w-full"
-              value={domainId || domains.data?.[0]?.id || ""}
-              options={(domains.data ?? []).map((domain) => ({ value: domain.id, label: domain.hostname }))}
+              value={domainId || verifiedDomains[0]?.id || ""}
+              options={verifiedDomains.map((domain) => ({ value: domain.id, label: domain.hostname }))}
               onChange={(value) => setDomainId(value)}
             />
           </Field>

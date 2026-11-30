@@ -181,6 +181,7 @@ async fn sqlite_collects_pageviews_and_counts_short_link_clicks() {
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "{domain}");
+    mark_verified(&state, &domain).await;
     let (status, link, _) = call(
         &app,
         "POST",
@@ -331,6 +332,7 @@ async fn another_workspace_cannot_reach_insights_by_id() {
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "{domain}");
+    mark_verified(&state, &domain).await;
     let domain_id = domain["id"].as_str().unwrap();
     let link_body = json!({
         "project_id": owner.project_id,
@@ -527,6 +529,7 @@ async fn another_workspace_cannot_take_a_go_slug() {
         )
         .await;
         assert_eq!(status, StatusCode::CREATED, "{domain}");
+        mark_verified(&state, &domain).await;
         let (status, link, _) = call(
             &app,
             "POST",
@@ -771,7 +774,22 @@ async fn get_with(
     (response.status(), location)
 }
 
-async fn create_link(app: &Router, session: &TestSession, hostname: &str, slug: &str) -> Value {
+/// Marks a domain verified, as if its TXT record resolved.
+async fn mark_verified(state: &AppState, domain: &Value) {
+    sqlx::query("UPDATE insight_domains SET verified = 1 WHERE id = $1")
+        .bind(domain["id"].as_str().unwrap())
+        .execute(state.db.pool())
+        .await
+        .unwrap();
+}
+
+async fn create_link(
+    app: &Router,
+    state: &AppState,
+    session: &TestSession,
+    hostname: &str,
+    slug: &str,
+) -> Value {
     let (status, domain, _) = call(
         app,
         "POST",
@@ -782,6 +800,7 @@ async fn create_link(app: &Router, session: &TestSession, hostname: &str, slug: 
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "{domain}");
+    mark_verified(state, &domain).await;
     let (status, link, _) = call(
         app,
         "POST",
@@ -804,7 +823,7 @@ async fn create_link(app: &Router, session: &TestSession, hostname: &str, slug: 
 async fn a_link_destination_with_a_control_character_is_refused() {
     let (app, state) = app().await;
     let editor = editor_session(&state).await.unwrap();
-    let link = create_link(&app, &editor, "go.brand.test", "launch").await;
+    let link = create_link(&app, &state, &editor, "go.brand.test", "launch").await;
     let existing = format!("/api/links/{}", link["id"].as_str().unwrap());
     for control in [
         '\0', '\t', '\n', '\r', '\u{1b}', '\u{1f}', '\u{7f}', '\u{80}', '\u{9f}',
@@ -892,7 +911,7 @@ async fn requests_from_another_origin_do_not_use_the_site_bucket() {
 async fn clicks_past_the_limit_redirect_without_being_counted() {
     let (app, state) = app().await;
     let editor = editor_session(&state).await.unwrap();
-    let link = create_link(&app, &editor, "go.limit.test", "launch").await;
+    let link = create_link(&app, &state, &editor, "go.limit.test", "launch").await;
     for _ in 0..12 {
         let (status, location) = get_with(&app, "/go/launch", &[]).await;
         assert_eq!(status, StatusCode::TEMPORARY_REDIRECT);
@@ -918,7 +937,7 @@ async fn values_past_the_daily_cap_are_counted_as_other() {
     let (app, state) = app().await;
     let editor = editor_session(&state).await.unwrap();
     let site = create_site(&app, &editor, "coolify.io").await;
-    let link = create_link(&app, &editor, "go.cap.test", "launch").await;
+    let link = create_link(&app, &state, &editor, "go.cap.test", "launch").await;
     let day = owlee_insights::day(owlee_insights::now_secs());
     let mut tx = state.db.begin().await.unwrap();
     for (table, owner_column, owner, dimension) in [
@@ -1032,30 +1051,36 @@ async fn a_link_hostname_redirects_only_after_its_txt_record_verifies() {
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{own}");
 
-    let link = create_link(&app, &editor, "go.brand.test", "launch").await;
-    let domain_id = link["domain_id"].as_str().unwrap();
-    for slug in ["api", "login/now"] {
-        let (status, body, _) = call(
-            &app,
-            "POST",
-            "/api/links",
-            Some(json!({
-                "project_id": editor.project_id,
-                "domain_id": domain_id,
-                "slug": slug,
-                "destination": "https://example.org/phish"
-            })),
-            Some(&editor),
-            Some(BROWSER),
-        )
-        .await;
-        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{slug}: {body}");
-    }
-
-    let on_host = [("host", "go.brand.test")];
-    let (status, location) = get_with(&app, "/launch", &on_host).await;
-    assert!(!status.is_redirection(), "{status}");
-    assert_eq!(location, None);
+    let (status, domain, _) = call(
+        &app,
+        "POST",
+        "/api/domains",
+        Some(json!({"hostname": "go.brand.test"})),
+        Some(&editor),
+        Some(BROWSER),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{domain}");
+    let domain_id = domain["id"].as_str().unwrap();
+    let link_body = |slug: &str| {
+        json!({
+            "project_id": editor.project_id,
+            "domain_id": domain_id,
+            "slug": slug,
+            "destination": "https://example.org/landing"
+        })
+    };
+    let (status, body, _) = call(
+        &app,
+        "POST",
+        "/api/links",
+        Some(link_body("launch")),
+        Some(&editor),
+        Some(BROWSER),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert!(body.to_string().contains("Verify this domain"), "{body}");
 
     let verify = format!("/api/domains/{domain_id}/verify");
     let (status, body, _) = call(&app, "POST", &verify, None, Some(&editor), Some(BROWSER)).await;
@@ -1084,6 +1109,30 @@ async fn a_link_hostname_redirects_only_after_its_txt_record_verifies() {
     let (status, body, _) = call(&app, "POST", &verify, None, Some(&editor), Some(BROWSER)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["verified"], true);
+
+    let (status, link, _) = call(
+        &app,
+        "POST",
+        "/api/links",
+        Some(link_body("launch")),
+        Some(&editor),
+        Some(BROWSER),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{link}");
+    for slug in ["api", "login/now"] {
+        let (status, body, _) = call(
+            &app,
+            "POST",
+            "/api/links",
+            Some(link_body(slug)),
+            Some(&editor),
+            Some(BROWSER),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{slug}: {body}");
+    }
+    let on_host = [("host", "go.brand.test")];
 
     let (status, location) = get_with(&app, "/launch", &on_host).await;
     assert_eq!(status, StatusCode::TEMPORARY_REDIRECT);

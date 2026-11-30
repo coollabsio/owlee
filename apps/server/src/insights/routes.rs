@@ -1159,7 +1159,7 @@ async fn create_link(
 ) -> Result<(StatusCode, Json<Value>), AppError> {
     member.require_editor()?;
     let project_id = owning_project(&state.db, &member, &project_id).await?;
-    require_domain(&state.db, member.workspace_id, &body.domain_id).await?;
+    require_verified_domain(&state.db, member.workspace_id, &body.domain_id).await?;
     let id = insert_link(&state.db, project_id, &body).await?;
     Ok((StatusCode::CREATED, Json(fetch_link(&state.db, &id).await?)))
 }
@@ -1184,7 +1184,13 @@ async fn update_link(
     let slug = field("slug", clean_link_slug(&body.slug))?;
     let destination = field("destination", clean_destination(&body.destination))?;
     let redirect_type = redirect_type(body.redirect_type.as_deref())?;
-    require_domain(&state.db, member.workspace_id, &body.domain_id).await?;
+    let current: String = sqlx::query_scalar("SELECT domain_id FROM insight_links WHERE id = $1")
+        .bind(&id)
+        .fetch_one(state.db.pool())
+        .await?;
+    if current != body.domain_id {
+        require_verified_domain(&state.db, member.workspace_id, &body.domain_id).await?;
+    }
     let changed = sqlx::query(
         "UPDATE insight_links SET domain_id = $1, slug = $2, destination = $3, redirect_type = $4, enabled = $5 WHERE id = $6",
     )
@@ -2008,6 +2014,29 @@ async fn require_domain(db: &Database, workspace_id: Id, id: &str) -> Result<(),
         id,
     )
     .await
+}
+
+/// A link can move to or start on a domain only after its TXT record verifies.
+async fn require_verified_domain(
+    db: &Database,
+    workspace_id: Id,
+    id: &str,
+) -> Result<(), AppError> {
+    let verified: i64 = sqlx::query_scalar(
+        "SELECT verified FROM insight_domains WHERE id = $1 AND workspace_id = $2",
+    )
+    .bind(id)
+    .bind(workspace_id.to_string())
+    .fetch_optional(db.pool())
+    .await?
+    .ok_or(AppError::NotFound)?;
+    if verified == 0 {
+        return Err(AppError::field(
+            "domain_id",
+            "Verify this domain before you add links to it.",
+        ));
+    }
+    Ok(())
 }
 
 async fn require_row(db: &Database, sql: &str, workspace_id: Id, id: &str) -> Result<(), AppError> {
