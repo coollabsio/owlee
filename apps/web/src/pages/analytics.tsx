@@ -121,7 +121,6 @@ const siteColumns: Column<InsightSite>[] = [
       <span className="inline-flex items-center gap-2">
         <Link className="row-link" to={`/analytics/${site.id}`}>{site.name}</Link>
         <ProjectTag id={site.project_id} />
-        {site.last_event_at == null ? <StatusBadge tone="info">Waiting for data</StatusBadge> : null}
       </span>
     ),
   },
