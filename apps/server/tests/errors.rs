@@ -881,7 +881,11 @@ async fn members_only_read(app: &Router, state: &AppState, editor: &TestSession)
             "/api/error-issues/bulk".to_owned(),
             json!({"ids": [issue_id], "status": "resolved"}),
         ),
-        ("DELETE", format!("/api/error-issues/{issue_id}"), Value::Null),
+        (
+            "DELETE",
+            format!("/api/error-issues/{issue_id}"),
+            Value::Null,
+        ),
         (
             "DELETE",
             "/api/error-issues/bulk".to_owned(),
@@ -922,8 +926,16 @@ async fn other_workspaces_get_404(app: &Router, state: &AppState, owner: &TestSe
             format!("/api/error-issues/{issue_id}"),
             json!({"status": "resolved"}),
         ),
-        ("DELETE", format!("/api/error-issues/{issue_id}"), Value::Null),
-        ("DELETE", format!("/api/error-issues/{short_id}"), Value::Null),
+        (
+            "DELETE",
+            format!("/api/error-issues/{issue_id}"),
+            Value::Null,
+        ),
+        (
+            "DELETE",
+            format!("/api/error-issues/{short_id}"),
+            Value::Null,
+        ),
         ("GET", format!("/api/error-events/{event_id}"), Value::Null),
         (
             "GET",
