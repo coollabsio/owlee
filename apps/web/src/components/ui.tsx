@@ -734,6 +734,16 @@ export function LoadMore({
   );
 }
 
+/** The empty state inside a table card, when a search or filter matches nothing. */
+export function CardText({ title, body }: { title: string; body?: string }) {
+  return (
+    <div className="flex min-h-32 flex-col items-center justify-center px-4 py-8 text-center">
+      <p className="text-[0.875rem] font-medium text-[var(--ui-fg)]">{title}</p>
+      {body ? <p className="mx-auto mt-1 max-w-[28rem] text-[0.8125rem] text-[var(--ui-fg-faint)]">{body}</p> : null}
+    </div>
+  );
+}
+
 export function Empty({
   icon: Icon,
   title,

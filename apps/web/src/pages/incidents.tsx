@@ -3,7 +3,7 @@ import { type FormEvent, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { Search4 as Search } from "reicon-react";
 import { type Column, DataTable } from "@/components/data-table";
-import { Button, ConfirmDialog, Dialog, Empty, ErrorText, Field, FilterChips, FilterValue, Input, LayerCard, LoadMore, PageHeader, Select, Skeleton, Spinner, StatusBadge, Textarea } from "@/components/ui";
+import { Button, CardText, ConfirmDialog, Dialog, Empty, ErrorText, Field, FilterChips, FilterValue, Input, LayerCard, LoadMore, PageHeader, Select, Skeleton, Spinner, StatusBadge, Textarea } from "@/components/ui";
 import { ProjectField, ProjectTag } from "@/components/project";
 import { ApiError, api, flattenPages, withCursor, type Incident, type Monitor, type Paged, type StatusPage } from "@/lib/api";
 import { useDebounced } from "@/pages/issue-detail";
@@ -20,15 +20,6 @@ function impactTone(impact: string) {
 
 export function statusTone(status: string) {
   return status === "resolved" ? "success" : status === "investigating" ? "warning" : "info";
-}
-
-function CardText({ title, body }: { title: string; body?: string }) {
-  return (
-    <div className="flex min-h-32 flex-col items-center justify-center px-4 py-8 text-center">
-      <p className="text-[0.875rem] font-medium text-[var(--ui-fg)]">{title}</p>
-      {body ? <p className="mx-auto mt-1 max-w-[28rem] text-[0.8125rem] text-[var(--ui-fg-faint)]">{body}</p> : null}
-    </div>
-  );
 }
 
 export function IncidentsPage() {

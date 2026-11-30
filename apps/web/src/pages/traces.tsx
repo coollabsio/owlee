@@ -4,7 +4,7 @@ import { ChevronDown, X } from "reicon-react";
 import { Link, NavLink, useParams, useSearchParams } from "react-router";
 import { SeriesChart, Stat } from "@/components/charts";
 import { type Column, DataTable } from "@/components/data-table";
-import { CopyButton, Empty, ErrorText, LayerCard, LoadMore, PageHeader, Skeleton, StatusBadge } from "@/components/ui";
+import { CardText, CopyButton, Empty, ErrorText, LayerCard, LoadMore, PageHeader, Skeleton, StatusBadge } from "@/components/ui";
 import { ApiError, api, flattenPages, withCursor } from "@/lib/api";
 import {
   hasFilter,
@@ -160,8 +160,8 @@ function TraceList({ q, range }: { q: string; range: RangeSpec }) {
   ];
 
   return (
-    <>
-      <div className="flex flex-col gap-3">
+    <LayerCard title="Spans" description="Newest first." flush>
+      <div className="flex flex-col gap-3 border-b border-[var(--ui-divider)] p-3">
         <div className="flex flex-col gap-2 lg:flex-row lg:items-start">
           <SearchBox
             q={q}
@@ -177,19 +177,15 @@ function TraceList({ q, range }: { q: string; range: RangeSpec }) {
           <FacetButton active={hasFilter(q, "status", "error")} onClick={() => setQuery(toggleFilter(q, "status", "error"))}>Errors only</FacetButton>
           <FacetButton active={hasFilter(q, "duration", ">1s")} onClick={() => setQuery(toggleFilter(q, "duration", ">1s"))}>Slower than 1 s</FacetButton>
         </div>
+        {traces.isError && !fields.q && !fields.to && !fields.from ? <ErrorText error={traces.error} /> : null}
       </div>
-      {traces.isError && !fields.q && !fields.to && !fields.from ? <ErrorText error={traces.error} /> : null}
-      <LayerCard flush>
-        {traces.isSuccess && rows.length === 0 ? (
-          <p className="px-4 py-10 text-center text-[0.8125rem] text-[var(--ui-fg-faint)]">
-            No traces match in this range. Widen the range or change the search.
-          </p>
-        ) : (
-          <DataTable columns={columns} rows={rows} rowKey={(row) => row.id} rowLink={(row) => tracePath(row.traceId, row.spanId)} loading={traces.isLoading} />
-        )}
-        <LoadMore query={traces} label="Load older" />
-      </LayerCard>
-    </>
+      {traces.isSuccess && rows.length === 0 ? (
+        <CardText title="No matching spans" body="No traces match in this range. Widen the range or change the search." />
+      ) : (
+        <DataTable columns={columns} rows={rows} rowKey={(row) => row.id} rowLink={(row) => tracePath(row.traceId, row.spanId)} loading={traces.isLoading} />
+      )}
+      <LoadMore query={traces} label="Load older" />
+    </LayerCard>
   );
 }
 
@@ -250,22 +246,22 @@ export function ServicesPage() {
     <div className="flex flex-col gap-6">
       <PageHeader title="Traces" description="Request rate, errors, and latency of the entry spans of each service." />
       <TracesTabs />
-      <RangePicker
-        key={JSON.stringify(range)}
-        range={range}
-        options={SERVICE_RANGES}
-        error={fields.to ?? fields.from}
-        onChange={(next) => {
-          setAnchor(Date.now());
-          update((params) => writeRange(params, next, SERVICE_RANGES));
-        }}
-      />
-      {services.isError && !fields.to && !fields.from ? <ErrorText error={services.error} /> : null}
-      <LayerCard flush>
+      <LayerCard title="Services" description="Entry spans of each service." flush>
+        <div className="flex flex-col gap-3 border-b border-[var(--ui-divider)] p-3">
+          <RangePicker
+            key={JSON.stringify(range)}
+            range={range}
+            options={SERVICE_RANGES}
+            error={fields.to ?? fields.from}
+            onChange={(next) => {
+              setAnchor(Date.now());
+              update((params) => writeRange(params, next, SERVICE_RANGES));
+            }}
+          />
+          {services.isError && !fields.to && !fields.from ? <ErrorText error={services.error} /> : null}
+        </div>
         {services.isSuccess && services.data.items.length === 0 ? (
-          <p className="px-4 py-10 text-center text-[0.8125rem] text-[var(--ui-fg-faint)]">
-            No service sent spans in this range. Services show up once a source sends traces.
-          </p>
+          <CardText title="No services" body="No service sent spans in this range. Services show up once a source sends traces." />
         ) : (
           <DataTable
             columns={columns}
@@ -373,7 +369,7 @@ export function ServicePage() {
       </div>
       <LayerCard title="Operations" flush>
         {detail.isSuccess && data && data.operations.length === 0 ? (
-          <p className="px-4 py-10 text-center text-[0.8125rem] text-[var(--ui-fg-faint)]">No requests in this range.</p>
+          <CardText title="No requests" body="No requests in this range." />
         ) : (
           <DataTable columns={columns} rows={data?.operations ?? []} rowKey={(row) => row.operation} rowLink={path} loading={detail.isLoading} />
         )}
@@ -461,7 +457,7 @@ function TraceView({ trace }: { trace: TraceDetail }) {
       <div className={cn("grid gap-4", selected && "xl:grid-cols-[minmax(0,1fr)_28rem]")}>
         <LayerCard title="Waterfall" flush>
           {rows.length === 0 ? (
-            <p className="px-4 py-10 text-center text-[0.8125rem] text-[var(--ui-fg-faint)]">No spans of this trace arrived. Its logs and errors are below.</p>
+            <CardText title="No spans" body="No spans of this trace arrived. Its logs and errors are below." />
           ) : (
             <Waterfall trace={trace} rows={rows} colors={colors} selectedId={selected?.spanId ?? null} onSelect={select} />
           )}
@@ -734,7 +730,7 @@ function TraceLogs({ trace }: { trace: TraceDetail }) {
       flush
     >
       {trace.logs.length === 0 ? (
-        <p className="px-4 py-8 text-center text-[0.8125rem] text-[var(--ui-fg-faint)]">No logs carry this trace id.</p>
+        <CardText title="No logs" body="No logs carry this trace id." />
       ) : (
         <DataTable columns={columns} rows={trace.logs} rowKey={(row) => row.id} rowLink={logPath} />
       )}
@@ -757,7 +753,7 @@ function TraceErrors({ errors }: { errors: TraceError[] }) {
   return (
     <LayerCard title="Errors" flush>
       {errors.length === 0 ? (
-        <p className="px-4 py-8 text-center text-[0.8125rem] text-[var(--ui-fg-faint)]">No error events carry this trace id.</p>
+        <CardText title="No errors" body="No error events carry this trace id." />
       ) : (
         <DataTable columns={columns} rows={errors} rowKey={(row) => row.eventId} rowLink={path} />
       )}

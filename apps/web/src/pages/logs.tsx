@@ -3,7 +3,7 @@ import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "rea
 import { X } from "reicon-react";
 import { Link, NavLink, useSearchParams } from "react-router";
 import { type Column, DataTable } from "@/components/data-table";
-import { Button, ErrorText, Input, LayerCard, LoadMore, PageHeader, Select, Skeleton, StatusBadge } from "@/components/ui";
+import { Button, CardText, ErrorText, Input, LayerCard, LoadMore, PageHeader, Select, Skeleton, StatusBadge } from "@/components/ui";
 import { ApiError, api, flattenPages, withCursor } from "@/lib/api";
 import {
   customRangeError,
@@ -186,44 +186,44 @@ function LogsView({
   ];
 
   return (
-    <>
-      <div className="flex flex-col gap-3">
-        <div className="flex flex-col gap-2 lg:flex-row lg:items-start">
-          <SearchBox q={q} error={fields.q} label="Search logs" placeholder="timeout service:api level:>=warn -env:dev" help={HELP} onSubmit={(next) => (next === q ? setAnchor(Date.now()) : update((params) => (next ? params.set("q", next) : params.delete("q"))))} />
-          <RangePicker range={range} error={fields.to ?? fields.from} onChange={(next) => update((params) => writeRange(params, next))} />
-          <TailButton tail={tail} disabled={range.kind === "custom" || !firstPage} onStart={startTail} onStop={() => setTail({ status: "off" })} />
-        </div>
-        {tail.status === "expired" ? (
-          <p className="flex items-center gap-2 text-[0.8125rem] text-[var(--ui-fg-faint)]">
-            Live tail stopped after 10 minutes.
-            <Button size="sm" onClick={startTail}>Start again</Button>
-          </p>
-        ) : null}
-        {tailError ? <ErrorText error={tailError} /> : null}
-        <FacetBar facets={facets.data} q={q} onToggle={(key, value) => update((params) => params.set("q", toggleFilter(q, key, value)))} />
-      </div>
-      {logs.isError && !fields.q && !fields.to && !fields.from ? <ErrorText error={logs.error} /> : null}
-      <div className={cn("grid gap-4", selected && "xl:grid-cols-[minmax(0,1fr)_28rem]")}>
-        <LayerCard flush>
-          {logs.isSuccess && rows.length === 0 ? (
-            <p className="px-4 py-10 text-center text-[0.8125rem] text-[var(--ui-fg-faint)]">
-              No logs match in this range. Widen the range or change the search.
+    <div className={cn("grid gap-4", selected && "xl:grid-cols-[minmax(0,1fr)_28rem]")}>
+      <LayerCard
+        title="Log stream"
+        description="Newest first."
+        flush
+        actions={<TailButton tail={tail} disabled={range.kind === "custom" || !firstPage} onStart={startTail} onStop={() => setTail({ status: "off" })} />}
+      >
+        <div className="flex flex-col gap-3 border-b border-[var(--ui-divider)] p-3">
+          <div className="flex flex-col gap-2 lg:flex-row lg:items-start">
+            <SearchBox q={q} error={fields.q} label="Search logs" placeholder="timeout service:api level:>=warn -env:dev" help={HELP} onSubmit={(next) => (next === q ? setAnchor(Date.now()) : update((params) => (next ? params.set("q", next) : params.delete("q"))))} />
+            <RangePicker range={range} error={fields.to ?? fields.from} onChange={(next) => update((params) => writeRange(params, next))} />
+          </div>
+          {tail.status === "expired" ? (
+            <p className="flex items-center gap-2 text-[0.8125rem] text-[var(--ui-fg-faint)]">
+              Live tail stopped after 10 minutes.
+              <Button size="sm" onClick={startTail}>Start again</Button>
             </p>
-          ) : (
-            <DataTable
-              columns={columns}
-              rows={rows}
-              rowKey={(row) => row.id}
-              onRowClick={(row) => select(row.id === selected ? null : row.id)}
-              rowSelected={(row) => row.id === selected}
-              loading={logs.isLoading}
-            />
-          )}
-          <LoadMore query={logs} label="Load older" />
-        </LayerCard>
-        {selected ? <LogPanel id={selected} onClose={() => select(null)} /> : null}
-      </div>
-    </>
+          ) : null}
+          {tailError ? <ErrorText error={tailError} /> : null}
+          {logs.isError && !fields.q && !fields.to && !fields.from ? <ErrorText error={logs.error} /> : null}
+          <FacetBar facets={facets.data} q={q} onToggle={(key, value) => update((params) => params.set("q", toggleFilter(q, key, value)))} />
+        </div>
+        {logs.isSuccess && rows.length === 0 ? (
+          <CardText title="No matching logs" body="No logs match in this range. Widen the range or change the search." />
+        ) : (
+          <DataTable
+            columns={columns}
+            rows={rows}
+            rowKey={(row) => row.id}
+            onRowClick={(row) => select(row.id === selected ? null : row.id)}
+            rowSelected={(row) => row.id === selected}
+            loading={logs.isLoading}
+          />
+        )}
+        <LoadMore query={logs} label="Load older" />
+      </LayerCard>
+      {selected ? <LogPanel id={selected} onClose={() => select(null)} /> : null}
+    </div>
   );
 }
 

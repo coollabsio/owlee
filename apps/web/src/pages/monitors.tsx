@@ -4,7 +4,7 @@ import { Link, useLocation, useNavigate, useNavigationType, useParams, useSearch
 import { Search4 as Search } from "reicon-react";
 import { LatencyChart, UptimeBars } from "@/components/charts";
 import { type Column, DataTable, nextSort, type SortState, sortRows } from "@/components/data-table";
-import { Button, Collapsible, ConfirmDialog, Dialog, Empty, ErrorText, Field, Input, LayerCard, PageHeader, Select, Skeleton, Spinner, StatusBadge, Switch, Textarea } from "@/components/ui";
+import { Button, CardText, Collapsible, ConfirmDialog, Dialog, Empty, ErrorText, Field, Input, LayerCard, PageHeader, Select, Skeleton, Spinner, StatusBadge, Switch, Textarea } from "@/components/ui";
 import { ProjectField, ProjectTag } from "@/components/project";
 import { ApiError, type Agent, api, type Assertion, type CheckOutcome, type Monitor, type Check, type MonitorDetail } from "@/lib/api";
 import { useCanEdit } from "@/lib/me";
@@ -637,15 +637,6 @@ function Stat({ label, value }: { label: string; value: string }) {
     <div>
       <div className="text-[0.6875rem] font-medium text-[var(--ui-fg-faint)]">{label}</div>
       <div className="mt-1 text-xl font-semibold text-[var(--ui-fg)]">{value}</div>
-    </div>
-  );
-}
-
-function CardText({ title, body }: { title: string; body?: string }) {
-  return (
-    <div className="flex min-h-32 flex-col items-center justify-center px-4 py-8 text-center">
-      <p className="text-[0.875rem] font-medium text-[var(--ui-fg)]">{title}</p>
-      {body ? <p className="mx-auto mt-1 max-w-[28rem] text-[0.8125rem] text-[var(--ui-fg-faint)]">{body}</p> : null}
     </div>
   );
 }
