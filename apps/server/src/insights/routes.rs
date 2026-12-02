@@ -5,7 +5,6 @@ use axum::extract::{Path, Query, Request, State};
 use axum::http::header::{self, HeaderMap, HeaderValue};
 use axum::http::{Method, Response, StatusCode, Uri};
 use axum::response::IntoResponse;
-use http_body_util::BodyExt;
 use owlee_insights::{
     Bounds, EventPayload, Incoming, LINK_SECTIONS, SITE_SECTIONS, clean_color, clean_destination,
     clean_host, clean_link_slug, clean_name, clean_public_slug, clean_vitals, clip, flatten,
@@ -19,9 +18,10 @@ use sqlx::Row;
 
 use super::geo;
 use super::record;
-use crate::browser::{is_bot, origin_allowed};
+use crate::browser::{is_bot, origin_allowed, request_host};
 use crate::error::AppError;
-use crate::intake::DropReason;
+use crate::headers::header_str;
+use crate::intake::{BodyRefusal, DropReason, read_body};
 use crate::peer::Client;
 use crate::quota;
 use crate::state::AppState;
@@ -39,6 +39,7 @@ pub fn api_routes() -> Router<AppState> {
                 .delete(delete_site),
         )
         .route("/sites/{id}/quota", axum::routing::put(set_site_quota))
+        .route("/sites/{id}/origin", axum::routing::put(set_site_origin))
         .route("/sites/{id}/analytics", axum::routing::delete(reset_site))
         .route("/sites/{id}/public", axum::routing::put(update_site_public))
         .route("/sites/{id}/overview", axum::routing::get(site_overview))
@@ -103,9 +104,12 @@ pub fn api_routes() -> Router<AppState> {
         )
 }
 
-/// The tracker posts here from the tracked site's origin.
+/// The tracker posts here from the tracked site's origin, and PostHog SDKs
+/// post under `/posthog`.
 pub fn ingest_routes() -> Router<AppState> {
-    Router::new().route("/receive", axum::routing::post(receive).options(preflight))
+    Router::new()
+        .route("/receive", axum::routing::post(receive).options(preflight))
+        .nest("/posthog", super::posthog::routes())
 }
 
 pub fn public_routes() -> Router<AppState> {
@@ -132,7 +136,7 @@ pub async fn fallback(
     crate::static_assets::spa(State(state), method, uri).await
 }
 
-async fn preflight() -> Response<Body> {
+pub(super) async fn preflight() -> Response<Body> {
     with_cors(StatusCode::NO_CONTENT.into_response())
 }
 
@@ -152,29 +156,19 @@ async fn script() -> Response<Body> {
 async fn receive(State(state): State<AppState>, request: Request) -> Response<Body> {
     let headers = request.headers().clone();
     let client = Client::of(&state.config, &headers, request.extensions());
-    let max_body = state.config.ingest.analytics_max_body_bytes;
-    if let Some(length) = headers
-        .get(header::CONTENT_LENGTH)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.parse::<usize>().ok())
+    let bytes = match read_body(
+        &headers,
+        request.into_body(),
+        state.config.ingest.analytics_max_body_bytes,
+    )
+    .await
     {
-        if length > max_body {
-            return with_cors(payload_too_large());
-        }
-    }
-    let body = http_body_util::Limited::new(request.into_body(), max_body);
-    let bytes = match body.collect().await {
-        Ok(collected) => collected.to_bytes(),
-        Err(_) => return with_cors(payload_too_large()),
+        Ok(bytes) => bytes,
+        Err(BodyRefusal::TooLarge) => return with_cors(payload_too_large()),
+        Err(BodyRefusal::Unreadable(_)) => return with_cors(invalid_body()),
     };
-    if bytes.len() > max_body {
-        return with_cors(payload_too_large());
-    }
-    let payload: EventPayload = match serde_json::from_slice(&bytes) {
-        Ok(payload) => payload,
-        Err(_) => {
-            return with_cors(AppError::field("body", "Event JSON is invalid.").into_response());
-        }
+    let Ok(payload) = serde_json::from_slice::<EventPayload>(&bytes) else {
+        return with_cors(invalid_body());
     };
     let ip_limit = state
         .analytics_ip_limit
@@ -188,7 +182,11 @@ async fn receive(State(state): State<AppState>, request: Request) -> Response<Bo
     }
 }
 
-fn payload_too_large() -> Response<Body> {
+pub(super) fn invalid_body() -> Response<Body> {
+    AppError::field("body", "Event JSON is invalid.").into_response()
+}
+
+pub(super) fn payload_too_large() -> Response<Body> {
     let problem = json!({
         "type": "https://owlee.io/problems/payload-too-large",
         "title": "Payload too large",
@@ -214,144 +212,199 @@ async fn accept_event(
     {
         return Err(AppError::field("type", "Invalid event type."));
     }
-    let site = sqlx::query(
-        "SELECT s.id, s.domain, s.daily_quota, p.workspace_id FROM insight_sites s \
-         JOIN projects p ON p.id = s.project_id WHERE s.public_id = $1",
-    )
-    .bind(&payload.site)
-    .fetch_optional(state.db.pool())
-    .await?;
-    let Some(site) = site else {
+    let Some(site) = IntakeSite::find(state, &payload.site).await? else {
         return Err(AppError::field("site", "Unknown site."));
     };
-    let site_id: String = site.try_get("id")?;
-    let intake = &state.analytics_intake;
-    let domain: String = site.try_get("domain")?;
-    let custom_quota: Option<i64> = site.try_get("daily_quota")?;
-    let allowed = allowed_hosts(&state.db, &site_id, &domain).await?;
-    if !origin_allowed(
-        header_text(headers, header::ORIGIN),
-        header_text(headers, header::REFERER),
-        &allowed,
-        state.config.ingest.allow_localhost,
-    ) {
-        intake.dropped(&site_id, DropReason::OriginNotAllowed);
-        return Err(AppError::Forbidden("Origin is not allowed for this site."));
-    }
-    if state.config.environment != EnvironmentMode::Development
-        && !crate::verify::covered(
-            &state.db,
-            &site.try_get::<String, _>("workspace_id")?,
-            &domain,
-        )
-        .await?
-    {
-        intake.dropped(&site_id, DropReason::UnverifiedDomain);
-        return Err(AppError::Forbidden(
-            "Verify this domain before it can collect analytics.",
-        ));
-    }
-    // After the origin and verification checks, so traffic from other web
-    // pages cannot use up the site's bucket. A script can still forge Origin.
-    let site_limit = state
-        .analytics_site_limit
-        .check(&format!("analytics-site:{site_id}"));
-    if !site_limit.allowed {
-        intake.dropped(&site_id, DropReason::SourceRateLimit);
-        return Err(AppError::limited(site_limit.retry_after_secs));
-    }
-    let ua = headers
-        .get(header::USER_AGENT)
-        .and_then(|value| value.to_str().ok())
-        .unwrap_or("");
-    if ua.is_empty() || is_bot(ua) {
-        return Ok(StatusCode::ACCEPTED);
-    }
-    let global = quota::analytics_quota(&state.db).await?;
-    let daily = quota::effective(global, custom_quota);
-    if !quota::reserve(state.db.pool(), quota::ANALYTICS, &site_id, daily).await? {
-        intake.dropped(&site_id, DropReason::DailyQuota);
-        return Err(AppError::limited(quota::secs_until_utc_midnight()));
-    }
-    let page = payload.url.as_deref().and_then(parse_page);
-    let referrer = payload
-        .referrer
-        .as_deref()
-        .and_then(referrer_domain)
-        .filter(|host| !same_site(host, &domain));
-    let performance = payload.kind == "performance";
-    let vitals = payload
-        .vitals
-        .filter(|_| performance)
-        .map(clean_vitals)
-        .unwrap_or_default();
-    let data = if performance {
-        Vec::new()
-    } else {
-        payload.data.as_ref().map(flatten).unwrap_or_default()
-    };
-    let metadata = payload
-        .data
-        .as_ref()
-        .filter(|_| !performance)
-        .map(Value::to_string)
-        .filter(|value| value.len() <= 4096);
-    let now = now_secs();
-    let salt = state.insights_salt.for_time(&state.db, now).await?;
-    let place = geo::locate(
-        state.geo.as_deref(),
-        headers,
-        client.hops,
-        &client.ip,
-        state.config.ingest.analytics_geo,
-    );
-    let (browser, os, device) = parse_user_agent(ua);
-    record::record(
-        &state.db,
-        Incoming {
-            site_id: Some(site_id.clone()),
-            timestamp: now,
-            event_type: payload.kind,
-            session_id: Some(session_id(&salt, &site_id, &client.ip, ua, now)),
-            pathname: page.as_ref().map(|page| scrub_path(&page.path)),
-            url_query: page
-                .as_ref()
-                .and_then(|page| page.query.as_deref())
-                .map(owlee_errors::scrub_query),
-            title: payload
-                .title
-                .map(|title| clip(title.trim(), 500))
-                .filter(|title| !title.is_empty()),
-            hostname: payload
-                .hostname
-                .map(|host| clip(&host.to_lowercase(), 100))
-                .filter(|host| !host.is_empty()),
-            utm: page.map(|page| page.utm).unwrap_or_default(),
-            referrer_domain: referrer,
-            country: place.country,
-            region: place.region,
-            city: place.city,
-            browser,
-            os,
-            device,
-            screen: payload
-                .screen
-                .map(|value| clip(&value, 11))
-                .filter(|value| !value.is_empty()),
-            language: payload
-                .language
-                .map(|value| clip(&value, 35))
-                .filter(|value| !value.is_empty()),
-            metadata,
-            vitals,
-            data,
-            ..Incoming::default()
-        },
-    )
-    .await
-    .inspect_err(|_| intake.dropped(&site_id, DropReason::StorageFailed))?;
-    intake.stored(&site_id);
+    site.admit(state, headers).await?;
+    site.store(state, headers, client, payload, Platform::default())
+        .await?;
     Ok(StatusCode::ACCEPTED)
+}
+
+/// The OS and device type that a native or server SDK reports. They replace
+/// the ones from the user agent, which does not describe the device.
+#[derive(Debug, Default, PartialEq)]
+pub(super) struct Platform {
+    pub os: Option<String>,
+    pub device: Option<String>,
+}
+
+/// The site that an event names with its public id.
+pub(super) struct IntakeSite {
+    pub id: String,
+    domain: String,
+    daily_quota: Option<i64>,
+    workspace_id: String,
+    accept_without_origin: bool,
+}
+
+impl IntakeSite {
+    pub(super) async fn find(state: &AppState, public_id: &str) -> Result<Option<Self>, AppError> {
+        let row = sqlx::query(
+            "SELECT s.id, s.domain, s.daily_quota, s.accept_without_origin, p.workspace_id \
+             FROM insight_sites s JOIN projects p ON p.id = s.project_id WHERE s.public_id = $1",
+        )
+        .bind(public_id)
+        .fetch_optional(state.db.pool())
+        .await?;
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        Ok(Some(Self {
+            id: row.try_get("id")?,
+            domain: row.try_get("domain")?,
+            daily_quota: row.try_get("daily_quota")?,
+            workspace_id: row.try_get("workspace_id")?,
+            accept_without_origin: row.try_get::<i64, _>("accept_without_origin")? != 0,
+        }))
+    }
+
+    /// Checks the origin and the domain verification, once for each request.
+    /// A request without `Origin` and `Referer` passes only when the site
+    /// accepts events from apps and servers.
+    pub(super) async fn admit(
+        &self,
+        state: &AppState,
+        headers: &HeaderMap,
+    ) -> Result<(), AppError> {
+        let intake = &state.analytics_intake;
+        let origin = header_str(headers, header::ORIGIN);
+        let referer = header_str(headers, header::REFERER);
+        let without_origin = self.accept_without_origin && request_host(origin, referer).is_none();
+        if !without_origin {
+            let allowed = allowed_hosts(&state.db, &self.id, &self.domain).await?;
+            if !origin_allowed(
+                origin,
+                referer,
+                &allowed,
+                state.config.ingest.allow_localhost,
+            ) {
+                intake.dropped(&self.id, DropReason::OriginNotAllowed);
+                return Err(AppError::Forbidden("Origin is not allowed for this site."));
+            }
+        }
+        if state.config.environment != EnvironmentMode::Development
+            && !crate::verify::covered(&state.db, &self.workspace_id, &self.domain).await?
+        {
+            intake.dropped(&self.id, DropReason::UnverifiedDomain);
+            return Err(AppError::Forbidden(
+                "Verify this domain before it can collect analytics.",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Stores one event that [`admit`](Self::admit) let in. A bot's event is
+    /// accepted and not stored.
+    pub(super) async fn store(
+        &self,
+        state: &AppState,
+        headers: &HeaderMap,
+        client: &Client,
+        payload: EventPayload,
+        platform: Platform,
+    ) -> Result<(), AppError> {
+        let site_id = &self.id;
+        let intake = &state.analytics_intake;
+        // After the origin and verification checks, so traffic from other web
+        // pages cannot use up the site's bucket. A script can still forge Origin.
+        let site_limit = state
+            .analytics_site_limit
+            .check(&format!("analytics-site:{site_id}"));
+        if !site_limit.allowed {
+            intake.dropped(site_id, DropReason::SourceRateLimit);
+            return Err(AppError::limited(site_limit.retry_after_secs));
+        }
+        let ua = header_str(headers, header::USER_AGENT).unwrap_or("");
+        if ua.is_empty() || is_bot(ua) {
+            return Ok(());
+        }
+        let global = quota::analytics_quota(&state.db).await?;
+        let daily = quota::effective(global, self.daily_quota);
+        if !quota::reserve(state.db.pool(), quota::ANALYTICS, site_id, daily).await? {
+            intake.dropped(site_id, DropReason::DailyQuota);
+            return Err(AppError::limited(quota::secs_until_utc_midnight()));
+        }
+        let page = payload.url.as_deref().and_then(parse_page);
+        let referrer = payload
+            .referrer
+            .as_deref()
+            .and_then(referrer_domain)
+            .filter(|host| !same_site(host, &self.domain));
+        let performance = payload.kind == "performance";
+        let vitals = payload
+            .vitals
+            .filter(|_| performance)
+            .map(clean_vitals)
+            .unwrap_or_default();
+        let data = if performance {
+            Vec::new()
+        } else {
+            payload.data.as_ref().map(flatten).unwrap_or_default()
+        };
+        let metadata = payload
+            .data
+            .as_ref()
+            .filter(|_| !performance)
+            .map(Value::to_string)
+            .filter(|value| value.len() <= 4096);
+        let now = now_secs();
+        let salt = state.insights_salt.for_time(&state.db, now).await?;
+        let place = geo::locate(
+            state.geo.as_deref(),
+            headers,
+            client.hops,
+            &client.ip,
+            state.config.ingest.analytics_geo,
+        );
+        let (browser, os, device) = parse_user_agent(ua);
+        record::record(
+            &state.db,
+            Incoming {
+                site_id: Some(site_id.clone()),
+                timestamp: now,
+                event_type: payload.kind,
+                session_id: Some(session_id(&salt, site_id, &client.ip, ua, now)),
+                pathname: page.as_ref().map(|page| scrub_path(&page.path)),
+                url_query: page
+                    .as_ref()
+                    .and_then(|page| page.query.as_deref())
+                    .map(owlee_errors::scrub_query),
+                title: payload
+                    .title
+                    .map(|title| clip(title.trim(), 500))
+                    .filter(|title| !title.is_empty()),
+                hostname: payload
+                    .hostname
+                    .map(|host| clip(&host.to_lowercase(), 100))
+                    .filter(|host| !host.is_empty()),
+                utm: page.map(|page| page.utm).unwrap_or_default(),
+                referrer_domain: referrer,
+                country: place.country,
+                region: place.region,
+                city: place.city,
+                browser,
+                os: platform.os.or(os),
+                device: platform.device.or(device),
+                screen: payload
+                    .screen
+                    .map(|value| clip(&value, 11))
+                    .filter(|value| !value.is_empty()),
+                language: payload
+                    .language
+                    .map(|value| clip(&value, 35))
+                    .filter(|value| !value.is_empty()),
+                metadata,
+                vitals,
+                data,
+                ..Incoming::default()
+            },
+        )
+        .await
+        .inspect_err(|_| intake.dropped(site_id, DropReason::StorageFailed))?;
+        intake.stored(site_id);
+        Ok(())
+    }
 }
 
 async fn short_link(
@@ -379,10 +432,7 @@ async fn host_redirect(
     headers: &HeaderMap,
     client: &Client,
 ) -> Option<Response<Body>> {
-    let host = headers
-        .get(header::HOST)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| clean_host(value).ok())?;
+    let host = header_str(headers, header::HOST).and_then(|value| clean_host(value).ok())?;
     let app = origin_host(&state.config.public_origin);
     if app.as_deref() == Some(host.as_str()) {
         return None;
@@ -449,10 +499,7 @@ async fn resolve_slug(
     let id: String = row.try_get("id").unwrap_or_default();
     let destination: String = row.try_get("destination").unwrap_or_default();
     let kind: String = row.try_get("redirect_type").unwrap_or_default();
-    let ua = headers
-        .get(header::USER_AGENT)
-        .and_then(|value| value.to_str().ok())
-        .unwrap_or("");
+    let ua = header_str(headers, header::USER_AGENT).unwrap_or("");
     if method != Method::HEAD
         && !ua.is_empty()
         && !is_bot(ua)
@@ -479,10 +526,7 @@ async fn resolve_slug(
                 timestamp: now,
                 event_type: "click".into(),
                 session_id: Some(session_id(&salt, &id, &ip, ua, now)),
-                referrer_domain: headers
-                    .get(header::REFERER)
-                    .and_then(|value| value.to_str().ok())
-                    .and_then(referrer_domain),
+                referrer_domain: header_str(headers, header::REFERER).and_then(referrer_domain),
                 country: place.country,
                 region: place.region,
                 city: place.city,
@@ -1899,6 +1943,7 @@ fn redirect_type(value: Option<&str>) -> Result<&'static str, AppError> {
 /// run per site on the `(site_id, timestamp)` index, so the list stays one statement.
 const SITE_COLUMNS: &str = "s.id, s.project_id, s.public_id, s.name, s.domain, s.color, s.public_slug, \
      s.public_enabled, s.public_threshold, s.public_sections, s.created_at, s.daily_quota, \
+     s.accept_without_origin, \
      (SELECT wp.workspace_id FROM projects wp WHERE wp.id = s.project_id) AS workspace_id, \
      (SELECT MAX(e.timestamp) FROM insight_events e WHERE e.site_id = s.id) AS last_event_at, \
      (SELECT CAST(COUNT(DISTINCT e.session_id) AS BIGINT) FROM insight_events e \
@@ -1942,6 +1987,8 @@ async fn site_json(state: &AppState, row: &sqlx::any::AnyRow) -> Result<Value, A
         "created_at": row.try_get::<i64, _>("created_at")?,
         "verified": verified,
         "tracker_url": format!("{}/data.js", state.config.public_origin.trim_end_matches('/')),
+        "posthog_host": format!("{}/api/posthog", state.config.public_origin.trim_end_matches('/')),
+        "accept_without_origin": row.try_get::<i64, _>("accept_without_origin")? != 0,
         "last_event_at": row.try_get::<Option<i64>, _>("last_event_at")?,
         "visitors_24h": row.try_get::<i64, _>("visitors_24h")?,
         "pageviews_24h": row.try_get::<i64, _>("pageviews_24h")?,
@@ -1978,6 +2025,31 @@ async fn set_site_quota(
     }
     let changed = sqlx::query("UPDATE insight_sites SET daily_quota = $1 WHERE id = $2")
         .bind(body.daily_quota)
+        .bind(&id)
+        .execute(state.db.pool())
+        .await?
+        .rows_affected();
+    if changed == 0 {
+        return Err(AppError::NotFound);
+    }
+    Ok(Json(fetch_site(&state, &id).await?))
+}
+
+#[derive(Deserialize)]
+struct OriginBody {
+    accept_without_origin: bool,
+}
+
+async fn set_site_origin(
+    State(state): State<AppState>,
+    member: Member,
+    Path(id): Path<String>,
+    Json(body): Json<OriginBody>,
+) -> Result<Json<Value>, AppError> {
+    member.require_editor()?;
+    require_site(&state.db, member.workspace_id, &id).await?;
+    let changed = sqlx::query("UPDATE insight_sites SET accept_without_origin = $1 WHERE id = $2")
+        .bind(i64::from(body.accept_without_origin))
         .bind(&id)
         .execute(state.db.pool())
         .await?
@@ -2176,10 +2248,6 @@ fn public_token() -> String {
     out
 }
 
-fn header_text<'a>(headers: &'a HeaderMap, name: impl header::AsHeaderName) -> Option<&'a str> {
-    headers.get(name)?.to_str().ok()
-}
-
 async fn allowed_hosts(
     db: &Database,
     site_id: &str,
@@ -2205,7 +2273,7 @@ fn origin_host(origin: &str) -> Option<String> {
     clean_host(rest.split('/').next()?).ok()
 }
 
-fn with_cors(mut response: Response<Body>) -> Response<Body> {
+pub(super) fn with_cors(mut response: Response<Body>) -> Response<Body> {
     let headers = response.headers_mut();
     headers.insert(
         header::ACCESS_CONTROL_ALLOW_ORIGIN,

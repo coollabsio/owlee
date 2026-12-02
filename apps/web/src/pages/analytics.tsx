@@ -651,6 +651,7 @@ function SettingsPanel({ site }: { site: InsightSite }) {
         </div>
       </LayerCard>
       <SiteQuota key={String(site.quota_override ?? "inherit")} site={site} />
+      <PostHogCard key={String(site.accept_without_origin)} site={site} />
       <PublicCard site={site} />
       <DangerCard site={site} />
     </div>
@@ -777,6 +778,40 @@ function SiteQuota({ site }: { site: InsightSite }) {
         ) : null}
       </form> : null}
       <ErrorText error={save.error} />
+    </LayerCard>
+  );
+}
+
+function PostHogCard({ site }: { site: InsightSite }) {
+  const client = useQueryClient();
+  const canEdit = useCanEdit();
+  const [enabled, setEnabled] = useState(site.accept_without_origin);
+  const save = useMutation({
+    mutationFn: () =>
+      api<InsightSite>(`/api/sites/${site.id}/origin`, {
+        method: "PUT",
+        body: JSON.stringify({ accept_without_origin: enabled }),
+      }),
+    onSuccess: () => client.invalidateQueries({ queryKey: ["sites"] }),
+  });
+  const code = `posthog.init("${site.public_id}", {\n  api_host: "${site.posthog_host}",\n  cookieless_mode: "always",\n})`;
+  return (
+    <LayerCard title="PostHog SDKs" description="Send page views, screens and custom events from PostHog's SDKs for web, mobile and servers.">
+      <form className="space-y-4" onSubmit={(event: FormEvent) => { event.preventDefault(); save.mutate(); }}>
+        <p className="text-[0.8125rem] text-[var(--ui-fg-dim)]">
+          Use the site's public id as the project token and this server as the host. Feature flags, recordings and surveys are not supported.
+        </p>
+        <CodeBlock file="posthog-js" code={code} />
+        <label className="flex items-center gap-2 text-[0.8125rem] font-medium text-[var(--ui-fg-dim)]">
+          <input type="checkbox" className="accent-[var(--ui-accent)]" disabled={!canEdit} checked={enabled} onChange={(event) => setEnabled(event.target.checked)} />
+          Accept events without an Origin
+        </label>
+        <p className="text-[0.8125rem] text-[var(--ui-fg-faint)]">
+          Mobile apps and servers send no Origin. The token is public, so the rate limits and the daily cap protect the site.
+        </p>
+        <ErrorText error={save.error} />
+        {canEdit ? <Button type="submit" variant="primary" disabled={save.isPending}>Save</Button> : null}
+      </form>
     </LayerCard>
   );
 }

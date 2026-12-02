@@ -558,6 +558,10 @@ export type InsightSite = {
   ingest_open: boolean;
   /** The script URL, from the server's public origin. */
   tracker_url: string;
+  /** The host to give a PostHog SDK, from the server's public origin. */
+  posthog_host: string;
+  /** Accept events without `Origin` or `Referer`, from native apps and servers. */
+  accept_without_origin: boolean;
   /** Unix seconds. Null until the site records its first event. */
   last_event_at: number | null;
   visitors_24h: number;

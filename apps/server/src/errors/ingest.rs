@@ -3,8 +3,7 @@ use axum::extract::{Path, Query, Request, State};
 use axum::http::StatusCode;
 use axum::http::header::{self, HeaderMap, HeaderValue};
 use axum::response::Response;
-use http_body_util::BodyExt;
-use owlee_errors::{BodyError, decode_body, normalize_event, parse_envelope};
+use owlee_errors::{normalize_event, parse_envelope};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -12,7 +11,8 @@ use super::replay::{self, ReplayItems};
 use super::{sourcemap_cache, store};
 use crate::browser;
 use crate::error::AppError;
-use crate::intake::DropReason;
+use crate::headers::header_str;
+use crate::intake::{self, BodyRefusal, DropReason};
 use crate::peer::Client;
 use crate::quota;
 use crate::state::AppState;
@@ -241,19 +241,17 @@ async fn read_body(
             "",
         ));
     }
-    let bytes = read_limited(request, max_body, headers).await?;
-    let decoded = decode_body(
-        header_str(headers, header::CONTENT_ENCODING),
-        &bytes,
-        max_body,
-    )
-    .map_err(|error| {
-        tracing::warn!(error = %error, "rejected error ingest body");
-        match error {
-            BodyError::TooLarge => too_large(headers),
-            other => ingest_error(headers, StatusCode::BAD_REQUEST, other.to_string()),
-        }
-    })?;
+    let decoded = intake::read_body(headers, request.into_body(), max_body)
+        .await
+        .map_err(|refusal| {
+            tracing::warn!(?refusal, "rejected error ingest body");
+            match refusal {
+                BodyRefusal::TooLarge => too_large(headers),
+                BodyRefusal::Unreadable(detail) => {
+                    ingest_error(headers, StatusCode::BAD_REQUEST, detail)
+                }
+            }
+        })?;
     Ok((decoded, client.limit_key))
 }
 
@@ -360,38 +358,6 @@ async fn accept_event(
     Ok(Accepted::Stored(ingested.id))
 }
 
-async fn read_limited(
-    request: Request,
-    max: usize,
-    headers: &HeaderMap,
-) -> Result<Vec<u8>, Response> {
-    if let Some(length) = headers
-        .get(header::CONTENT_LENGTH)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.parse::<usize>().ok())
-    {
-        if length > max {
-            return Err(too_large(headers));
-        }
-    }
-    let mut body = request.into_body();
-    let mut bytes = Vec::new();
-    while let Some(frame) = body.frame().await {
-        let frame = match frame {
-            Ok(frame) => frame,
-            Err(_) => return Err(too_large(headers)),
-        };
-        let Ok(data) = frame.into_data() else {
-            continue;
-        };
-        if bytes.len().saturating_add(data.len()) > max {
-            return Err(too_large(headers));
-        }
-        bytes.extend_from_slice(&data);
-    }
-    Ok(bytes)
-}
-
 fn too_large(request_headers: &HeaderMap) -> Response {
     ingest_error(
         request_headers,
@@ -414,9 +380,7 @@ fn rate_limited(
         "rate limit exceeded".into(),
     );
     let headers = response.headers_mut();
-    if let Ok(value) = HeaderValue::from_str(&retry_after.to_string()) {
-        headers.insert(header::RETRY_AFTER, value);
-    }
+    headers.insert(header::RETRY_AFTER, HeaderValue::from(retry_after));
     let limit = if reason.is_empty() {
         format!("{retry_after}:{categories}:{scope}")
     } else {
@@ -429,10 +393,7 @@ fn rate_limited(
 /// Appends one entry to `X-Sentry-Rate-Limits`, which SDKs read on every response.
 fn add_rate_limit(response: &mut Response, entry: &str) {
     let headers = response.headers_mut();
-    let value = match headers
-        .get("x-sentry-rate-limits")
-        .and_then(|value| value.to_str().ok())
-    {
+    let value = match header_str(headers, "x-sentry-rate-limits") {
         Some(existing) => format!("{existing}, {entry}"),
         None => entry.to_owned(),
     };
@@ -525,10 +486,6 @@ fn resolve_key(
         }
     }
     Ok(presented.remove(0))
-}
-
-fn header_str<'a>(headers: &'a HeaderMap, name: impl header::AsHeaderName) -> Option<&'a str> {
-    headers.get(name)?.to_str().ok()
 }
 
 fn json_ok(request_headers: &HeaderMap, body: Value) -> Response {

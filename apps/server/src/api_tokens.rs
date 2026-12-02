@@ -5,7 +5,6 @@
 use std::collections::BTreeMap;
 
 use axum::extract::{Path, Request, State};
-use axum::http::header::AUTHORIZATION;
 use axum::http::{HeaderMap, Method, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
@@ -129,10 +128,7 @@ pub fn routes() -> Router<AppState> {
 /// The token of an `Authorization: Bearer owl_…` header. Another bearer, such
 /// as one a proxy forwards, is not ours and leaves the cookie in charge.
 pub(crate) fn bearer(headers: &HeaderMap) -> Option<&str> {
-    let value = headers.get(AUTHORIZATION)?.to_str().ok()?;
-    let (scheme, token) = value.split_once(' ')?;
-    let token = token.trim();
-    (scheme.eq_ignore_ascii_case("bearer") && token.starts_with(TOKEN_PREFIX)).then_some(token)
+    crate::headers::bearer(headers).filter(|token| token.starts_with(TOKEN_PREFIX))
 }
 
 /// Route layer for every cookie route outside `product_routes`.

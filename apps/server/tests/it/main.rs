@@ -14,6 +14,7 @@ mod instance_settings;
 mod logs_load;
 mod notifications;
 mod openapi;
+mod posthog;
 mod privacy;
 mod replays;
 mod security_headers;

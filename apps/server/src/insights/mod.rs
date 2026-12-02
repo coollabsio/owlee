@@ -1,10 +1,12 @@
 //! Cookieless page analytics and the short-link redirector.
 //!
 //! The tracker wire format (`/data.js`, `POST /api/receive`) matches
-//! ShadowArcanist's Beacon so an existing snippet keeps working. Dashboard
+//! ShadowArcanist's Beacon so an existing snippet keeps working. PostHog's
+//! SDKs can send events to `/api/posthog`. Dashboard
 //! routes use Owlee's session cookie.
 
 mod geo;
+mod posthog;
 mod record;
 mod routes;
 mod seed;

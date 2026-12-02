@@ -18,7 +18,7 @@ Owlee is a self-hosted uptime monitor, status page, incident desk, error tracker
 - Maintenance windows. Checks inside a window are stored and are not counted as downtime.
 - Notifications. Email (SMTP) and signed webhooks work now. Slack and Discord are incoming-webhook channels on the same interface.
 - Agents for private networks. An agent runs checks on targets that only a VPC or Docker network can reach, such as an internal database.
-- Cookieless web analytics. A site gets a public id and a `/data.js` snippet. Page views, custom events, and Core Web Vitals are grouped without cookies. The client address is hashed into a visitor id and is not stored.
+- Cookieless web analytics. A site gets a public id and a `/data.js` snippet. Page views, custom events, and Core Web Vitals are grouped without cookies. PostHog's SDKs for web, mobile, and servers can send events too. The client address is hashed into a visitor id and is not stored.
 - A link shortener. Links live on a hostname you add, and also at `/go/{slug}` on this server, with click counts, referrers, and an optional public page.
 - Error tracking. Create a project, copy its Sentry DSN, and point an official Sentry SDK at it. Issues group on a fingerprint, with a short id such as `CHECKOUT-1`, stack traces, breadcrumbs, tags, and the raw event.
 - Session replay. An error app stores the replays that the Sentry browser SDK records, plays them back, and links them to error events. Replays are off for each app until an editor turns them on.
@@ -115,7 +115,7 @@ owlee user enable --email ada@example.com
 
 `owlee user set-password` also works on the root account, so a lost root password can be reset without mail.
 
-Requests that change data with the session cookie must come from `OWLEE_PUBLIC_ORIGIN`. A `POST`, `PUT`, `PATCH`, or `DELETE` with another `Origin`, or with no `Origin` and `Sec-Fetch-Site: cross-site`, gets `403`. Open the dashboard at exactly that origin (`127.0.0.1` and `localhost` are different origins). Error ingest, `POST /api/receive`, the agent routes, and requests with an `Authorization: Bearer owl_...` API token are not checked. `/api/mcp` does its own `Origin` check. The `403` names the origin it received and the one it expected. When `OWLEE_PUBLIC_ORIGIN` is `https://`, the session cookie is `__Host-owlee_session`, otherwise `owlee_session`. It lasts at most 90 days.
+Requests that change data with the session cookie must come from `OWLEE_PUBLIC_ORIGIN`. A `POST`, `PUT`, `PATCH`, or `DELETE` with another `Origin`, or with no `Origin` and `Sec-Fetch-Site: cross-site`, gets `403`. Open the dashboard at exactly that origin (`127.0.0.1` and `localhost` are different origins). Error ingest, `POST /api/receive`, `/api/posthog`, the agent routes, and requests with an `Authorization: Bearer owl_...` API token are not checked. `/api/mcp` does its own `Origin` check. The `403` names the origin it received and the one it expected. When `OWLEE_PUBLIC_ORIGIN` is `https://`, the session cookie is `__Host-owlee_session`, otherwise `owlee_session`. It lasts at most 90 days.
 
 In production, `owlee serve` does not start without `OWLEE_PUBLIC_ORIGIN`. Any command refuses a value that is not a bare `http://` or `https://` origin, such as one with a path. A loopback host or plain `http://` starts with a warning, for a test machine or a LAN install.
 
@@ -457,6 +457,24 @@ Events are accepted only when `Origin` (or `Referer`, if `Origin` is missing) ma
 The same site key and the same client IP each have a token bucket. The site bucket is used only after the origin and verified checks pass, so traffic from another origin cannot block a site. The `Origin` check stops other web pages, not scripts. A script can send any `Origin`, so the counts of a site can be inflated. Per site (or link) and day, each dimension such as path or referrer keeps at most 1,000 distinct values. Other values are counted as `(other)`. A full bucket or a full daily quota answers `429` with `Retry-After`. The default is `OWLEE_ANALYTICS_DAILY_QUOTA` (1,000,000 per site). A million pageviews a day is a large site for this install; a site can set a lower or higher cap of its own. The counter resets at 00:00 UTC. `window.owleeEvent(name, data)` records a custom event.
 
 The quota panel of a site also shows how many events were stored and dropped since the server started, and the reason for the last drop (rate limit, daily cap, origin not allowed, unverified domain, or a storage error). Bots are not counted as drops. A request for an unknown site or one blocked by the per-IP bucket is not counted, because no site is known for it yet. The counts are kept in memory.
+
+### PostHog SDKs
+
+PostHog's official SDKs can send analytics to a site. Use the site's public id as the project token and `https://owlee.example.com/api/posthog` as the host (shown on the site's **Settings** tab):
+
+```js
+posthog.init("YOUR_PUBLIC_ID", { api_host: "https://owlee.example.com/api/posthog", cookieless_mode: "always" })
+```
+
+The SDKs post to `/e/`, `/i/v0/e/`, `/batch/`, `/capture/`, and `/i/v1/analytics/events` under that host, with or without the trailing slash. The token is the body's `api_key`, `Authorization: Bearer <token>`, or `properties.token`. Plain JSON, gzip (with or without `Content-Encoding`), and the base64 that posthog-js sends from `sendBeacon` are accepted, up to 1 MiB before and after gzip and 100 events in one request. Events then pass the same checks as `/api/receive`: origin, domain verification, rate limits, daily cap, bot filter, and retention.
+
+- `$pageview` is a page view, from `$current_url`, `$referrer`, `$screen_width` x `$screen_height`, and `$browser_language`.
+- `$screen` is a page view with `$screen_name` as the path, so an app's screens show up in Pages.
+- `$web_vitals` is a performance event with LCP, INP, CLS, and FCP.
+- An event without the `$` prefix is a custom event. Characters other than letters, digits, `_`, and `-` in its name become `_`. Its properties without the `$` prefix are its data.
+- Other `$` events (`$autocapture`, `$pageleave`, `$identify`, `$set`, ...) are ignored. `distinct_id` is ignored too: the visitor id is the same cookieless hash as for `/data.js`.
+
+Mobile apps and servers send no `Origin` or `Referer`, so the site refuses them until an editor turns on **Accept events without an Origin** in **PostHog SDKs** on the site's **Settings** tab (`PUT /api/sites/{id}/origin`). A request with a foreign `Origin` is still refused. The token is public, so the rate limits and the daily cap are the guard. Events from a native or server SDK take their OS (`$os_name`, or `$os`) and device type (`$device_type`) from the event, as their user agent does not describe the device. A server SDK sends from the server's address, so its events share one visitor id unless the user agent differs. Events are stored with the receive time, not the SDK's timestamp. `/flags` answers an empty flag set. Session recordings, surveys, feature flags, and person properties are not supported.
 
 Raw `insight_events` rows, including link clicks, older than `OWLEE_ANALYTICS_RETENTION_DAYS` (90) are deleted in batches, with their visits and per-day visitor ids. Daily rollups (`insight_daily`, `insight_link_daily`, and the dimension tables) stay, and those are what the overview reads. `insight_events(timestamp)` is indexed for the delete.
 

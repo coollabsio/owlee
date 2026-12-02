@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use axum::Json;
 use axum::Router;
 use axum::extract::{DefaultBodyLimit, Path, Query, Request, State};
-use axum::http::header::{AUTHORIZATION, ORIGIN};
+use axum::http::header::ORIGIN;
 use axum::http::{HeaderMap, Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
@@ -2935,12 +2935,8 @@ fn reject_agent_monitor(monitor: &Monitor, reason: &str) -> Result<(), AppError>
 }
 
 async fn require_agent(state: &AppState, headers: &HeaderMap) -> Result<Agent, AppError> {
-    let token = headers
-        .get(AUTHORIZATION)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.strip_prefix("Bearer "))
-        .ok_or(AppError::Unauthorized)?;
-    repo::authenticate_agent(&state.db, &hash_token(token.trim()), TimestampMillis::now())
+    let token = crate::headers::bearer(headers).ok_or(AppError::Unauthorized)?;
+    repo::authenticate_agent(&state.db, &hash_token(token), TimestampMillis::now())
         .await?
         .ok_or(AppError::Unauthorized)
 }

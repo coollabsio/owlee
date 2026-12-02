@@ -1,12 +1,56 @@
-//! Stored and dropped counts per error project, analytics site, and telemetry source, so a
-//! sender that is refused is visible in the UI and not only in the log.
-//! The counts live in memory and start at zero when the server starts.
+//! What the ingest routes (analytics, PostHog, Sentry, OTLP) share: reading a
+//! capped request body, and the stored and dropped counts per error project,
+//! analytics site, and telemetry source, so a sender that is refused is visible
+//! in the UI and not only in the log. The counts live in memory and start at
+//! zero when the server starts. Each route still answers in its own protocol.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
 
+use axum::body::Body;
+use axum::http::header::{self, HeaderMap};
+use owlee_errors::{BodyError, decode_body};
 use owlee_platform::TimestampMillis;
 use serde::Serialize;
+
+use crate::headers::header_str;
+
+/// Why [`read_body`] refused a request body.
+#[derive(Debug)]
+pub enum BodyRefusal {
+    TooLarge,
+    Unreadable(String),
+}
+
+/// Reads at most `max` bytes, before and after a gzip or deflate
+/// `Content-Encoding` is undone. A gzip body without the header is found by
+/// its magic bytes, as posthog-js sends it.
+pub async fn read_body(
+    headers: &HeaderMap,
+    body: Body,
+    max: usize,
+) -> Result<Vec<u8>, BodyRefusal> {
+    let declared =
+        header_str(headers, header::CONTENT_LENGTH).and_then(|value| value.parse::<usize>().ok());
+    if declared.is_some_and(|length| length > max) {
+        return Err(BodyRefusal::TooLarge);
+    }
+    let bytes = axum::body::to_bytes(body, max).await.map_err(|read| {
+        let over = std::error::Error::source(&read)
+            .is_some_and(|source| source.is::<http_body_util::LengthLimitError>());
+        if over {
+            BodyRefusal::TooLarge
+        } else {
+            BodyRefusal::Unreadable(read.to_string())
+        }
+    })?;
+    decode_body(header_str(headers, header::CONTENT_ENCODING), &bytes, max).map_err(|error| {
+        match error {
+            BodyError::TooLarge => BodyRefusal::TooLarge,
+            other => BodyRefusal::Unreadable(other.to_string()),
+        }
+    })
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]

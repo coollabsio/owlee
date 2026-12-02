@@ -15,6 +15,7 @@ mod dns;
 mod engine;
 mod error;
 mod errors;
+mod headers;
 mod insights;
 mod instance_settings;
 mod intake;

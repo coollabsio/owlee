@@ -7,7 +7,6 @@ use axum::extract::{Request, State};
 use axum::http::StatusCode;
 use axum::http::header::{self, HeaderMap, HeaderValue};
 use axum::response::Response;
-use owlee_errors::{BodyError, decode_body};
 use owlee_platform::{Backend, TimestampMillis};
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -20,7 +19,8 @@ use owlee_telemetry::{
 use sqlx::Row;
 
 use super::sources::{self, Source, intake_key};
-use crate::intake::DropReason;
+use crate::headers::{bearer, header_str};
+use crate::intake::{self, BodyRefusal, DropReason};
 use crate::peer::Client;
 use crate::state::AppState;
 
@@ -638,26 +638,15 @@ async fn read_body(
     request: Request,
 ) -> Result<Vec<u8>, Refusal> {
     let max = state.config.ingest.otlp_max_body_bytes;
-    let declared =
-        header_str(headers, header::CONTENT_LENGTH).and_then(|value| value.parse::<usize>().ok());
-    if declared.is_some_and(|length| length > max) {
-        return Err(too_large);
-    }
-    let bytes = match axum::body::to_bytes(request.into_body(), max).await {
-        Ok(bytes) => bytes,
-        Err(read) => {
-            let over = std::error::Error::source(&read)
-                .is_some_and(|source| source.is::<http_body_util::LengthLimitError>());
-            return Err(if over { too_large } else { unreadable });
-        }
-    };
-    decode_body(header_str(headers, header::CONTENT_ENCODING), &bytes, max).map_err(|decode| {
-        tracing::warn!(error = %decode, "rejected OTLP body");
-        match decode {
-            BodyError::TooLarge => too_large as Refusal,
-            _ => unreadable,
-        }
-    })
+    intake::read_body(headers, request.into_body(), max)
+        .await
+        .map_err(|refusal| {
+            tracing::warn!(?refusal, "rejected OTLP body");
+            match refusal {
+                BodyRefusal::TooLarge => too_large as Refusal,
+                BodyRefusal::Unreadable(_) => unreadable,
+            }
+        })
 }
 
 fn too_large(encoding: Encoding) -> Response {
@@ -674,17 +663,6 @@ fn unreadable(encoding: Encoding) -> Response {
         StatusCode::BAD_REQUEST,
         "body could not be read or decompressed",
     )
-}
-
-/// `Authorization: Bearer <token>`, as `OTEL_EXPORTER_OTLP_HEADERS` sends it.
-fn bearer(headers: &HeaderMap) -> Option<&str> {
-    let (scheme, token) = header_str(headers, header::AUTHORIZATION)?.split_once(' ')?;
-    let token = token.trim();
-    (scheme.eq_ignore_ascii_case("bearer") && !token.is_empty()).then_some(token)
-}
-
-fn header_str(headers: &HeaderMap, name: header::HeaderName) -> Option<&str> {
-    headers.get(name)?.to_str().ok()
 }
 
 fn ok(encoding: Encoding, body: Vec<u8>) -> Response {
@@ -704,9 +682,10 @@ fn error(encoding: Encoding, status: StatusCode, message: &str) -> Response {
 
 fn limited(encoding: Encoding, retry_after_secs: u64, message: &str) -> Response {
     let mut response = error(encoding, StatusCode::TOO_MANY_REQUESTS, message);
-    if let Ok(value) = HeaderValue::from_str(&retry_after_secs.max(1).to_string()) {
-        response.headers_mut().insert(header::RETRY_AFTER, value);
-    }
+    response.headers_mut().insert(
+        header::RETRY_AFTER,
+        HeaderValue::from(retry_after_secs.max(1)),
+    );
     response
 }
 
