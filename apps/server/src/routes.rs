@@ -115,10 +115,11 @@ pub fn router(state: AppState) -> Router {
         .route_layer(middleware::from_fn(crate::api_tokens::deny_tokens))
         .merge(crate::api_tokens::product_routes())
         .route_layer(middleware::from_fn_with_state(state.clone(), same_origin));
-    // Bearer-token agents, MCP, the OpenAPI document, and public ingest are called from other origins on purpose.
-    // The ingest routes below read raw bodies with their own caps.
+    // Bearer-token agents, MCP, source map uploads, the OpenAPI document, and public ingest are called from
+    // other origins on purpose. The ingest routes below read raw bodies with their own caps.
     let api = cookie_api
         .route("/mcp", post(crate::mcp::handle))
+        .merge(crate::errors::upload_routes())
         .merge(crate::openapi::routes())
         .route("/agent/checks", post(agent_checks))
         .route("/agent/heartbeat", post(agent_heartbeat))

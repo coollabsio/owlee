@@ -12,8 +12,10 @@ hex.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+sourcemap = "9.3"
 thiserror.workspace = true
 uuid.workspace = true
+zip = { version = "9.9", default-features = false, features = ["deflate-flate2"] }
 
 [dev-dependencies]
 flate2.workspace = true

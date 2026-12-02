@@ -287,7 +287,7 @@ export const listSessions = () => api<AuthSession[]>("/api/auth/sessions");
 
 export const revokeSession = (id: string) => api<void>(`/api/auth/sessions/${id}`, { method: "DELETE" });
 
-export type ScopeProduct = "errors" | "replays";
+export type ScopeProduct = "errors" | "replays" | "sourcemaps";
 export type ScopeAccess = "read" | "write" | "delete";
 export type ApiScope = `${ScopeProduct}:${ScopeAccess}`;
 
@@ -306,6 +306,12 @@ export const API_PRODUCTS: { product: ScopeProduct; label: string; hint: string;
     label: "Replay recordings",
     hint: "Read downloads the recorded pages of session replays. The replay list and details need only Errors read.",
     accesses: ["read"],
+  },
+  {
+    product: "sourcemaps",
+    label: "Source maps",
+    hint: "Write uploads source maps from builds with sentry-cli or the Sentry bundler plugins.",
+    accesses: ["write"],
   },
 ];
 

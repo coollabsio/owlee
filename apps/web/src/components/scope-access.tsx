@@ -19,9 +19,10 @@ export function accessLevel(scopes: readonly ApiScope[], product: ScopeProduct):
   return [...SCOPE_ACCESSES].reverse().find((access) => scopes.includes(`${product}:${access}`)) ?? "none";
 }
 
-function withAccessLevel(scopes: readonly ApiScope[], product: ScopeProduct, level: AccessLevel): ApiScope[] {
-  const granted = level === "none" ? [] : SCOPE_ACCESSES.slice(0, SCOPE_ACCESSES.indexOf(level) + 1);
-  return [...scopes.filter((scope) => !scope.startsWith(`${product}:`)), ...granted.map((access): ApiScope => `${product}:${access}`)];
+/** Grants the row's accesses up to `level`. A product without read, such as source maps, gets only its own. */
+function withAccessLevel(scopes: readonly ApiScope[], row: AccessRow, level: AccessLevel): ApiScope[] {
+  const granted = level === "none" ? [] : row.accesses.filter((access) => SCOPE_ACCESSES.indexOf(access) <= SCOPE_ACCESSES.indexOf(level));
+  return [...scopes.filter((scope) => !scope.startsWith(`${row.product}:`)), ...granted.map((access): ApiScope => `${row.product}:${access}`)];
 }
 
 /** A hint icon. The global icon tooltip shows the aria-label on hover and focus. */
@@ -51,7 +52,7 @@ export function AccessPicker({ rows, scopes, onChange, readOnly }: { rows: Acces
               <Segmented
                 aria-label={`${row.label} access`}
                 value={level}
-                onChange={(next) => onChange(withAccessLevel(scopes, row.product, next))}
+                onChange={(next) => onChange(withAccessLevel(scopes, row, next))}
                 options={(["none", ...row.accesses] as const).map((option) => {
                   const locked = readOnly === true && (option === "write" || option === "delete");
                   const included = option !== "none" && level !== "none" && SCOPE_ACCESSES.indexOf(option) < SCOPE_ACCESSES.indexOf(level);

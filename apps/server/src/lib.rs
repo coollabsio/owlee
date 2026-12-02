@@ -51,7 +51,7 @@ pub use errors::{prune_replays, seed_demo as seed_errors};
 pub use instance_settings::permit_signup;
 pub use notify::{Outbox, SentMail, retry_due as retry_deliveries};
 pub use quota::today as quota_today;
-pub use retention::prune_before;
+pub use retention::{prune_before, prune_expired};
 pub use routes::router;
 pub use seed::{DEMO_EMAIL, DEMO_PASSWORD, DemoScope};
 pub use setup::{SetupError, initialize_setup_token, is_complete, rotate_setup_token, setup_url};

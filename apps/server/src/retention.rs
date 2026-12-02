@@ -41,6 +41,14 @@ pub async fn prune_expired(state: &AppState) -> Result<PruneStats, sqlx::Error> 
             .replay_retention_days
             .saturating_mul(86_400_000);
     crate::errors::prune_replays(&state.db, replay_before).await?;
+    // An upload that never assembled leaves its chunks.
+    delete_unix(
+        &state.db,
+        "DELETE FROM sourcemap_chunks WHERE (workspace_id, sha1) IN \
+         (SELECT workspace_id, sha1 FROM sourcemap_chunks WHERE created_at < $1 LIMIT 500)",
+        now.timestamp_millis() - 86_400_000,
+    )
+    .await?;
     let ingest = &state.config.ingest;
     let now_ms = now.timestamp_millis();
     crate::telemetry::prune(

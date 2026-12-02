@@ -10,6 +10,7 @@ mod replay;
 mod replay_http;
 mod replay_store;
 mod seed;
+mod sourcemaps;
 mod store;
 
 use axum::Router;
@@ -20,6 +21,7 @@ use crate::state::AppState;
 pub use alert::ISSUE_ALERTS_PER_HOUR;
 pub use replay_store::{prune_replays, prune_usage as prune_replay_usage};
 pub use seed::seed_demo;
+pub use sourcemaps::upload_routes;
 pub use store::privatize_events;
 
 pub fn api_routes() -> Router<AppState> {

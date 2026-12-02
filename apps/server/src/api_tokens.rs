@@ -31,6 +31,8 @@ pub enum ApiProduct {
     Errors,
     /// Replay recordings. The replay list and metadata are `Errors` routes.
     Replays,
+    /// Source map uploads from build tools, on the Sentry upload routes.
+    Sourcemaps,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -58,11 +60,12 @@ pub struct Scope {
 }
 
 impl Scope {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::new(ApiProduct::Errors, Access::Read),
         Self::new(ApiProduct::Errors, Access::Write),
         Self::new(ApiProduct::Errors, Access::Delete),
         Self::new(ApiProduct::Replays, Access::Read),
+        Self::new(ApiProduct::Sourcemaps, Access::Write),
     ];
 
     #[must_use]
@@ -79,6 +82,9 @@ impl Scope {
             (ApiProduct::Replays, Access::Read) => "replays:read",
             (ApiProduct::Replays, Access::Write) => "replays:write",
             (ApiProduct::Replays, Access::Delete) => "replays:delete",
+            (ApiProduct::Sourcemaps, Access::Read) => "sourcemaps:read",
+            (ApiProduct::Sourcemaps, Access::Write) => "sourcemaps:write",
+            (ApiProduct::Sourcemaps, Access::Delete) => "sourcemaps:delete",
         }
     }
 
