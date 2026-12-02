@@ -1,16 +1,17 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
 import { ChevronDown } from "reicon-react";
-import { Link, useNavigate, useParams } from "react-router";
+import { Link, useLocation, useNavigate, useParams } from "react-router";
 import { Stat } from "@/components/charts";
 import { type Column, DataTable } from "@/components/data-table";
 import { Badge } from "@/components/issue-badge";
 import { ProjectField, ProjectTag } from "@/components/project";
 import { CodeBlock, GuideStep } from "@/components/setup-guide";
-import { Button, CopyInput, ConfirmDialog, Dialog, ErrorText, Field, FilterChips, FilterValue, Input, LayerCard, PageHeader, Select, Skeleton, Spinner, StatusBadge, Switch, Textarea, useCopy } from "@/components/ui";
-import { api, ApiError, type ErrorApp } from "@/lib/api";
+import { Button, CopyInput, ConfirmDialog, Dialog, ErrorText, Field, FilterChips, FilterValue, Input, LayerCard, LoadMore, PageHeader, RowActions, Segmented, Select, Skeleton, Spinner, StatusBadge, Switch, Textarea, useCopy } from "@/components/ui";
+import { api, ApiError, type ErrorApp, flattenPages, type SourceMapBundle, type SourceMapBundlePage, withCursor } from "@/lib/api";
 import { useCanEdit } from "@/lib/me";
-import { type GuideCode, guideFor, isPlatformId, type PlatformGuide, type PlatformId, platformGuides, platformIds } from "@/lib/platform-guides";
+import { type GuideCode, guideFor, isPlatformId, type PlatformGuide, type PlatformId, platformGuides, platformIds, type SourceMapTool, sourceMapUploads } from "@/lib/platform-guides";
+import { formatBytes } from "@/lib/replay";
 import { cn, fullTime, intakeSummary, timeAgo } from "@/lib/utils";
 import { useListScope, useProjectChoice } from "@/lib/workspace";
 import { ReplaySettingsCard, ReplaysCard } from "@/pages/replays";
@@ -183,6 +184,10 @@ export function ErrorAppDetailPage() {
   const [sawWaiting, setSawWaiting] = useState(false);
   const [showGuide, setShowGuide] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  const { hash } = useLocation();
+  useEffect(() => {
+    if (hash === `#${UPLOAD_STEP}`) setShowGuide(true);
+  }, [hash]);
   const remove = useMutation({
     mutationFn: () => api(`/api/error-apps/${id}`, { method: "DELETE" }),
     onSuccess: async () => {
@@ -265,6 +270,7 @@ export function ErrorAppDetailPage() {
       )}
       <ReplaysCard app={data} />
       <SetupGuide app={data} open={!receiving || showGuide} onToggle={receiving ? () => setShowGuide((value) => !value) : undefined} />
+      <SourceMapsCard app={data} />
       <DsnCard dsn={data.dsn} />
       <AppQuota key={String(data.quotaOverride ?? "inherit")} app={data} />
       <IngestProtection key={JSON.stringify([data.allowedDomains, data.inboundFilters, data.spikeProtection])} app={data} />
@@ -287,11 +293,15 @@ export function ErrorAppDetailPage() {
 function SetupGuide({ app, open, onToggle }: { app: ErrorApp; open: boolean; onToggle?: () => void }) {
   const [platform, setPlatform] = useState<PlatformId>(isPlatformId(app.platform) ? app.platform : "other");
   const guide = guideFor(platform);
+  const { hash } = useLocation();
+  useEffect(() => {
+    if (hash === `#${UPLOAD_STEP}` && !guideFor(platform).sourceMaps) setPlatform("javascript");
+  }, [hash]);
   const { copied, copy } = useCopy();
   const heading = (
     <div className="min-w-0 py-0.5">
       <h2>Set up the SDK</h2>
-      {open ? <p>{`Three steps for ${guide.label}. Full reference in the official docs.`}</p> : null}
+      {open ? <p>{`Three steps for ${guide.label}${guide.sourceMaps ? ", and an optional fourth" : ""}. Full reference in the official docs.`}</p> : null}
     </div>
   );
   return (
@@ -337,6 +347,7 @@ function SetupGuide({ app, open, onToggle }: { app: ErrorApp; open: boolean; onT
               {guide.test ? <CodeBlock {...guide.test} /> : null}
               <CodeBlock file={guide.test ? "No SDK at hand? Send one with curl" : "Send one with curl"} code={curlTest(app)} />
             </GuideStep>
+            {guide.sourceMaps ? <SourceMapStep app={app} /> : null}
           </ol>
         </div>
       ) : null}
@@ -368,9 +379,143 @@ function agentPrompt(app: ErrorApp, guide: PlatformGuide) {
   ].join("\n\n");
 }
 
-function curlTest(app: ErrorApp) {
+const UPLOAD_STEP = "upload-source-maps";
+const SOURCE_MAP_TOOLS: { value: SourceMapTool; label: string }[] = [
+  { value: "vite", label: "Vite plugin" },
+  { value: "cli", label: "sentry-cli" },
+];
+
+function SourceMapStep({ app }: { app: ErrorApp }) {
+  const [tool, setTool] = useState<SourceMapTool>("vite");
+  const { hash } = useLocation();
+  useEffect(() => {
+    if (hash === `#${UPLOAD_STEP}`) document.getElementById(UPLOAD_STEP)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [hash]);
+  return (
+    <GuideStep id={UPLOAD_STEP} number={4} title="Upload source maps (optional)">
+      <p className="text-[0.8125rem] text-[var(--ui-fg-dim)]">
+        Minified stack traces are hard to read. Upload your source maps at each build, and Owlee shows the original files and lines.
+        You need a token with Source maps write access.{" "}
+        <Link className="text-[var(--ui-accent-light)]" to="/settings/api?scope=sourcemaps:write">
+          Create a token
+        </Link>
+      </p>
+      <div>
+        <Segmented aria-label="Upload tool" value={tool} options={SOURCE_MAP_TOOLS} onChange={setTool} />
+      </div>
+      {sourceMapUploads(publicBase(app), app.slug)[tool].map((block) => (
+        <CodeBlock key={block.code} {...block} />
+      ))}
+      <p className="text-[0.8125rem] text-[var(--ui-fg-dim)]">
+        {tool === "vite"
+          ? 'Set OWLEE_SOURCEMAPS_TOKEN in your build environment. With sourcemap "hidden", browsers do not load the maps.'
+          : "Run these commands where the build has written ./dist."}{" "}
+        After the upload, delete the .map files from the deploy output, so they are not public.
+      </p>
+    </GuideStep>
+  );
+}
+
+/** Uploaded source map bundles of the app, newest first. */
+function SourceMapsCard({ app }: { app: ErrorApp }) {
+  const canEdit = useCanEdit();
+  const client = useQueryClient();
+  const [deleting, setDeleting] = useState<SourceMapBundle | null>(null);
+  const { hash } = useLocation();
+  const list = useInfiniteQuery({
+    queryKey: ["sourcemaps", app.id],
+    queryFn: ({ pageParam }) => api<SourceMapBundlePage>(withCursor(`/api/error-apps/${app.id}/sourcemaps`, pageParam)),
+    initialPageParam: "",
+    getNextPageParam: (page) => page.nextCursor ?? undefined,
+  });
+  // Again once the rows load, because the cards above can grow first.
+  useEffect(() => {
+    if (hash === "#source-maps") document.getElementById("source-maps")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [hash, list.isSuccess]);
+  const rows = flattenPages(list.data?.pages.map((page) => page.items));
+  const remove = useMutation({
+    mutationFn: (bundle: SourceMapBundle) => api(`/api/error-apps/${app.id}/sourcemaps/${bundle.id}`, { method: "DELETE" }),
+    onSuccess: async () => {
+      setDeleting(null);
+      await client.invalidateQueries({ queryKey: ["sourcemaps", app.id] });
+    },
+  });
+  const columns: Column<SourceMapBundle>[] = [
+    {
+      key: "uploaded",
+      header: "Uploaded",
+      cellClassName: "whitespace-nowrap",
+      cell: (row) => <span title={fullTime(row.createdAt)}>{timeAgo(row.createdAt)}</span>,
+    },
+    {
+      key: "release",
+      header: "Release",
+      cellClassName: "break-all",
+      cell: (row) => (row.release ? [row.release, row.dist].filter(Boolean).join(" · ") : <span className="text-[var(--ui-fg-faint)]">No release</span>),
+    },
+    { key: "files", header: "Files", className: "text-right", cellClassName: "tabular-nums", cell: (row) => row.fileCount.toLocaleString() },
+    { key: "skipped", header: "Skipped", className: "text-right", cellClassName: "tabular-nums", cell: (row) => row.skippedCount.toLocaleString() },
+    { key: "size", header: "Size", className: "text-right", cellClassName: "whitespace-nowrap tabular-nums", cell: (row) => formatBytes(row.size) },
+    {
+      key: "used",
+      header: "Last used",
+      cellClassName: "whitespace-nowrap",
+      cell: (row) => (row.lastUsedAt ? <span title={fullTime(row.lastUsedAt)}>{timeAgo(row.lastUsedAt)}</span> : "Never"),
+    },
+    ...(canEdit
+      ? [
+          {
+            key: "actions",
+            header: "Actions",
+            className: "text-right",
+            cell: (row: SourceMapBundle) => <RowActions label={`Bundle uploaded ${timeAgo(row.createdAt)}`} actions={[{ label: "Delete", danger: true, onSelect: () => setDeleting(row) }]} />,
+          },
+        ]
+      : []),
+  ];
+  return (
+    <div id="source-maps" className="scroll-mt-20">
+      <LayerCard title="Source maps" description="Bundles uploaded from builds. Owlee uses them to show original files and lines in JavaScript stack traces." flush>
+        {list.isError ? (
+          <div className="p-4"><ErrorText error={list.error} /></div>
+        ) : !list.isLoading && rows.length === 0 ? (
+          <p className="p-6 text-center text-[0.8125rem] text-[var(--ui-fg-faint)]">
+            No source maps yet.{" "}
+            <Link className="text-[var(--ui-accent-light)]" to={`#${UPLOAD_STEP}`}>
+              See how to upload them
+            </Link>
+          </p>
+        ) : (
+          <>
+            <DataTable columns={columns} rows={rows} rowKey={(row) => row.id} loading={list.isLoading} />
+            <LoadMore query={list} label="Load older bundles" />
+          </>
+        )}
+      </LayerCard>
+      <ConfirmDialog
+        open={deleting !== null}
+        title="Delete source maps?"
+        description={`The ${deleting?.fileCount.toLocaleString() ?? ""} files of this bundle are deleted for this app. Stored events keep their resolved frames. New events from this build stay minified.`}
+        pending={remove.isPending}
+        error={remove.error}
+        onConfirm={() => deleting && remove.mutate(deleting)}
+        onClose={() => {
+          setDeleting(null);
+          remove.reset();
+        }}
+      />
+    </div>
+  );
+}
+
+/** The server's public origin, with any path prefix, as the DSN names it. */
+function publicBase(app: ErrorApp) {
   const dsn = new URL(app.dsn);
-  const base = `${dsn.protocol}//${dsn.host}${dsn.pathname.replace(/\/[^/]*$/, "")}`;
+  return `${dsn.protocol}//${dsn.host}${dsn.pathname.replace(/\/[^/]*$/, "")}`;
+}
+
+function curlTest(app: ErrorApp) {
+  const base = publicBase(app);
   return [
     `curl -X POST '${base}/api/${app.id}/store/' \\`,
     `  -H 'Content-Type: application/json' \\`,

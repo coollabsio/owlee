@@ -4,7 +4,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 import { Histogram } from "@/components/error-charts";
-import { StackFrames } from "@/components/event-view";
+import { ProcessingErrors, StackFrames } from "@/components/event-view";
 import { Badge } from "@/components/issue-badge";
 import { type Column, DataTable } from "@/components/data-table";
 import { Button, ConfirmDialog, ErrorText, Input, LayerCard, LoadMore, PageHeader, Select, Skeleton, Spinner, useCopy } from "@/components/ui";
@@ -383,6 +383,7 @@ export function IssueDetailPage() {
               {event ? (
                 <EventSections
                   event={event}
+                  appId={data.appId}
                   open={open}
                   toggle={toggle}
                   inAppOnly={inAppOnly}
@@ -470,12 +471,14 @@ const eventColumns: Column<EventSummary>[] = [
 
 function EventSections({
   event,
+  appId,
   open,
   toggle,
   inAppOnly,
   onInAppOnly,
 }: {
   event: NormalizedEvent;
+  appId: string;
   open: Record<SectionKey, boolean>;
   toggle: (key: SectionKey) => () => void;
   inAppOnly: boolean;
@@ -501,6 +504,7 @@ function EventSections({
           ) : null
         }
       >
+        <ProcessingErrors errors={event.processingErrors} appId={appId} />
         {event.exceptions.length === 0 ? (
           <p className="p-4 text-[0.8125rem] text-[var(--ui-fg-faint)]">{event.message || "No exception payload."}</p>
         ) : (

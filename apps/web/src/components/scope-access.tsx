@@ -7,12 +7,13 @@ export type AccessLevel = "none" | ScopeAccess;
 
 const LEVEL_LABELS: Record<AccessLevel, string> = { none: "No access", read: "Read", write: "Write", delete: "Delete" };
 
-const LEVEL_SUMMARY: Record<AccessLevel, string> = {
-  none: "No access.",
-  read: "Can read.",
-  write: "Can read and write.",
-  delete: "Full access: can read, write, and delete.",
-};
+/** Names only the accesses the row grants, so a write-only row such as source maps does not say "read". */
+function levelSummary(row: AccessRow, level: AccessLevel): string {
+  if (level === "none") return "No access.";
+  const granted = row.accesses.filter((access) => SCOPE_ACCESSES.indexOf(access) <= SCOPE_ACCESSES.indexOf(level));
+  if (granted.length === SCOPE_ACCESSES.length) return "Full access: can read, write, and delete.";
+  return `Can ${granted.join(" and ")}.`;
+}
 
 /** The highest access the scopes grant on a product. Levels are hierarchical, so this is the whole picture. */
 export function accessLevel(scopes: readonly ApiScope[], product: ScopeProduct): AccessLevel {
@@ -60,7 +61,7 @@ export function AccessPicker({ rows, scopes, onChange, readOnly }: { rows: Acces
                 })}
               />
             </div>
-            <p className="-mt-2 text-right text-[0.75rem] text-[var(--ui-fg-faint)]">{LEVEL_SUMMARY[level]}</p>
+            <p className="-mt-2 text-right text-[0.75rem] text-[var(--ui-fg-faint)]">{levelSummary(row, level)}</p>
             {level !== "none" && row.details ? <div className="border-l border-[var(--ui-divider)] pl-4">{row.details}</div> : null}
           </div>
         );

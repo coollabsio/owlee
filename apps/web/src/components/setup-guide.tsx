@@ -3,9 +3,9 @@ import { Button, CopyButton } from "@/components/ui";
 import { type DnsRecord, downloadText, zoneFile } from "@/lib/dns";
 import type { GuideCode } from "@/lib/platform-guides";
 
-export function GuideStep({ number, title, children }: { number: number; title: string; children: ReactNode }) {
+export function GuideStep({ id, number, title, children }: { id?: string; number: number; title: string; children: ReactNode }) {
   return (
-    <li className="flex gap-3">
+    <li id={id} className="flex scroll-mt-20 gap-3">
       <span className="flex size-6 shrink-0 items-center justify-center rounded-full border border-[var(--ui-control-border)] bg-[var(--ui-control-bg)] text-[0.75rem] font-medium tabular-nums text-[var(--ui-fg)]">
         {number}
       </span>

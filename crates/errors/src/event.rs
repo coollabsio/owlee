@@ -1,5 +1,5 @@
 use chrono::{DateTime, NaiveDateTime, SecondsFormat, TimeDelta, Utc};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -22,6 +22,7 @@ pub struct NormalizedEvent {
     pub fingerprint: String,
     pub sdk: Option<SdkInfo>,
     pub exceptions: Vec<ExceptionInfo>,
+    pub processing_errors: Vec<ProcessingError>,
     pub breadcrumbs: Vec<BreadcrumbInfo>,
     pub tags: Vec<Tag>,
     pub contexts: Value,
@@ -62,6 +63,38 @@ pub struct FrameInfo {
     pub pre_context: Vec<String>,
     pub post_context: Vec<String>,
     pub in_app: bool,
+    pub minified: Option<MinifiedFrame>,
+}
+
+/// Where a frame pointed before a source map resolved it, from the frame's `data`.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MinifiedFrame {
+    pub url: String,
+    pub abs_path: Option<String>,
+    pub function: Option<String>,
+    pub lineno: Option<u32>,
+    pub colno: Option<u32>,
+}
+
+/// A source map problem that ingest wrote to the event's `errors` list.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProcessingError {
+    #[serde(rename = "type")]
+    pub kind: ProcessingErrorKind,
+    pub url: String,
+    pub debug_id: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ProcessingErrorKind {
+    #[serde(rename = "js_no_source")]
+    NoSource,
+    #[serde(rename = "js_invalid_source")]
+    InvalidSource,
+    #[serde(rename = "js_too_many_sources")]
+    TooManySources,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -113,6 +146,7 @@ pub fn normalize_event(raw: Value) -> NormalizedEvent {
         fingerprint,
         sdk,
         exceptions,
+        processing_errors: parse_processing_errors(&event),
         breadcrumbs,
         tags,
         contexts: object_field(&event, "contexts"),
@@ -330,11 +364,39 @@ fn parse_frame(value: &Value) -> FrameInfo {
         pre_context: string_list(value.get("pre_context")),
         post_context: string_list(value.get("post_context")),
         in_app: value.get("in_app").and_then(bool_of).unwrap_or(false),
+        minified: value.get("data").and_then(parse_minified),
     };
     if is_runtime_frame(&frame) {
         frame.in_app = false;
     }
     frame
+}
+
+fn parse_minified(data: &Value) -> Option<MinifiedFrame> {
+    let text = |key: &str| data.get(key).and_then(Value::as_str).map(ToOwned::to_owned);
+    Some(MinifiedFrame {
+        url: text("sourcemap")?,
+        abs_path: text("orig_abs_path"),
+        function: text("orig_function"),
+        lineno: data.get("orig_lineno").and_then(u32_of),
+        colno: data.get("orig_colno").and_then(u32_of),
+    })
+}
+
+fn parse_processing_errors(event: &Value) -> Vec<ProcessingError> {
+    let Some(errors) = event.get("errors").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    errors
+        .iter()
+        .filter_map(|error| {
+            Some(ProcessingError {
+                kind: ProcessingErrorKind::deserialize(error.get("type")?).ok()?,
+                url: error.get("url")?.as_str()?.to_owned(),
+                debug_id: error.get("debug_id")?.as_str()?.to_owned(),
+            })
+        })
+        .collect()
 }
 
 fn attach_thread_stack(event: &Value, exceptions: &mut [ExceptionInfo]) {
@@ -917,5 +979,34 @@ mod tests {
         let plain = normalize_event(plain);
         let original = normalize_event(sample());
         assert_eq!(plain.fingerprint, original.fingerprint);
+    }
+
+    #[test]
+    fn reads_source_map_origin_and_errors_without_changing_the_fingerprint() {
+        let mut raw = sample();
+        raw["exception"]["values"][0]["stacktrace"]["frames"][1]["data"] = serde_json::json!({
+            "sourcemap": "https://shop.example/assets/index.js",
+            "resolved_with": "debug_id",
+            "orig_lineno": 3,
+            "orig_colno": 846,
+            "orig_function": "e",
+            "orig_abs_path": "https://shop.example/assets/index.js"
+        });
+        raw["errors"] = serde_json::json!([
+            {"type": "js_no_source", "url": "https://shop.example/assets/vendor.js", "debug_id": "c0ffee"},
+            {"type": "native_missing_dsym", "url": "x", "debug_id": "y"}
+        ]);
+        let event = normalize_event(raw);
+        let minified = event.exceptions[0].frames[1].minified.as_ref().unwrap();
+        assert_eq!(minified.url, "https://shop.example/assets/index.js");
+        assert_eq!((minified.lineno, minified.colno), (Some(3), Some(846)));
+        assert_eq!(minified.function.as_deref(), Some("e"));
+        assert!(event.exceptions[0].frames[0].minified.is_none());
+        assert_eq!(event.processing_errors.len(), 1);
+        assert_eq!(
+            event.processing_errors[0].kind,
+            ProcessingErrorKind::NoSource
+        );
+        assert_eq!(event.fingerprint, normalize_event(sample()).fingerprint);
     }
 }

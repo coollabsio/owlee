@@ -1,4 +1,5 @@
-import type { Frame } from "@/lib/api";
+import { Link } from "react-router";
+import type { Frame, ProcessingError } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/issue-badge";
 
@@ -22,7 +23,10 @@ export function StackFrames({ frames, inAppOnly }: { frames: Frame[]; inAppOnly:
                 {frame.colno ? `:${frame.colno}` : ""}
               </div>
             </div>
-            {frame.inApp ? <Badge tone="info">In app</Badge> : <Badge>Library</Badge>}
+            <div className="flex shrink-0 items-center gap-1.5">
+              {frame.minified ? <Badge title={minifiedLocation(frame.minified)}>Source map</Badge> : null}
+              {frame.inApp ? <Badge tone="info">In app</Badge> : <Badge>Library</Badge>}
+            </div>
           </div>
           <Context frame={frame} />
         </li>
@@ -56,6 +60,34 @@ function Context({ frame }: { frame: Frame }) {
           <span>{row.text || " "}</span>
         </div>
       ))}
+    </div>
+  );
+}
+
+function minifiedLocation(minified: NonNullable<Frame["minified"]>) {
+  const where = [minified.absPath ?? minified.url, minified.lineno, minified.colno].filter((part) => part != null).join(":");
+  return `Resolved with a source map. Minified: ${minified.function ? `${minified.function} at ` : ""}${where}`;
+}
+
+const PROCESSING_TEXT: Record<ProcessingError["type"], (error: ProcessingError) => string> = {
+  js_no_source: (error) => `No source map for ${error.url} (debug ID ${error.debugId}).`,
+  js_invalid_source: (error) => `The source map for ${error.url} has no mapping at the error position.`,
+  js_too_many_sources: (error) => `This event names more than 10 source maps. Frames of ${error.url} were not resolved.`,
+};
+
+/** Source map problems found at ingest, shown above the stack trace. */
+export function ProcessingErrors({ errors, appId }: { errors: ProcessingError[]; appId: string }) {
+  if (errors.length === 0) return null;
+  return (
+    <div className="flex flex-col gap-1 border-b border-[color-mix(in_oklab,var(--ui-warning)_45%,transparent)] bg-[color-mix(in_oklab,var(--ui-warning)_8%,transparent)] px-4 py-3 text-[0.8125rem] text-[var(--ui-fg)]">
+      <ul className="flex flex-col gap-1 break-all">
+        {errors.map((error) => (
+          <li key={`${error.type}-${error.debugId}`}>{PROCESSING_TEXT[error.type](error)}</li>
+        ))}
+      </ul>
+      <Link className="text-[var(--ui-accent-light)]" to={`/errors/apps/${appId}#source-maps`}>
+        Check the source maps of this app
+      </Link>
     </div>
   );
 }

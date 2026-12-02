@@ -830,6 +830,14 @@ async fn resolves_frames_at_ingest(config: Config) {
         a["raw"]["errors"],
         json!([{ "type": "js_invalid_source", "url": URL_A, "debug_id": BUILD_A_DEBUG_ID }])
     );
+    assert_eq!(
+        parse["minified"],
+        json!({ "url": URL_A, "absPath": URL_A, "function": "e", "lineno": 3, "colno": 846 })
+    );
+    assert_eq!(
+        a["processingErrors"],
+        json!([{ "type": "js_invalid_source", "url": URL_A, "debugId": BUILD_A_DEBUG_ID }])
+    );
 
     let used_at = h.last_used_at(&app, BUILD_A_DEBUG_ID).await;
     assert!(
@@ -896,6 +904,11 @@ async fn resolves_frames_at_ingest(config: Config) {
         missing["raw"]["errors"],
         json!([{ "type": "js_no_source", "url": URL_A, "debug_id": unknown }])
     );
+    assert_eq!(
+        missing["processingErrors"],
+        json!([{ "type": "js_no_source", "url": URL_A, "debugId": unknown }])
+    );
+    assert_eq!(frames(&missing)[0]["minified"], Value::Null);
 
     let other = h.app(&h.editor, "Other").await;
     let elsewhere = h

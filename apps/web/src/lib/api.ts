@@ -767,7 +767,29 @@ export type Frame = {
   preContext: string[];
   postContext: string[];
   inApp: boolean;
+  /** Where the frame pointed before a source map resolved it. Null when no source map was used. */
+  minified: { url: string; absPath: string | null; function: string | null; lineno: number | null; colno: number | null } | null;
 };
+
+export type ProcessingError = {
+  type: "js_no_source" | "js_invalid_source" | "js_too_many_sources";
+  url: string;
+  debugId: string;
+};
+
+/** An uploaded source map bundle as one app sees it. Counts and size are of that app's files. */
+export type SourceMapBundle = {
+  id: string;
+  release: string | null;
+  dist: string | null;
+  fileCount: number;
+  skippedCount: number;
+  size: number;
+  createdAt: string;
+  lastUsedAt: string | null;
+};
+
+export type SourceMapBundlePage = { items: SourceMapBundle[]; nextCursor: string | null };
 
 export type ExceptionInfo = {
   type?: string | null;
@@ -802,6 +824,8 @@ export type NormalizedEvent = {
   fingerprint: string;
   sdk?: { name: string; version: string } | null;
   exceptions: ExceptionInfo[];
+  /** Source map problems found at ingest. */
+  processingErrors: ProcessingError[];
   breadcrumbs: Breadcrumb[];
   tags: { key: string; value: string }[];
   contexts: Record<string, unknown>;

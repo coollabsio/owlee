@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { Key } from "reicon-react";
+import { useSearchParams } from "react-router";
 import { ALL_RESOURCES, AccessPicker, ResourcePicker, type ResourceSelection, isResourceSelectionEmpty, toTokenResources } from "@/components/scope-access";
 import { SettingsView } from "@/components/settings-view";
 import { CodeBlock } from "@/components/setup-guide";
@@ -51,7 +52,12 @@ function useWorkspaceResources() {
 
 export function ApiTokensPage() {
   const origin = window.location.origin;
-  const [creating, setCreating] = useState(false);
+  const [params] = useSearchParams();
+  // `?scope=sourcemaps:write` opens the form with that access chosen, for links from setup guides.
+  const preset = API_PRODUCTS.flatMap(({ product, accesses }) => accesses.map((access): ApiScope => `${product}:${access}`)).find(
+    (scope) => scope === params.get("scope"),
+  );
+  const [creating, setCreating] = useState(preset !== undefined);
   const [issued, setIssued] = useState<Issued | null>(null);
   return (
     <SettingsView title="API & MCP">
@@ -70,6 +76,7 @@ export function ApiTokensPage() {
       <TokenList onCreate={() => setCreating(true)} onIssued={setIssued} />
       <CreateTokenDialog
         open={creating}
+        defaultScopes={preset ? [preset] : ["errors:read"]}
         onClose={() => setCreating(false)}
         onIssued={(token) => {
           setCreating(false);
@@ -90,13 +97,23 @@ export function ApiTokensPage() {
   );
 }
 
-function CreateTokenDialog({ open, onClose, onIssued }: { open: boolean; onClose: () => void; onIssued: (issued: Issued) => void }) {
+function CreateTokenDialog({
+  open,
+  defaultScopes,
+  onClose,
+  onIssued,
+}: {
+  open: boolean;
+  defaultScopes: ApiScope[];
+  onClose: () => void;
+  onIssued: (issued: Issued) => void;
+}) {
   const client = useQueryClient();
   const canGrantAll = useCanEdit();
   const resources = useWorkspaceResources();
   const [name, setName] = useState("");
   const [expiry, setExpiry] = useState("90");
-  const [scopes, setScopes] = useState<ApiScope[]>(["errors:read"]);
+  const [scopes, setScopes] = useState<ApiScope[]>(defaultScopes);
   const [limit, setLimit] = useState<ResourceSelection>(ALL_RESOURCES);
   const [fields, setFields] = useState<Record<string, string>>({});
   const save = useMutation({

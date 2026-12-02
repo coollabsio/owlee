@@ -554,7 +554,7 @@ async fn the_document_is_public_and_names_this_instance() {
             let (status, response_headers, document) = send(&app, "GET", uri, None, &headers).await;
             assert_eq!(status, StatusCode::OK, "{uri}: {document}");
             assert_eq!(document["openapi"], "3.1.0");
-            assert_eq!(document["info"]["version"], "1.1.0");
+            assert_eq!(document["info"]["version"], "1.2.0");
             assert_eq!(
                 document["servers"],
                 json!([{ "url": "http://127.0.0.1/api" }])
