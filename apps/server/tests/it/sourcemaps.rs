@@ -19,13 +19,15 @@ use sqlx::Row;
 use tower::ServiceExt;
 
 const SENTRY_CLI: &[u8] =
-    include_bytes!("../../../crates/errors/tests/fixtures/sentry-cli-bundle.zip");
+    include_bytes!("../../../../crates/errors/tests/fixtures/sentry-cli-bundle.zip");
 const VITE_PLUGIN: &[u8] =
-    include_bytes!("../../../crates/errors/tests/fixtures/vite-plugin-bundle.zip");
+    include_bytes!("../../../../crates/errors/tests/fixtures/vite-plugin-bundle.zip");
 /// Two Vite builds of one TypeScript file, with sentry-cli debug IDs. Build A
 /// names `parseOrderTotal` `e`, build B names it `n`.
-const BUILD_A: &[u8] = include_bytes!("../../../crates/errors/tests/fixtures/orders-build-a.zip");
-const BUILD_B: &[u8] = include_bytes!("../../../crates/errors/tests/fixtures/orders-build-b.zip");
+const BUILD_A: &[u8] =
+    include_bytes!("../../../../crates/errors/tests/fixtures/orders-build-a.zip");
+const BUILD_B: &[u8] =
+    include_bytes!("../../../../crates/errors/tests/fixtures/orders-build-b.zip");
 const BUILD_A_DEBUG_ID: &str = "971cadad-44a3-576f-bcc6-11293df3f9dc";
 const BUILD_B_DEBUG_ID: &str = "8e17cb61-443e-56f4-bdfa-10e2634b4154";
 const SENTRY_CLI_DEBUG_ID: &str = "509dc9fd-13b2-57ff-8986-96d65da9f299";

@@ -5,8 +5,8 @@
 //! Not part of the normal test run:
 //!
 //! ```sh
-//! cargo test --release -p owlee-server --test funnel_bench -- --ignored --nocapture
-//! BENCH_POSTGRES_URL=postgres://... cargo test --release -p owlee-server --test funnel_bench -- --ignored --nocapture
+//! cargo test --release -p owlee-server --test it funnel_bench -- --ignored --nocapture
+//! BENCH_POSTGRES_URL=postgres://... cargo test --release -p owlee-server --test it funnel_bench -- --ignored --nocapture
 //! ```
 //!
 //! `BENCH_ROWS` sets the matching rows (default 2,000,000). `BENCH_RUNS` sets runs per mode (default 5).

@@ -1,8 +1,8 @@
 //! Analytics write and read benchmark on the real handlers. Not part of the normal test run:
 //!
 //! ```sh
-//! cargo test --release -p owlee-server --test analytics_bench -- --ignored --nocapture
-//! BENCH_POSTGRES_URL=postgres://... cargo test --release -p owlee-server --test analytics_bench -- --ignored --nocapture
+//! cargo test --release -p owlee-server --test it analytics_bench -- --ignored --nocapture
+//! BENCH_POSTGRES_URL=postgres://... cargo test --release -p owlee-server --test it analytics_bench -- --ignored --nocapture
 //! ```
 //!
 //! `BENCH_EVENTS` rows are loaded in bulk (default 5,000,000, over 90 days). Then `BENCH_INGEST` events

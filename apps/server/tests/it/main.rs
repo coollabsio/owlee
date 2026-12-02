@@ -1,0 +1,23 @@
+//! All server integration tests, in one binary, so the server crate links once.
+
+mod analytics_bench;
+mod api_tokens;
+mod auth;
+mod backup;
+mod dashboard;
+mod errors;
+mod flow;
+mod funnel_bench;
+mod ingest_guard;
+mod insights;
+mod instance_settings;
+mod logs_load;
+mod notifications;
+mod openapi;
+mod privacy;
+mod replays;
+mod security_headers;
+mod setup;
+mod sourcemaps;
+mod telemetry;
+mod workspaces;

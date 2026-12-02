@@ -1735,7 +1735,10 @@ async fn trace_detail_with_logs_and_errors(config: Config) {
     assert_eq!(logs[0]["sourceName"], "api");
     // An upper-case trace id is stored in lower case, so both events link to the trace.
     let errors = body["errors"].as_array().unwrap();
-    let mut ids: Vec<&str> = errors.iter().map(|e| e["eventId"].as_str().unwrap()).collect();
+    let mut ids: Vec<&str> = errors
+        .iter()
+        .map(|e| e["eventId"].as_str().unwrap())
+        .collect();
     ids.sort_unstable();
     let mut expected = vec![event_id.as_str(), upper_id.as_str()];
     expected.sort_unstable();

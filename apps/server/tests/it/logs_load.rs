@@ -4,21 +4,21 @@
 //!
 //! ```sh
 //! LOAD_DATABASE=/tmp/load.sqlite LOAD_ROWS=1000000 \
-//!   cargo test --release -p owlee-server --test logs_load -- --ignored --nocapture seed
+//!   cargo test --release -p owlee-server --test it logs_load::seed -- --ignored --nocapture
 //! ```
 //!
 //! Time searches over 15 minutes, 24 hours, and 7 days (`LOAD_SOURCE` defaults to the newest seeded source):
 //!
 //! ```sh
 //! LOAD_DATABASE=/tmp/load.sqlite \
-//!   cargo test --release -p owlee-server --test logs_load -- --ignored --nocapture search
+//!   cargo test --release -p owlee-server --test it logs_load::search -- --ignored --nocapture
 //! ```
 //!
 //! Send OTLP protobuf requests at a fixed rate. Without `LOAD_URL` the test serves a new database itself:
 //!
 //! ```sh
 //! LOAD_URL=http://127.0.0.1:43124 LOAD_TOKEN=otlp_... LOAD_RATE=50 LOAD_BATCH=100 LOAD_SECS=60 \
-//!   cargo test --release -p owlee-server --test logs_load -- --ignored --nocapture send
+//!   cargo test --release -p owlee-server --test it logs_load::send -- --ignored --nocapture
 //! ```
 //!
 //! `LOAD_DATABASE` is a SQLite path or a `postgres://` URL.
