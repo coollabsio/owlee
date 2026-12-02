@@ -550,23 +550,60 @@ fn default_fingerprint(exceptions: &[ExceptionInfo], message: Option<&str>) -> S
                 .clone()
                 .unwrap_or_else(|| "Error".into()),
         );
-        let frames = relevant_frames(&exception.frames);
-        if frames.is_empty() {
+        let keys: Vec<String> = relevant_frames(&exception.frames)
+            .into_iter()
+            .filter_map(frame_key)
+            .collect();
+        if keys.is_empty() {
             parts.push(normalize_message(exception.value.as_deref().unwrap_or("")));
         } else {
-            for frame in frames {
-                let function = grouping_function(frame.function.as_deref().unwrap_or("?"));
-                let file = frame
-                    .filename
-                    .as_deref()
-                    .or(frame.abs_path.as_deref())
-                    .or(frame.module.as_deref())
-                    .unwrap_or("?");
-                parts.push(format!("{function}@{}", basename(file)));
-            }
+            parts.extend(keys);
         }
     }
     parts.join("\n")
+}
+
+/// `function@file`, without the parts that change between builds, as Sentry
+/// groups: an unknown function name, and the file of a frame that points to a
+/// URL, such as `https://shop.example/assets/index-4f2a.js`. A frame with
+/// neither part does not count.
+fn frame_key(frame: &FrameInfo) -> Option<String> {
+    let function = frame
+        .function
+        .as_deref()
+        .filter(|name| !is_unknown_function(name))
+        .map(grouping_function);
+    let file = frame
+        .filename
+        .as_deref()
+        .or(frame.abs_path.as_deref())
+        .or(frame.module.as_deref())
+        .filter(|path| {
+            !is_url(path) && !matches!(*path, "<anonymous>" | "[native code]" | "native")
+        })
+        .map(basename);
+    if function.is_none() && file.is_none() {
+        return None;
+    }
+    Some(format!(
+        "{}@{}",
+        function.as_deref().unwrap_or(""),
+        file.unwrap_or("")
+    ))
+}
+
+fn is_unknown_function(name: &str) -> bool {
+    let name = name.rsplit('.').next().unwrap_or(name);
+    matches!(
+        name,
+        "" | "?" | "<unknown>" | "<anonymous>" | "<anonymous function>" | "Anonymous function"
+    ) || name.ends_with("/<")
+}
+
+fn is_url(path: &str) -> bool {
+    ["http://", "https://", "blob:"]
+        .iter()
+        .any(|scheme| path.starts_with(scheme))
 }
 
 fn relevant_frames(frames: &[FrameInfo]) -> Vec<&FrameInfo> {
@@ -1008,5 +1045,30 @@ mod tests {
             ProcessingErrorKind::NoSource
         );
         assert_eq!(event.fingerprint, normalize_event(sample()).fingerprint);
+    }
+
+    /// A minified browser frame keeps its function but not its hashed URL, and
+    /// a frame with an unknown function and a URL does not count at all.
+    #[test]
+    fn urls_and_unknown_functions_do_not_group() {
+        let event = |file: &str, extra: &str| {
+            normalize_event(serde_json::json!({
+                "exception": {"values": [{"type": "TypeError", "stacktrace": {"frames": [
+                    {"filename": file, "function": extra, "lineno": 3, "in_app": true},
+                    {"filename": file, "function": "parseOrder", "lineno": 3, "in_app": true}
+                ]}}]}
+            }))
+            .fingerprint
+        };
+        let a = event("https://shop.example/assets/index-4f2a.js", "?");
+        assert_eq!(
+            a,
+            event("https://shop.example/assets/index-9b1c.js", "<anonymous>")
+        );
+        assert_ne!(
+            a,
+            event("https://shop.example/assets/index-9b1c.js", "boot")
+        );
+        assert_ne!(event("src/a.ts", "?"), event("src/b.ts", "?"));
     }
 }

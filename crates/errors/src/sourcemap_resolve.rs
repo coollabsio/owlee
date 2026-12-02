@@ -88,13 +88,7 @@ pub fn resolve_js_frames<'c>(raw: &mut Value, lookup: impl Fn(Uuid) -> Option<&'
                     changed = true;
                     return;
                 }
-                // Bundler runtime code has no mapping. Its minified name and
-                // file change with each build, so it must not group.
-                None => {
-                    frame.insert("in_app".to_owned(), Value::Bool(false));
-                    changed = true;
-                    "js_invalid_source"
-                }
+                None => "js_invalid_source",
             },
         };
         errors.add(kind, url, debug_id);
@@ -534,7 +528,7 @@ mod tests {
 
         for runtime in &frames[3..] {
             assert_eq!(runtime["abs_path"], URL_A);
-            assert_eq!(runtime["in_app"], false);
+            assert_eq!(runtime["in_app"], true);
             assert!(runtime.get("data").is_none());
         }
         assert_eq!(
