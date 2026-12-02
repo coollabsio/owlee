@@ -37,15 +37,28 @@ jobs:
       matrix:
         include:
           - arch: amd64
+            binary: x86_64
             platform: linux/amd64
             runner: ubuntu-24.04
           - arch: aarch64
+            binary: aarch64
             platform: linux/aarch64
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+
+      # The static binary from ci. Artifacts lose the executable bit.
+      - name: Download binary
+        uses: actions/download-artifact@v8
+        with:
+          name: owlee-${{ matrix.binary }}-linux
+          path: ${{ runner.temp }}/server
+      - name: Prepare binary
+        run: |
+          mv "${RUNNER_TEMP}/server/owlee-${{ matrix.binary }}-linux" "${RUNNER_TEMP}/server/owlee"
+          chmod +x "${RUNNER_TEMP}/server/owlee"
 
       - name: Resolve short SHA
         id: version
@@ -77,6 +90,8 @@ jobs:
         with:
           context: .
           platforms: ${{ matrix.platform }}
+          # Replaces the Dockerfile's server stage, so the image does not compile again.
+          build-contexts: server=${{ runner.temp }}/server
           push: true
           # Plain single-arch manifest. An attestation index makes the
           # imagetools merge below a nested index Coolify cannot pull.

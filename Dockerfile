@@ -10,7 +10,7 @@ COPY apps/web/ ./
 RUN bun run build
 
 # Matches rust-toolchain.toml, so rustup does not download a second toolchain.
-FROM rust:1.99.1-bookworm AS server
+FROM rust:1.99.1-bookworm AS build
 RUN apt-get update \
     && apt-get install -y --no-install-recommends pkg-config \
     && rm -rf /var/lib/apt/lists/*
@@ -19,7 +19,17 @@ COPY rust-toolchain.toml Cargo.toml Cargo.lock ./
 COPY crates/ crates/
 COPY apps/server/ apps/server/
 COPY --from=web /src/apps/web/dist/ apps/web/dist/
-RUN cargo build --locked --release -p owlee-server
+# The cache mounts keep the registry and compiled dependencies between local
+# builds. They are not in the image, so copy the binary out.
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/src/target \
+    cargo build --locked --release -p owlee-server \
+    && cp target/release/owlee /owlee
+
+# Holds only /owlee. CI replaces this stage with its static musl binary:
+# --build-context server=<directory with owlee>.
+FROM scratch AS server
+COPY --from=build /owlee /owlee
 
 FROM debian:bookworm-20261104-slim
 RUN apt-get update \
@@ -28,7 +38,7 @@ RUN apt-get update \
     && useradd --uid 65532 --user-group --create-home --home-dir /var/lib/owlee owlee \
     && mkdir -p /var/lib/owlee \
     && chown -R 65532:65532 /var/lib/owlee
-COPY --from=server /src/target/release/owlee /owlee
+COPY --from=server /owlee /owlee
 ENV OWLEE_ENV=production \
     OWLEE_BIND=0.0.0.0 \
     OWLEE_PORT=8080 \

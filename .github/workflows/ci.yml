@@ -1,7 +1,9 @@
 name: ci
 
 on:
+  # image.yml runs these jobs for main, so a push to main does not run them twice.
   push:
+    branches-ignore: [main]
   pull_request:
   # release.yml and image.yml run these jobs before they publish.
   workflow_call:
@@ -33,6 +35,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.99.1
         with:
           components: rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          # Branches restore the cache from main but do not write their own.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: oven-sh/setup-bun@v2
       - name: Create test databases
         run: |
@@ -46,19 +52,42 @@ jobs:
       - name: Backend tests
         run: cargo test --workspace
 
+  # image.yml and release.yml publish these binaries, so they do not compile again.
   musl:
-    name: musl release build
-    runs-on: ubuntu-24.04
+    name: musl release build (${{ matrix.arch }})
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@1.99.1
         with:
-          targets: x86_64-unknown-linux-musl
+          targets: ${{ matrix.arch }}-unknown-linux-musl
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.arch }}-musl
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: oven-sh/setup-bun@v2
+      # The binary embeds the UI.
+      - name: Frontend build
+        run: cd apps/web && bun install --frozen-lockfile && bun run build
       - name: Build static binary
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends musl-tools
-          cargo build --locked --release -p owlee-server --target x86_64-unknown-linux-musl
+          cargo build --locked --release -p owlee-server --target ${{ matrix.arch }}-unknown-linux-musl
+          cp target/${{ matrix.arch }}-unknown-linux-musl/release/owlee owlee-${{ matrix.arch }}-linux
+          strip owlee-${{ matrix.arch }}-linux
       - name: Smoke-run the binary
-        run: target/x86_64-unknown-linux-musl/release/owlee --version
-
+        run: ./owlee-${{ matrix.arch }}-linux --version
+      - name: Upload binary
+        uses: actions/upload-artifact@v7
+        with:
+          name: owlee-${{ matrix.arch }}-linux
+          path: owlee-${{ matrix.arch }}-linux
+          retention-days: 7

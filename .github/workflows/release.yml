@@ -10,57 +10,20 @@ permissions:
   contents: write
 
 jobs:
+  # ci builds and uploads the static binaries (owlee-<arch>-linux).
   ci:
     name: ci
     uses: ./.github/workflows/ci.yml
 
-  build:
-    name: build (${{ matrix.arch }})
-    needs: ci
-    strategy:
-      matrix:
-        include:
-          - arch: x86_64
-            runner: ubuntu-24.04
-          - arch: aarch64
-            runner: ubuntu-24.04-arm
-    runs-on: ${{ matrix.runner }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-
-      - name: Set up Bun
-        uses: oven-sh/setup-bun@v2
-
-      - name: Build UI
-        working-directory: apps/web
-        run: |
-          bun install --frozen-lockfile
-          bun run build
-
-      - name: Build static binary
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends musl-tools
-          rustup target add ${{ matrix.arch }}-unknown-linux-musl
-          cargo build --locked --release -p owlee-server --target ${{ matrix.arch }}-unknown-linux-musl
-          cp target/${{ matrix.arch }}-unknown-linux-musl/release/owlee owlee-${{ matrix.arch }}-linux
-          strip owlee-${{ matrix.arch }}-linux
-
-      - name: Upload artifact
-        uses: actions/upload-artifact@v7
-        with:
-          name: owlee-${{ matrix.arch }}-linux
-          path: owlee-${{ matrix.arch }}-linux
-
   release:
     name: publish release
     runs-on: ubuntu-24.04
-    needs: build
+    needs: ci
     steps:
       - name: Download artifacts
         uses: actions/download-artifact@v8
         with:
+          pattern: owlee-*-linux
           path: dist
           merge-multiple: true
 
