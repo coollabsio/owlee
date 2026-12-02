@@ -3,7 +3,7 @@
 Owlee is a self-hosted uptime monitor, status page, incident desk, error tracker, and cookieless web analytics tool from [coolLabs](https://github.com/coollabsio), the team behind [Coolify](https://github.com/coollabsio/coolify). One Rust binary serves the API, runs the checks, and hosts the React app. SQLite is the default database. Postgres is the same schema and the same queries, selected with a URL.
 
 > [!WARNING]
-> Owlee is early software, and 0.1.0 is its first release. Do not use it for systems where a failure can cause a large financial loss. From 0.1.0 on, each release migrates the database forward when it starts. There is no downgrade. A binary refuses to start on a database that a newer release migrated. Back up before you upgrade, and pin a version tag such as `ghcr.io/coollabsio/owlee:0.1.0` instead of `latest`. The API and the configuration can still change between releases. [CHANGELOG.md](CHANGELOG.md) lists each change, and [Upgrading](#upgrading) has the steps.
+> Owlee is early software, and 0.1.0 is its first release. Do not use it for systems where a failure can cause a large financial loss. From 0.1.0 on, each release migrates the database forward when it starts. There is no downgrade. A binary refuses to start on a database that a newer release migrated. Back up before you upgrade, and pin a version tag such as `ghcr.io/coollabsio/owlee:0.1.0` instead of `latest`. The API and the configuration can still change between releases. [Upgrading](#upgrading) has the steps.
 
 ![Dashboard](docs/screenshots/dashboard.png)
 
@@ -272,7 +272,7 @@ Every hour, Owlee deletes monitor check results older than `OWLEE_CHECK_RETENTIO
 
 ## Upgrading
 
-1. Read [CHANGELOG.md](CHANGELOG.md) for every release between your version and the new one.
+1. Read the [release notes](https://github.com/coollabsio/owlee/releases) for every release between your version and the new one.
 2. Back up the database with `owlee backup` or `pg_dump`, and keep `OWLEE_APP_KEY` with the backup.
 3. Change the pinned tag, for example from `ghcr.io/coollabsio/owlee:0.1.0` to the new version, and start the new container. Migrations run when Owlee starts.
 

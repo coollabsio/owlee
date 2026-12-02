@@ -1,6 +1,6 @@
 name: Release binaries
 
-# Push a tag like v0.1.0 to publish static Linux binaries. The agent setup in
+# scripts/release.sh pushes a tag like v0.1.0, which publishes static Linux binaries. The agent setup in
 # the dashboard downloads them from releases/latest/download/owlee-<arch>-linux.
 on:
   push:
@@ -20,6 +20,18 @@ jobs:
     runs-on: ubuntu-24.04
     needs: ci
     steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      # scripts/release.sh tags the commit that sets the version in Cargo.toml.
+      - name: Check the tag against Cargo.toml
+        run: |
+          version="$(bash scripts/version.sh)"
+          [ "${GITHUB_REF_NAME}" = "v${version}" ] || {
+            echo "the tag is ${GITHUB_REF_NAME}, but Cargo.toml sets ${version}" >&2
+            exit 1
+          }
+
       - name: Download artifacts
         uses: actions/download-artifact@v8
         with:
@@ -32,9 +44,34 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         # A tag with a suffix (v0.1.0-rc.1) is a pre-release, so releases/latest,
         # which the agent download uses, keeps pointing at the newest stable release.
+        # The notes are the section `## [<tag>]` that scripts/release.sh wrote,
+        # with its `###` headings as `##`.
         run: |
+          awk -v heading="## [${GITHUB_REF_NAME}]" 'index($0, heading) == 1 { inside = 1; next } /^## / { inside = 0 } inside { sub(/^### /, "## "); print }' CHANGELOG.md > notes.md
           flags=()
+          if grep -q '[^[:space:]]' notes.md; then flags+=(--notes-file notes.md); else flags+=(--generate-notes); fi
           if [[ "${GITHUB_REF_NAME}" == *-* ]]; then
             flags+=(--prerelease --latest=false)
           fi
-          gh release create "${GITHUB_REF_NAME}" dist/* --repo "${GITHUB_REPOSITORY}" --generate-notes "${flags[@]}"
+          gh release create "${GITHUB_REF_NAME}" dist/* --repo "${GITHUB_REPOSITORY}" --title "${GITHUB_REF_NAME}" "${flags[@]}"
+
+  # https://cdn.coollabs.io/owlee/version.json has the latest stable version.
+  cdn:
+    name: sync cdn
+    if: ${{ !contains(github.ref_name, '-') }}
+    runs-on: ubuntu-24.04
+    needs: release
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set the latest version on the CDN
+        env:
+          # A fine-grained token for coollabsio/coollabs-cdn alone, with read
+          # and write access to contents.
+          GH_TOKEN: ${{ secrets.CDN_TOKEN }}
+        run: |
+          gh auth setup-git
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          bash scripts/sync-cdn.sh "${GITHUB_REF_NAME#v}"
