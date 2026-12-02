@@ -173,18 +173,19 @@ function CreateTokenDialog({
             <span>Access</span>
             {canGrantAll ? null : <span className="ml-auto text-[0.6875rem] font-normal">Only workspace owners and admins can grant write or delete.</span>}
           </div>
-          <AccessPicker
-            readOnly={!canGrantAll}
-            scopes={scopes}
-            onChange={setScopes}
-            rows={API_PRODUCTS.map((row) => ({
-              ...row,
-              details: row.product === "errors" ? <ResourcePicker projects={resources.projects} apps={resources.apps} loading={resources.loading} value={limit} onChange={setLimit} /> : undefined,
-            }))}
-          />
+          <AccessPicker readOnly={!canGrantAll} scopes={scopes} onChange={setScopes} rows={API_PRODUCTS} />
           {fields.scopes ? <p className="field-error">{fields.scopes}</p> : scopes.length === 0 ? <p className="field-error">Choose access for at least one product.</p> : null}
-          {fields.resources ? <p className="field-error">{fields.resources}</p> : noResources && scopes.length > 0 ? <p className="text-[0.75rem] text-[var(--ui-fg-faint)]">Choose at least one project or app.</p> : null}
         </div>
+        {/* The limit applies to every product the token reaches, source map uploads included. */}
+        {scopes.length > 0 ? (
+          <div>
+            <div className="field-label">
+              <span>Projects and apps</span>
+            </div>
+            <ResourcePicker projects={resources.projects} apps={resources.apps} loading={resources.loading} value={limit} onChange={setLimit} />
+            {fields.resources ? <p className="field-error">{fields.resources}</p> : noResources ? <p className="text-[0.75rem] text-[var(--ui-fg-faint)]">Choose at least one project or app.</p> : null}
+          </div>
+        ) : null}
         <ErrorText error={fieldError ? null : save.error} />
       </form>
     </Dialog>

@@ -35,7 +35,7 @@ function InfoTip({ text }: { text: string }) {
   );
 }
 
-export type AccessRow = { product: ScopeProduct; label: string; hint: string; accesses: readonly ScopeAccess[]; details?: ReactNode };
+export type AccessRow = { product: ScopeProduct; label: string; hint: string; accesses: readonly ScopeAccess[] };
 
 /** One row per product with a No access / Read / Write / Delete choice. `readOnly` limits every row to Read. */
 export function AccessPicker({ rows, scopes, onChange, readOnly }: { rows: AccessRow[]; scopes: ApiScope[]; onChange: (scopes: ApiScope[]) => void; readOnly?: boolean }) {
@@ -62,7 +62,6 @@ export function AccessPicker({ rows, scopes, onChange, readOnly }: { rows: Acces
               />
             </div>
             <p className="-mt-2 text-right text-[0.75rem] text-[var(--ui-fg-faint)]">{levelSummary(row, level)}</p>
-            {level !== "none" && row.details ? <div className="border-l border-[var(--ui-divider)] pl-4">{row.details}</div> : null}
           </div>
         );
       })}
