@@ -272,6 +272,8 @@ Every hour, Owlee deletes monitor check results older than `OWLEE_CHECK_RETENTIO
 
 ## Upgrading
 
+When a newer release is out, installation admins see **Update to v<version>** in the sidebar. Owlee asks `https://cdn.coollabs.io/owlee/version.json` at most once a day and sends nothing about the installation except its version in the `User-Agent`. Set `OWLEE_UPDATE_CHECK=false` to turn the check off.
+
 1. Read the [release notes](https://github.com/coollabsio/owlee/releases) for every release between your version and the new one.
 2. Back up the database with `owlee backup` or `pg_dump`, and keep `OWLEE_APP_KEY` with the backup.
 3. Change the pinned tag, for example from `ghcr.io/coollabsio/owlee:0.1.0` to the new version, and start the new container. Migrations run when Owlee starts.

@@ -67,6 +67,7 @@ const LOGIN_RATE_ACCOUNT: &str = "OWLEE_LOGIN_RATE_ACCOUNT_PER_MIN";
 const LOGIN_BURST_ACCOUNT: &str = "OWLEE_LOGIN_RATE_ACCOUNT_BURST";
 const APP_KEY: &str = "OWLEE_APP_KEY";
 const ANALYTICS_GEO: &str = "OWLEE_ANALYTICS_GEO";
+const UPDATE_CHECK: &str = "OWLEE_UPDATE_CHECK";
 
 /// Limits for the public error and analytics ingest endpoints.
 #[derive(Clone, Debug)]
@@ -229,6 +230,8 @@ pub struct Config {
     pub ingest: IngestConfig,
     /// Encrypts secrets saved in the database (`OWLEE_APP_KEY`).
     pub app_key: AppKey,
+    /// Asks the coolLabs CDN for the latest Owlee release (`OWLEE_UPDATE_CHECK`).
+    pub update_check: bool,
 }
 
 impl Config {
@@ -253,6 +256,7 @@ impl Config {
             geoip_path: None,
             ingest: IngestConfig::default(),
             app_key: AppKey::DEVELOPMENT,
+            update_check: true,
         }
     }
 
@@ -337,6 +341,12 @@ impl Config {
         if let Some(value) = optional(ALLOW_PRIVATE_WEBHOOKS) {
             config.allow_private_webhooks = parse_bool(&value).ok_or(ConfigError::Invalid {
                 name: ALLOW_PRIVATE_WEBHOOKS,
+                value,
+            })?;
+        }
+        if let Some(value) = optional(UPDATE_CHECK) {
+            config.update_check = parse_bool(&value).ok_or(ConfigError::Invalid {
+                name: UPDATE_CHECK,
                 value,
             })?;
         }

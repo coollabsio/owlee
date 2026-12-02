@@ -41,6 +41,7 @@ mod setup;
 mod state;
 mod static_assets;
 mod telemetry;
+mod update_check;
 mod verify;
 mod workspaces;
 

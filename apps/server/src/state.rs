@@ -61,6 +61,8 @@ pub struct AppState {
     pub outbox: Option<crate::notify::Outbox>,
     pub dns: Arc<dyn TxtResolver>,
     pub geo: Option<Arc<maxminddb::Reader<Vec<u8>>>>,
+    /// `None` when `OWLEE_UPDATE_CHECK=false`.
+    pub update_check: Option<Arc<crate::update_check::UpdateCheck>>,
 }
 
 #[derive(Clone)]
@@ -218,6 +220,11 @@ pub async fn boot(config: Config) -> Result<AppState, BootError> {
         outbox: None,
         dns: Arc::new(SystemResolver::from_system()),
         geo: insights.geo,
+        update_check: config.update_check.then(|| {
+            Arc::new(crate::update_check::UpdateCheck::new(
+                crate::update_check::VERSION_URL,
+            ))
+        }),
         config: Arc::new(config),
     })
 }
@@ -275,6 +282,8 @@ pub fn testing_config(path: PathBuf) -> Config {
         geoip_path: None,
         ingest: owlee_platform::IngestConfig::default(),
         app_key: owlee_platform::AppKey::DEVELOPMENT,
+        // Tests do not ask the CDN.
+        update_check: false,
     }
 }
 

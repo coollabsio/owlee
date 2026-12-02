@@ -1,4 +1,4 @@
-import { ChevronLeft, Search4 as Search, SidebarLeft, SidebarRight2, X } from "reicon-react";
+import { ChevronLeft, Download, Search4 as Search, SidebarLeft, SidebarRight2, X } from "reicon-react";
 import { type SyntheticEvent, useEffect, useState } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
 import { type Access, account, admin, allowed, home, manage, type NavLinkItem, type Product, products, settings } from "@/app/nav";
@@ -9,7 +9,7 @@ import { IconTooltips } from "@/components/icon-tooltips";
 import { ProfileMenu } from "@/components/profile-menu";
 import { ScopeSwitcher } from "@/components/scope-switcher";
 import { signOut } from "@/lib/api";
-import { useAccess, useMe } from "@/lib/me";
+import { useAccess, useMe, useUpdateStatus } from "@/lib/me";
 import { cn } from "@/lib/utils";
 
 function linkActive(pathname: string, link: NavLinkItem) {
@@ -159,6 +159,7 @@ function NavItems({
           {access.admin ? (
             /* The install, not the workspace: it sits apart at the bottom. */
             <li className="mt-auto">
+              <UpdateItem />
               <NavLink
                 to="/admin"
                 data-tip={admin.label}
@@ -174,6 +175,26 @@ function NavItems({
         </>
       )}
     </ul>
+  );
+}
+
+/** Installation admins only: a newer Owlee release is out. Opens its GitHub release page. */
+function UpdateItem() {
+  const update = useUpdateStatus().data;
+  if (!update?.latest_version || !update.release_url) return null;
+  const label = `Update to v${update.latest_version}`;
+  return (
+    <a
+      href={update.release_url}
+      target="_blank"
+      rel="noopener noreferrer"
+      data-tip={label}
+      aria-label={label}
+      className="menu-item menu-item-active mb-0.5"
+    >
+      <Download className="menu-item-icon" />
+      <span className="menu-item-label">{label}</span>
+    </a>
   );
 }
 

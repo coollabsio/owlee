@@ -397,3 +397,19 @@ async fn environment_smtp_can_open_registration_and_clearing_still_closes_it() {
     assert_eq!(status, StatusCode::FORBIDDEN, "{problem}");
     assert_eq!(problem["code"], "registration_closed");
 }
+
+#[tokio::test]
+async fn only_an_admin_reads_the_update_status() {
+    let (app, token, _) = started(false).await;
+    let root = root_session(&app, &token).await;
+
+    let (status, _, _) = call(&app, "GET", "/api/admin/update", None, None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // testing_config turns the check off, so no release is newer.
+    let (status, update, _) = call(&app, "GET", "/api/admin/update", None, Some(&root)).await;
+    assert_eq!(status, StatusCode::OK, "{update}");
+    assert_eq!(update["current_version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(update["latest_version"], Value::Null);
+    assert_eq!(update["release_url"], Value::Null);
+}

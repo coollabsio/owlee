@@ -37,6 +37,7 @@ uuid.workspace = true
 percent-encoding = "2"
 quick_cache = { version = "0.7", default-features = false }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+semver = "1"
 serde.workspace = true
 serde_json.workspace = true
 sha1 = "0.10"

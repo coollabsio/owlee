@@ -64,6 +64,7 @@ pub fn router(state: AppState) -> Router {
         .route("/admin/settings/registration", put(set_registration))
         .route("/admin/settings/quotas", put(set_quotas))
         .route("/admin/settings/smtp", put(save_smtp).delete(delete_smtp))
+        .route("/admin/update", get(update_status))
         .merge(crate::accounts::routes())
         .merge(workspaces::routes())
         .merge(crate::invitations::routes())
@@ -750,6 +751,26 @@ async fn admin_settings(
 ) -> Result<Json<Value>, AppError> {
     require_root(&state, &jar).await?;
     Ok(Json(settings_body(&state).await?))
+}
+
+/// Whether a newer Owlee release is out. The server asks the coolLabs CDN at
+/// most once a day, and once an hour after a failure.
+async fn update_status(
+    State(state): State<AppState>,
+    jar: CookieJar,
+) -> Result<Json<Value>, AppError> {
+    require_installation_admin(&state, &jar).await?;
+    let latest = match &state.update_check {
+        Some(check) => check.newer_version().await,
+        None => None,
+    };
+    Ok(Json(json!({
+        "current_version": env!("CARGO_PKG_VERSION"),
+        "release_url": latest
+            .as_ref()
+            .map(|version| format!("https://github.com/coollabsio/owlee/releases/tag/v{version}")),
+        "latest_version": latest,
+    })))
 }
 
 #[derive(Deserialize)]
