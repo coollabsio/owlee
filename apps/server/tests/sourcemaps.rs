@@ -8,7 +8,7 @@ use axum::http::{Request, StatusCode};
 use flate2::Compression;
 use flate2::write::GzEncoder;
 use http_body_util::BodyExt;
-use owlee_platform::Config;
+use owlee_platform::{Config, TimestampMillis};
 use owlee_server::{
     AppState, TestSession, boot, editor_session, prune_expired, router, testing_config,
 };
@@ -21,6 +21,12 @@ const SENTRY_CLI: &[u8] =
     include_bytes!("../../../crates/errors/tests/fixtures/sentry-cli-bundle.zip");
 const VITE_PLUGIN: &[u8] =
     include_bytes!("../../../crates/errors/tests/fixtures/vite-plugin-bundle.zip");
+/// Two Vite builds of one TypeScript file, with sentry-cli debug IDs. Build A
+/// names `parseOrderTotal` `e`, build B names it `n`.
+const BUILD_A: &[u8] = include_bytes!("../../../crates/errors/tests/fixtures/orders-build-a.zip");
+const BUILD_B: &[u8] = include_bytes!("../../../crates/errors/tests/fixtures/orders-build-b.zip");
+const BUILD_A_DEBUG_ID: &str = "971cadad-44a3-576f-bcc6-11293df3f9dc";
+const BUILD_B_DEBUG_ID: &str = "8e17cb61-443e-56f4-bdfa-10e2634b4154";
 const SENTRY_CLI_DEBUG_ID: &str = "509dc9fd-13b2-57ff-8986-96d65da9f299";
 const VITE_PLUGIN_DEBUG_ID: &str = "00ba5e44-f25a-4edb-a538-524d0b462113";
 const CHUNK_SIZE: usize = 8 * 1024 * 1024;
@@ -47,6 +53,7 @@ struct Harness {
 struct App {
     id: String,
     slug: String,
+    key: String,
 }
 
 fn sqlite_config() -> Config {
@@ -160,6 +167,7 @@ impl Harness {
         App {
             id: body["id"].as_str().unwrap().to_owned(),
             slug: body["slug"].as_str().unwrap().to_owned(),
+            key: body["publicKey"].as_str().unwrap().to_owned(),
         }
     }
 
@@ -236,6 +244,59 @@ impl Harness {
         hit.json()
     }
 
+    /// Sends one event in an envelope with the app's DSN key and returns
+    /// the stored event as the issue page reads it.
+    async fn ingest(&self, app: &App, event: &Value) -> Value {
+        let item = event.to_string();
+        let body = format!(
+            "{{}}\n{{\"type\":\"event\",\"length\":{}}}\n{item}\n",
+            item.len()
+        );
+        let sent = self
+            .send(
+                "POST",
+                &format!("/api/{}/envelope/?sentry_key={}", app.id, app.key),
+                body.into_bytes(),
+                &[("content-type", "application/x-sentry-envelope".to_owned())],
+            )
+            .await;
+        assert_eq!(sent.status, StatusCode::OK, "{}", sent.json());
+        let id = sent.json()["id"].as_str().unwrap().to_owned();
+        let read = self
+            .as_session(
+                &self.editor,
+                "GET",
+                &format!("/api/error-events/{id}"),
+                Value::Null,
+            )
+            .await;
+        assert_eq!(read.status, StatusCode::OK, "{}", read.json());
+        read.json()
+    }
+
+    async fn last_used_at(&self, app: &App, debug_id: &str) -> i64 {
+        sqlx::query_scalar(
+            "SELECT last_used_at FROM sourcemap_files WHERE app_id = $1 AND debug_id = $2",
+        )
+        .bind(&app.id)
+        .bind(debug_id)
+        .fetch_one(self.state.db.pool())
+        .await
+        .unwrap()
+    }
+
+    async fn set_last_used_at(&self, app: &App, debug_id: &str, at: i64) {
+        sqlx::query(
+            "UPDATE sourcemap_files SET last_used_at = $1 WHERE app_id = $2 AND debug_id = $3",
+        )
+        .bind(at)
+        .bind(&app.id)
+        .bind(debug_id)
+        .execute(self.state.db.pool())
+        .await
+        .unwrap();
+    }
+
     async fn count(&self, sql: &str, bind: &str) -> i64 {
         sqlx::query(sql)
             .bind(bind)
@@ -288,7 +349,8 @@ async fn exercise(config: Config) {
     plugin_bundle_without_release(config.clone()).await;
     chunks_are_per_workspace(config.clone()).await;
     refused_bundles(config.clone()).await;
-    stale_chunks_are_pruned(config).await;
+    stale_chunks_are_pruned(config.clone()).await;
+    resolves_frames_at_ingest(config).await;
 }
 
 async fn discovery_routes(config: Config) {
@@ -651,6 +713,161 @@ async fn stale_chunks_are_pruned(config: Config) {
     prune_expired(&h.state).await.unwrap();
     assert_eq!(h.chunk_rows(&stale).await, 0);
     assert_eq!(h.chunk_rows(&fresh).await, 1);
+}
+
+/// A browser event as the JavaScript SDK sends it. `frames` are `(line,
+/// column, function)` from the V8 stack of the build run in Node, innermost
+/// first.
+fn browser_event(url: &str, debug_id: &str, frames: &[(u32, u32, &str)]) -> Value {
+    let frames: Vec<Value> = frames
+        .iter()
+        .rev()
+        .map(|(line, column, function)| {
+            json!({ "filename": url, "abs_path": url, "function": function, "lineno": line, "colno": column, "in_app": true })
+        })
+        .collect();
+    json!({
+        "platform": "javascript",
+        "exception": { "values": [{ "type": "TypeError", "value": "Cannot read properties of undefined (reading 'reduce')", "stacktrace": { "frames": frames } }] },
+        "debug_meta": { "images": [{ "type": "sourcemap", "code_file": url, "debug_id": debug_id }] },
+    })
+}
+
+/// Innermost first, as the issue page reads them.
+fn frames(event: &Value) -> Vec<Value> {
+    let mut frames = event["exceptions"][0]["frames"].as_array().unwrap().clone();
+    frames.reverse();
+    frames
+}
+
+async fn resolves_frames_at_ingest(config: Config) {
+    const URL_A: &str = "https://shop.example/assets/index-DG_4suBc.js";
+    const URL_B: &str = "https://shop.example/assets/index-C76C13nd.js";
+    let h = Harness::new(config).await;
+    let app = h.app(&h.editor, "Shop").await;
+    let token = h.uploader(&h.editor).await;
+    h.upload_bundle(&token, BUILD_A, json!([app.slug])).await;
+    h.upload_bundle(&token, BUILD_B, json!([app.slug])).await;
+    let two_days_ago = TimestampMillis::now().as_millis() - 2 * 86_400_000;
+    h.set_last_used_at(&app, BUILD_A_DEBUG_ID, two_days_ago)
+        .await;
+
+    let a = h
+        .ingest(
+            &app,
+            &browser_event(
+                URL_A,
+                BUILD_A_DEBUG_ID,
+                &[
+                    (3, 775, "t"),
+                    (3, 846, "e"),
+                    (3, 902, "?"),
+                    (3, 23, "?"),
+                    (3, 931, "?"),
+                ],
+            ),
+        )
+        .await;
+    let frames_a = frames(&a);
+    let parse = &frames_a[1];
+    assert_eq!(parse["filename"], "../../src/main.ts");
+    assert_eq!(parse["absPath"], "https://shop.example/src/main.ts");
+    assert_eq!(parse["function"], "parseOrderTotal");
+    assert_eq!((&parse["lineno"], &parse["colno"]), (&json!(5), &json!(10)));
+    assert_eq!(parse["contextLine"], "  return sumPrices(order.items);");
+    assert_eq!(parse["preContext"][3], "  const order = JSON.parse(text);");
+    assert_eq!(parse["postContext"][0], "}");
+    assert_eq!(parse["inApp"], true);
+    assert_eq!(frames_a[0]["function"], "sumPrices");
+    assert_eq!(frames_a[0]["inApp"], false);
+    let raw_frame = &a["raw"]["exception"]["values"][0]["stacktrace"]["frames"][3];
+    assert_eq!(
+        raw_frame["data"],
+        json!({ "sourcemap": URL_A, "resolved_with": "debug_id", "orig_lineno": 3, "orig_colno": 846, "orig_function": "e", "orig_abs_path": URL_A })
+    );
+    assert_eq!(
+        a["raw"]["errors"],
+        json!([{ "type": "js_invalid_source", "url": URL_A, "debug_id": BUILD_A_DEBUG_ID }])
+    );
+
+    let used_at = h.last_used_at(&app, BUILD_A_DEBUG_ID).await;
+    assert!(
+        used_at > two_days_ago + 86_400_000,
+        "a lookup marks the file used"
+    );
+    h.set_last_used_at(&app, BUILD_A_DEBUG_ID, two_days_ago)
+        .await;
+
+    let b = h
+        .ingest(
+            &app,
+            &browser_event(
+                URL_B,
+                BUILD_B_DEBUG_ID,
+                &[
+                    (3, 775, "t"),
+                    (3, 879, "n"),
+                    (3, 961, "?"),
+                    (3, 23, "?"),
+                    (3, 990, "?"),
+                ],
+            ),
+        )
+        .await;
+    assert_eq!(frames(&b)[1]["function"], "parseOrderTotal");
+    assert_eq!(a["fingerprint"], b["fingerprint"]);
+    let read = h
+        .as_session(
+            &h.editor,
+            "GET",
+            &format!("/api/error-apps/{}", app.id),
+            Value::Null,
+        )
+        .await;
+    assert_eq!(
+        read.json()["issueCount"],
+        json!(1),
+        "both builds group into one issue"
+    );
+
+    let again = h
+        .ingest(
+            &app,
+            &browser_event(URL_A, BUILD_A_DEBUG_ID, &[(3, 846, "e")]),
+        )
+        .await;
+    assert_eq!(frames(&again)[0]["function"], "parseOrderTotal");
+    assert_eq!(
+        h.last_used_at(&app, BUILD_A_DEBUG_ID).await,
+        two_days_ago,
+        "a file is marked used at most once a day"
+    );
+
+    let unknown = "c0000000-0000-4000-8000-00000000000c";
+    let missing = h
+        .ingest(
+            &app,
+            &browser_event(URL_A, unknown, &[(3, 846, "e"), (3, 775, "t")]),
+        )
+        .await;
+    assert_eq!(frames(&missing)[0]["function"], "e");
+    assert_eq!(
+        missing["raw"]["errors"],
+        json!([{ "type": "js_no_source", "url": URL_A, "debug_id": unknown }])
+    );
+
+    let other = h.app(&h.editor, "Other").await;
+    let elsewhere = h
+        .ingest(
+            &other,
+            &browser_event(URL_A, BUILD_A_DEBUG_ID, &[(3, 846, "e")]),
+        )
+        .await;
+    assert_eq!(
+        frames(&elsewhere)[0]["function"],
+        "e",
+        "maps of another app are not used"
+    );
 }
 
 #[tokio::test]

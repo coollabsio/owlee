@@ -7,6 +7,7 @@ mod event;
 mod limit;
 mod replay;
 mod scrub;
+mod sourcemap_resolve;
 
 pub use artifact_bundle::{BundleError, BundleFile, BundleLimits, ParsedBundle, parse_bundle};
 pub use envelope::{BodyError, Envelope, EnvelopeError, EnvelopeItem, decode_body, parse_envelope};
@@ -17,3 +18,4 @@ pub use replay::{
     parse_replay,
 };
 pub use scrub::{is_sensitive, scrub_query, scrub_raw_event, scrub_text};
+pub use sourcemap_resolve::{build_cache, resolve_js_frames, sourcemap_debug_ids};

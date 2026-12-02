@@ -8,10 +8,11 @@ use std::io::{Cursor, Read, Write};
 use flate2::Compression;
 use flate2::write::GzEncoder;
 use serde::Deserialize;
-use sourcemap::DecodedMap;
 use thiserror::Error;
 use uuid::Uuid;
 use zip::ZipArchive;
+
+use crate::sourcemap_resolve::build_cache;
 
 /// Sizes are counted while bytes are read, never taken from ZIP headers.
 #[derive(Clone, Copy, Debug)]
@@ -210,9 +211,11 @@ pub fn parse_bundle(zip: &[u8], limits: BundleLimits) -> Result<ParsedBundle, Bu
         };
         let map = reader.read(map_path)?;
         let minified = pair.minified.map(|path| reader.read(path)).transpose()?;
-        check_map(&map).map_err(|error| BundleError::InvalidMap {
-            path: map_path.to_owned(),
-            reason: error.to_string(),
+        build_cache(minified.as_deref().unwrap_or_default(), &map).map_err(|error| {
+            BundleError::InvalidMap {
+                path: map_path.to_owned(),
+                reason: error.to_string(),
+            }
         })?;
         let url_path = pair.minified.unwrap_or(map_path);
         files.push(BundleFile {
@@ -223,14 +226,6 @@ pub fn parse_bundle(zip: &[u8], limits: BundleLimits) -> Result<ParsedBundle, Bu
         });
     }
     Ok(ParsedBundle { files, skipped })
-}
-
-/// The decoding that `symbolic-sourcemapcache` does before it builds a cache.
-fn check_map(map: &[u8]) -> Result<(), sourcemap::Error> {
-    if let DecodedMap::Index(index) = sourcemap::decode_slice(map)? {
-        index.flatten()?;
-    }
-    Ok(())
 }
 
 fn gzip(data: &[u8]) -> Vec<u8> {

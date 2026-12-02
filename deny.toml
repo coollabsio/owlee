@@ -44,6 +44,13 @@ allow = [
     "Zlib",
 ]
 confidence-threshold = 0.9
+# Pulled in by symbolic-sourcemapcache, which resolves JavaScript source maps.
+# smartstring is used unmodified (see NOTICE). ar_archive_writer is a build
+# dependency and does not ship in the binary.
+exceptions = [
+    { allow = ["MPL-2.0"], name = "smartstring" },
+    { allow = ["Apache-2.0 WITH LLVM-exception"], name = "ar_archive_writer" },
+]
 
 [licenses.private]
 # Workspace crates are not published to crates.io.

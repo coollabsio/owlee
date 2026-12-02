@@ -40,6 +40,7 @@ const ANALYTICS_RETENTION: &str = "OWLEE_ANALYTICS_RETENTION_DAYS";
 const REPLAY_MAX_BODY: &str = "OWLEE_REPLAY_MAX_BODY_BYTES";
 const REPLAY_MAX_SEGMENT: &str = "OWLEE_REPLAY_MAX_SEGMENT_BYTES";
 const SOURCEMAP_MAX_BUNDLE: &str = "OWLEE_SOURCEMAP_MAX_BUNDLE_BYTES";
+const SOURCEMAP_CACHE_MB: &str = "OWLEE_SOURCEMAP_CACHE_MB";
 const REPLAY_RATE_APP: &str = "OWLEE_REPLAY_RATE_APP_PER_MIN";
 const REPLAY_RATE_IP: &str = "OWLEE_REPLAY_RATE_IP_PER_MIN";
 const REPLAY_RETENTION: &str = "OWLEE_REPLAY_RETENTION_DAYS";
@@ -93,6 +94,8 @@ pub struct IngestConfig {
     pub replay_retention_days: i64,
     /// The largest artifact bundle a source map upload may assemble.
     pub sourcemap_max_bundle_bytes: usize,
+    /// The memory for built source map caches, which ingest uses to resolve frames.
+    pub sourcemap_cache_mb: usize,
     /// The most an OTLP request may inflate to.
     pub otlp_max_body_bytes: usize,
     pub otlp_rate_source_per_min: u32,
@@ -170,6 +173,7 @@ impl Default for IngestConfig {
             replay_rate_ip_per_min: 120,
             replay_retention_days: 14,
             sourcemap_max_bundle_bytes: 100 * 1024 * 1024,
+            sourcemap_cache_mb: 128,
             otlp_max_body_bytes: 4 * 1024 * 1024,
             otlp_rate_source_per_min: 600,
             otlp_rate_source_burst: 120,
@@ -661,6 +665,9 @@ fn apply_ingest_env(config: &mut Config) -> Result<(), ConfigError> {
     }
     if let Some(value) = optional(SOURCEMAP_MAX_BUNDLE) {
         ingest.sourcemap_max_bundle_bytes = parse_usize(SOURCEMAP_MAX_BUNDLE, &value)?;
+    }
+    if let Some(value) = optional(SOURCEMAP_CACHE_MB) {
+        ingest.sourcemap_cache_mb = parse_usize(SOURCEMAP_CACHE_MB, &value)?;
     }
     if let Some(value) = optional(REPLAY_RATE_APP) {
         ingest.replay_rate_app_per_min = parse_u32(REPLAY_RATE_APP, &value)?;

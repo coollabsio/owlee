@@ -71,7 +71,8 @@ of them.
 - `sourcemaps inject` adds a runtime snippet that fills `window._sentryDebugIds`, adds `//# debugId=<uuid>` to the
   JS, and adds `"debugId"` to the map. ([ECMA-426 debug ID proposal](https://github.com/tc39/ecma426/blob/main/proposals/debug-id.md))
 - The browser SDK sends `debug_meta.images[] = {type: "sourcemap", code_file, debug_id}`. A frame matches an image
-  when `frame.abs_path == code_file`, after an `async ` prefix is removed.
+  when `frame.abs_path == code_file`, after an `async ` prefix is removed. `@sentry/browser` 11.22 sends frames with
+  `filename` and no `abs_path`, and sets `code_file` from `filename` (§16 B11).
   ([sentry-javascript `prepareEvent.ts`](https://github.com/getsentry/sentry-javascript/blob/develop/packages/core/src/utils/prepareEvent.ts),
   [symbolicator-js `lookup.rs`](https://github.com/getsentry/symbolicator/tree/master/crates/symbolicator-js))
 - Event `lineno` and `colno` are 1-based. Source map positions are 0-based.
@@ -428,12 +429,18 @@ Checked on 2026-12-02 with a mock server that logs each request and implements �
 
 ## 16. Build notes
 
-Places where the S0 build differs from the text above.
+Places where the S0 and S2 builds differ from the text above.
 
 | # | Where | What the build does |
 |---|---|---|
 | B1 | §5 limits | The sum of uncompressed file sizes may be 10 times the bundle size, not 4. The real sentry-cli bundle of §15 is 286 502 bytes and inflates to 1 258 580 bytes (4.39 times), so 4 times refused it. |
-| B2 | §5 step 3, D10 | S0 checks each map with the `sourcemap` crate (BSD-3-Clause): `decode_slice`, and `flatten` for an index map. That is the step of `SourceMapCacheWriter::new` that can fail on a bad map. `symbolic-sourcemapcache` 13.9 needs `js-source-scopes`, which needs `swc_ecma_parser`. That brings in `smartstring` (MPL-2.0+) and the build dependency `ar_archive_writer` (Apache-2.0 WITH LLVM-exception). `deny.toml` allows neither, so `cargo deny check licenses` fails. S2 must decide: allow these licenses, or build the lookup another way. |
+| B2 | §5 step 3, D10 | S0 first checked each map with the `sourcemap` crate, because `symbolic-sourcemapcache` 13.9 brings in `smartstring` (MPL-2.0+) and the build dependency `ar_archive_writer` (Apache-2.0 WITH LLVM-exception). S2 uses `symbolic-sourcemapcache` 13.9, and the upload check builds the same cache as the lookup (`build_cache`). `deny.toml` has a license exception for each of the two crates, not a general allow, and `NOTICE` names `smartstring`. The release binary grows by 3.1 MB (9.7%), from 32.3 MB to 35.4 MB. |
 | B3 | §5 step 5 | The parser gzips each map and minified source right after it checks them. Memory then holds one uncompressed pair at a time, not the whole bundle. |
 | B4 | §4, §10 | Upload routes also need the token's user to be an owner or admin of the workspace, like every other write route. A member gets `403` `forbidden`. |
 | B5 | §12 | Over HTTP, a file that inflates past 50 MiB is refused by the total limit (B1) first, because its bundle is small. A unit test of the parser covers the 50 MiB limit for one file. |
+| B6 | §7 place in the pipeline, D12 | Resolution runs after the inbound filters and before the daily quota and spike protection. The quotas run inside the store transaction, so an event that the quota refuses still costs its resolution. |
+| B7 | §7 frames | A frame that matches an image, but has no token at its position, also gets `in_app` `false`. It is bundler runtime code, such as the Rolldown CommonJS wrapper in the §12 fixture. Its minified name and file name change with each build, so as an in-app frame it would keep two builds in two issues. |
+| B8 | §7 cost bounds | The cache is `quick_cache` 0.7 (MIT), which evicts by a Clock-PRO variant close to S3-FIFO, not strict LRU. It has one shard, because `quick_cache` splits the capacity between shards and refuses an item larger than one shard's part. A missing file is not cached, so a map uploaded after an event is used by the next event. Reading the rows is async. Building the cache and resolving the frames run in `spawn_blocking`. |
+| B9 | §6 retention | Each cached file holds the `last_used_at` that the process last read or wrote. A lookup writes the row only when that value is a day old, and the SQL also checks `last_used_at < now - 1 day`. So ingest writes at most once a day per file and process. |
+| B10 | §5 step 5, §8 delete | The cache is not cleared when an upload replaces a debug ID's row. sentry-cli derives the debug ID from the file content, and the plugins make a new one for each build, so a replaced row has the same content. The S1 delete route must remove the deleted files from the cache. |
+| B11 | §3, §7 frames | A frame matches an image by `abs_path`, else by `filename`. A real `@sentry/browser` 11.22 event from a Vite build had only `filename` on each frame, and with `abs_path` alone no frame resolved. Found in the dev environment test on 2026-12-02. A regression test covers it. |

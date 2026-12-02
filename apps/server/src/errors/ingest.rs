@@ -9,7 +9,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::replay::{self, ReplayItems};
-use super::store;
+use super::{sourcemap_cache, store};
 use crate::browser;
 use crate::error::AppError;
 use crate::intake::DropReason;
@@ -106,7 +106,7 @@ pub async fn ingest_envelope(
             }
         };
         let event = normalize_event(payload);
-        response = match accept_event(&state, &headers, &app, &event).await {
+        response = match accept_event(&state, &headers, &app, event).await {
             Ok(Accepted::Stored(id)) => Some(json_ok(&headers, json!({ "id": id }))),
             Ok(Accepted::Filtered) => None,
             Ok(Accepted::Limited(limited)) => Some(limited),
@@ -184,7 +184,7 @@ pub async fn ingest_store(
         return response;
     }
     let event = normalize_event(payload);
-    match accept_event(&state, &headers, &app, &event).await {
+    match accept_event(&state, &headers, &app, event).await {
         Ok(Accepted::Stored(id)) => json_ok(&headers, json!({ "id": id })),
         Ok(Accepted::Filtered) => json_ok(&headers, json!({})),
         Ok(Accepted::Limited(response)) => response,
@@ -310,16 +310,20 @@ async fn accept_event(
     state: &AppState,
     headers: &HeaderMap,
     app: &store::App,
-    event: &owlee_errors::NormalizedEvent,
+    event: owlee_errors::NormalizedEvent,
 ) -> Result<Accepted, String> {
     if app
         .inbound_filters
         .iter()
-        .any(|filter| filter.matches(event))
+        .any(|filter| filter.matches(&event))
     {
         state.error_intake.dropped(&app.id, DropReason::Filtered);
         return Ok(Accepted::Filtered);
     }
+    // Before the quotas, which run inside the store transaction.
+    let event = sourcemap_cache::resolve(state, &app.id, event)
+        .await
+        .map_err(|error| error.to_string())?;
     let global = quota::error_quota(&state.db)
         .await
         .map_err(|error| error.to_string())?;
@@ -328,7 +332,7 @@ async fn accept_event(
         &state.db,
         &state.config.app_key,
         app,
-        event,
+        &event,
         quota,
         state.config.ingest.error_keep_first,
         state.config.ingest.error_sample_window_secs,

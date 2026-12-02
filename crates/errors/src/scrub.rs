@@ -492,9 +492,11 @@ mod tests {
         const MIB: usize = 1 << 20;
         let texts = [
             "-----BEGIN PRIVATE KEY-----".repeat(MIB / 27),
-            "-----BEGIN PRIVATE KEY-----".repeat(MIB / 27) + "-----END " + &"x".repeat(MIB / 4),
+            "-----BEGIN PRIVATE KEY-----".repeat(MIB / 27)
+                + "-----END "
+                + "x".repeat(MIB / 4).as_str(),
             "-eyJ".repeat(MIB / 16),
-            "-eyJ".repeat(MIB / 16) + "." + &"x".repeat(MIB / 4) + " ",
+            "-eyJ".repeat(MIB / 16) + "." + "x".repeat(MIB / 4).as_str() + " ",
         ];
         for text in &texts {
             let started = Instant::now();

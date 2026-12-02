@@ -10,6 +10,7 @@ mod replay;
 mod replay_http;
 mod replay_store;
 mod seed;
+mod sourcemap_cache;
 mod sourcemaps;
 mod store;
 
@@ -21,6 +22,7 @@ use crate::state::AppState;
 pub use alert::ISSUE_ALERTS_PER_HOUR;
 pub use replay_store::{prune_replays, prune_usage as prune_replay_usage};
 pub use seed::seed_demo;
+pub use sourcemap_cache::SourceMapCaches;
 pub use sourcemaps::upload_routes;
 pub use store::privatize_events;
 

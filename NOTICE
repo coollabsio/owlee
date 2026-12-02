@@ -28,3 +28,15 @@ The tracker source in this repository is apps/server/src/insights/tracker.js.
 IP geolocation databases are optional and are not bundled. DB-IP Lite, when
 you supply it through OWLEE_GEOIP_PATH, is a separate work from DB-IP
 (https://db-ip.com) and is not covered by the MIT notice above.
+
+Owlee binaries include smartstring, unmodified, through the source map library
+symbolic-sourcemapcache.
+
+smartstring
+https://crates.io/crates/smartstring
+
+Mozilla Public License 2.0 (MPL-2.0)
+
+The source code of smartstring is available at
+https://crates.io/crates/smartstring. The MPL-2.0 text is at
+https://mozilla.org/MPL/2.0/.
