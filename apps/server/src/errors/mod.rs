@@ -15,7 +15,7 @@ mod sourcemaps;
 mod store;
 
 use axum::Router;
-use axum::routing::{get, post, put};
+use axum::routing::{delete, get, post, put};
 
 use crate::state::AppState;
 
@@ -43,6 +43,11 @@ pub fn api_routes() -> Router<AppState> {
         .route(
             "/error-apps/{id}/replays/{replay_id}",
             get(replay_http::detail).delete(replay_http::delete),
+        )
+        .route("/error-apps/{id}/sourcemaps", get(sourcemaps::list_bundles))
+        .route(
+            "/error-apps/{id}/sourcemaps/{bundle_id}",
+            delete(sourcemaps::delete_bundle),
         )
         .route("/error-issues", get(http::list_issues))
         .route(

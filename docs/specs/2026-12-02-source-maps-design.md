@@ -429,7 +429,7 @@ Checked on 2026-12-02 with a mock server that logs each request and implements �
 
 ## 16. Build notes
 
-Places where the S0 and S2 builds differ from the text above.
+Places where the S0, S1, and S2 builds differ from the text above.
 
 | # | Where | What the build does |
 |---|---|---|
@@ -444,3 +444,5 @@ Places where the S0 and S2 builds differ from the text above.
 | B9 | §6 retention | Each cached file holds the `last_used_at` that the process last read or wrote. A lookup writes the row only when that value is a day old, and the SQL also checks `last_used_at < now - 1 day`. So ingest writes at most once a day per file and process. |
 | B10 | §5 step 5, §8 delete | The cache is not cleared when an upload replaces a debug ID's row. sentry-cli derives the debug ID from the file content, and the plugins make a new one for each build, so a replaced row has the same content. The S1 delete route must remove the deleted files from the cache. |
 | B11 | §3, §7 frames | A frame matches an image by `abs_path`, else by `filename`. A real `@sentry/browser` 11.22 event from a Vite build had only `filename` on each frame, and with `abs_path` alone no frame resolved. Found in the dev environment test on 2026-12-02. A regression test covers it. |
+| B12 | §6 | S1 adds a second migration, `source_map_indexes`, with indexes on `sourcemap_files (bundle_id)`, `sourcemap_files (last_used_at)`, and `sourcemap_bundle_apps (app_id)`. Retention and the bundle delete look up files by bundle and by last use, and the bundle list looks up links by app. |
+| B13 | §8 API routes | The bundle list pages like the replay list: `{items, nextCursor}`, newest first, at most 50 per page. Each item has `id`, `release`, `dist`, `fileCount`, `skippedCount`, `size`, `createdAt`, and `lastUsedAt`. The file count, size, and last use are of the app's own files, and `lastUsedAt` is `null` when the app has none left. The delete answers `204`, and `404` for a bundle that is not linked to the app. It writes no audit event, like the other error app deletes. OpenAPI names the operations `list_sourcemap_bundles` and `delete_sourcemap_bundle`, and MCP has no tool for them. |

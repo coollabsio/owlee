@@ -68,6 +68,12 @@ impl SourceMapCaches {
         }
     }
 
+    pub fn forget(&self, app_id: &str, ids: &[Uuid]) {
+        for &id in ids {
+            self.built.remove(&(app_id.to_owned(), id));
+        }
+    }
+
     /// The caches of the app's files with these debug IDs. Two misses for one
     /// key build it once. A missing file is not remembered, so an upload after
     /// the miss is used by the next event.

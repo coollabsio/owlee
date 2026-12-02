@@ -51,6 +51,21 @@ pub async fn prune_expired(state: &AppState) -> Result<PruneStats, sqlx::Error> 
     .await?;
     let ingest = &state.config.ingest;
     let now_ms = now.timestamp_millis();
+    delete_unix(
+        &state.db,
+        "DELETE FROM sourcemap_files WHERE (app_id, debug_id) IN \
+         (SELECT app_id, debug_id FROM sourcemap_files WHERE last_used_at < $1 LIMIT 500)",
+        now_ms - ingest.sourcemap_retention_days.saturating_mul(86_400_000),
+    )
+    .await?;
+    // Also the bundles whose apps were all deleted. A bundle and its files are stored in one transaction.
+    delete_unix(
+        &state.db,
+        "DELETE FROM sourcemap_bundles WHERE id IN (SELECT id FROM sourcemap_bundles b WHERE created_at < $1 \
+         AND NOT EXISTS (SELECT 1 FROM sourcemap_files f WHERE f.bundle_id = b.id) LIMIT 500)",
+        now_ms,
+    )
+    .await?;
     crate::telemetry::prune(
         &state.db,
         &crate::telemetry::Cutoffs {

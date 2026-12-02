@@ -10,6 +10,7 @@ use tower::ServiceExt;
 
 const EVENT_ID: &str = "22222222222222222222222222222222";
 const REPLAY_ID: &str = "33333333333333333333333333333333";
+const BUNDLE_ID: &str = "sourcemap-bundle-1";
 
 async fn send(
     app: &Router,
@@ -213,6 +214,7 @@ impl Seed {
             (_, "event_id") | (Some("error-events"), "id") => &self.event_id,
             (_, "replay_id") => REPLAY_ID,
             (_, "segment_id") => SEGMENT_ID,
+            (_, "bundle_id") => BUNDLE_ID,
             (Some("error-apps"), "id") => &self.app_id,
             (Some("error-issues"), "id") => &self.issue_id,
             _ => panic!("no seeded value for {{{name}}} in {path}"),
@@ -363,6 +365,37 @@ async fn seed(app: &Router, editor: &TestSession) -> Seed {
     }
 }
 
+/// Rows as an upload stores them. `tests/sourcemaps.rs` covers the upload itself.
+async fn seed_bundle(state: &owlee_server::AppState, app_id: &str, workspace_id: impl ToString) {
+    let pool = state.db.pool();
+    sqlx::query(
+        "INSERT INTO sourcemap_bundles (id, workspace_id, checksum, release, dist, file_count, skipped_count, created_at) \
+         VALUES ($1, $2, $3, 'shop@1.4.0', NULL, 1, 0, 1700000000000)",
+    )
+    .bind(BUNDLE_ID)
+    .bind(workspace_id.to_string())
+    .bind("0".repeat(40))
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO sourcemap_bundle_apps (bundle_id, app_id) VALUES ($1, $2)")
+        .bind(BUNDLE_ID)
+        .bind(app_id)
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO sourcemap_files (app_id, debug_id, bundle_id, url, map_gz, minified_gz, size, last_used_at) \
+         VALUES ($1, 'a0000000-0000-4000-8000-000000000001', $2, '~/app.js.map', $3, NULL, 3, 1700000000000)",
+    )
+    .bind(app_id)
+    .bind(BUNDLE_ID)
+    .bind(vec![1u8, 2, 3])
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
 async fn all_scopes_token(app: &Router, editor: &TestSession) -> String {
     let (status, _, created) = send(
         app,
@@ -399,6 +432,7 @@ async fn every_documented_operation_matches_the_router() {
     let (app, state) = sqlite_app().await;
     let editor = editor_session(&state).await.unwrap();
     let seed = seed(&app, &editor).await;
+    seed_bundle(&state, &seed.app_id, editor.workspace_id).await;
     let token = all_scopes_token(&app, &editor).await;
     let document = served_document(&app).await;
     let contract = Contract::new(&document);
@@ -407,7 +441,7 @@ async fn every_documented_operation_matches_the_router() {
     operations.sort_by_key(order);
     assert_eq!(
         operations.len(),
-        18,
+        20,
         "the walk found every operation in the document"
     );
 
@@ -520,7 +554,7 @@ async fn the_document_is_public_and_names_this_instance() {
             let (status, response_headers, document) = send(&app, "GET", uri, None, &headers).await;
             assert_eq!(status, StatusCode::OK, "{uri}: {document}");
             assert_eq!(document["openapi"], "3.1.0");
-            assert_eq!(document["info"]["version"], "1.0.0");
+            assert_eq!(document["info"]["version"], "1.1.0");
             assert_eq!(
                 document["servers"],
                 json!([{ "url": "http://127.0.0.1/api" }])

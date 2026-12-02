@@ -10,7 +10,8 @@ use flate2::write::GzEncoder;
 use http_body_util::BodyExt;
 use owlee_platform::{Config, TimestampMillis};
 use owlee_server::{
-    AppState, TestSession, boot, editor_session, prune_expired, router, testing_config,
+    AppState, TestSession, boot, editor_session, member_session, prune_expired, router,
+    testing_config,
 };
 use serde_json::{Value, json};
 use sha1::Digest;
@@ -328,6 +329,43 @@ impl Harness {
         .unwrap()
     }
 
+    async fn bundle_id(&self, session: &TestSession, bundle: &[u8]) -> String {
+        sqlx::query_scalar(
+            "SELECT id FROM sourcemap_bundles WHERE checksum = $1 AND workspace_id = $2",
+        )
+        .bind(sha1(bundle))
+        .bind(session.workspace_id.to_string())
+        .fetch_one(self.state.db.pool())
+        .await
+        .unwrap()
+    }
+
+    /// The app's bundle list as the editor reads it.
+    async fn bundles(&self, app: &App) -> Vec<Value> {
+        let hit = self
+            .as_session(
+                &self.editor,
+                "GET",
+                &format!("/api/error-apps/{}/sourcemaps", app.id),
+                Value::Null,
+            )
+            .await;
+        assert_eq!(hit.status, StatusCode::OK, "{}", hit.json());
+        assert_eq!(hit.json()["nextCursor"], Value::Null);
+        hit.json()["items"].as_array().unwrap().clone()
+    }
+
+    async fn delete_bundle(&self, session: &TestSession, app: &App, bundle_id: &str) -> StatusCode {
+        self.as_session(
+            session,
+            "DELETE",
+            &format!("/api/error-apps/{}/sourcemaps/{bundle_id}", app.id),
+            Value::Null,
+        )
+        .await
+        .status
+    }
+
     async fn file_rows(&self, app: &App) -> Vec<(String, String)> {
         sqlx::query("SELECT debug_id, url FROM sourcemap_files WHERE app_id = $1 ORDER BY debug_id")
             .bind(&app.id)
@@ -350,7 +388,10 @@ async fn exercise(config: Config) {
     chunks_are_per_workspace(config.clone()).await;
     refused_bundles(config.clone()).await;
     stale_chunks_are_pruned(config.clone()).await;
-    resolves_frames_at_ingest(config).await;
+    resolves_frames_at_ingest(config.clone()).await;
+    lists_bundles_per_app(config.clone()).await;
+    deletes_bundles_per_app(config.clone()).await;
+    unused_source_maps_are_pruned(config).await;
 }
 
 async fn discovery_routes(config: Config) {
@@ -867,6 +908,250 @@ async fn resolves_frames_at_ingest(config: Config) {
         frames(&elsewhere)[0]["function"],
         "e",
         "maps of another app are not used"
+    );
+}
+
+async fn lists_bundles_per_app(config: Config) {
+    let h = Harness::new(config).await;
+    let shop = h.app(&h.editor, "Shop").await;
+    let admin = h.app(&h.editor, "Admin").await;
+    let token = h.uploader(&h.editor).await;
+    let chunk = h.upload_chunk(&token, BUILD_A).await;
+    let answer = h
+        .assemble(
+            &token,
+            json!({ "checksum": chunk, "chunks": [chunk], "projects": [shop.slug, admin.slug], "version": "shop@1.0.0", "dist": "web" }),
+        )
+        .await;
+    assert_eq!(answer.json()["state"], "ok");
+    h.upload_bundle(&token, SENTRY_CLI, json!([shop.slug]))
+        .await;
+    let build_a = h.bundle_id(&h.editor, BUILD_A).await;
+    let sentry_cli = h.bundle_id(&h.editor, SENTRY_CLI).await;
+    sqlx::query("UPDATE sourcemap_bundles SET created_at = 1700000000000 WHERE id = $1")
+        .bind(&build_a)
+        .execute(h.state.db.pool())
+        .await
+        .unwrap();
+    h.set_last_used_at(&shop, BUILD_A_DEBUG_ID, 1_700_000_060_000)
+        .await;
+    let size: i64 =
+        sqlx::query_scalar("SELECT size FROM sourcemap_files WHERE app_id = $1 AND debug_id = $2")
+            .bind(&shop.id)
+            .bind(BUILD_A_DEBUG_ID)
+            .fetch_one(h.state.db.pool())
+            .await
+            .unwrap();
+
+    let listed = h.bundles(&shop).await;
+    let ids: Vec<&str> = listed
+        .iter()
+        .map(|bundle| bundle["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, [sentry_cli.as_str(), build_a.as_str()], "newest first");
+    assert_eq!(
+        listed[1],
+        json!({
+            "id": build_a,
+            "release": "shop@1.0.0",
+            "dist": "web",
+            "fileCount": 1,
+            "skippedCount": 0,
+            "size": size,
+            "createdAt": "2023-11-14T22:13:20.000Z",
+            "lastUsedAt": "2023-11-14T22:14:20.000Z",
+        })
+    );
+    assert_eq!(listed[0]["fileCount"], 1);
+    assert_eq!(listed[0]["release"], Value::Null);
+
+    let admin_listed = h.bundles(&admin).await;
+    assert_eq!(admin_listed.len(), 1, "{admin_listed:?}");
+    assert_eq!(admin_listed[0]["id"], build_a);
+    assert_ne!(
+        admin_listed[0]["lastUsedAt"], listed[1]["lastUsedAt"],
+        "last use is per app"
+    );
+    let first = h
+        .as_session(
+            &h.editor,
+            "GET",
+            &format!("/api/error-apps/{}/sourcemaps?limit=1", shop.id),
+            Value::Null,
+        )
+        .await
+        .json();
+    assert_eq!(first["items"][0]["id"], sentry_cli);
+    let cursor = first["nextCursor"].as_str().unwrap();
+    let second = h
+        .as_session(
+            &h.editor,
+            "GET",
+            &format!(
+                "/api/error-apps/{}/sourcemaps?limit=1&cursor={cursor}",
+                shop.id
+            ),
+            Value::Null,
+        )
+        .await
+        .json();
+    assert_eq!(second["items"][0]["id"], build_a);
+    assert_eq!(second["nextCursor"], Value::Null);
+
+    let reader = h
+        .token(&h.editor, json!(["errors:read"]), Value::Null)
+        .await;
+    let read = h
+        .send(
+            "GET",
+            &format!("/api/error-apps/{}/sourcemaps", shop.id),
+            Vec::new(),
+            &bearer(&reader),
+        )
+        .await;
+    assert_eq!(read.status, StatusCode::OK, "{}", read.json());
+    assert_eq!(read.json()["items"].as_array().unwrap().len(), 2);
+    let other = h.other_workspace().await;
+    let foreign = h
+        .as_session(
+            &other,
+            "GET",
+            &format!("/api/error-apps/{}/sourcemaps", shop.id),
+            Value::Null,
+        )
+        .await;
+    assert_eq!(foreign.status, StatusCode::NOT_FOUND);
+}
+
+async fn deletes_bundles_per_app(config: Config) {
+    const URL_A: &str = "https://shop.example/assets/index-DG_4suBc.js";
+    let event = browser_event(URL_A, BUILD_A_DEBUG_ID, &[(3, 846, "e")]);
+    let resolved = |event: &Value| frames(event)[0]["function"] == "parseOrderTotal";
+    let h = Harness::new(config).await;
+    let shop = h.app(&h.editor, "Shop").await;
+    let admin = h.app(&h.editor, "Admin").await;
+    let token = h.uploader(&h.editor).await;
+    h.upload_bundle(&token, BUILD_A, json!([shop.slug, admin.slug]))
+        .await;
+    h.upload_bundle(&token, SENTRY_CLI, json!([shop.slug]))
+        .await;
+    let build_a = h.bundle_id(&h.editor, BUILD_A).await;
+    let sentry_cli = h.bundle_id(&h.editor, SENTRY_CLI).await;
+    assert!(resolved(&h.ingest(&shop, &event).await));
+    assert!(resolved(&h.ingest(&admin, &event).await));
+
+    let reader = h
+        .token(&h.editor, json!(["errors:read"]), Value::Null)
+        .await;
+    let path = format!("/api/error-apps/{}/sourcemaps/{build_a}", shop.id);
+    let refused = h.send("DELETE", &path, Vec::new(), &bearer(&reader)).await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN);
+    assert_eq!(refused.json()["code"], "missing_scope");
+    let member = member_session(&h.state, h.editor.workspace_id)
+        .await
+        .unwrap();
+    assert_eq!(
+        h.delete_bundle(&member, &shop, &build_a).await,
+        StatusCode::FORBIDDEN
+    );
+    let other = h.other_workspace().await;
+    assert_eq!(
+        h.delete_bundle(&other, &shop, &build_a).await,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        h.delete_bundle(&h.editor, &shop, "no-such-bundle").await,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        h.delete_bundle(&h.editor, &admin, &sentry_cli).await,
+        StatusCode::NOT_FOUND,
+        "a bundle of another app"
+    );
+    let other_app = h.app(&other, "Other").await;
+    let other_token = h.uploader(&other).await;
+    h.upload_bundle(&other_token, VITE_PLUGIN, json!([other_app.slug]))
+        .await;
+    let other_bundle = h.bundle_id(&other, VITE_PLUGIN).await;
+    assert_eq!(
+        h.delete_bundle(&h.editor, &shop, &other_bundle).await,
+        StatusCode::NOT_FOUND,
+        "a bundle of another workspace"
+    );
+    assert_eq!(h.bundles(&shop).await.len(), 2);
+
+    let deleter = h
+        .token(&h.editor, json!(["errors:delete"]), Value::Null)
+        .await;
+    let deleted = h.send("DELETE", &path, Vec::new(), &bearer(&deleter)).await;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{}", deleted.json());
+    assert!(deleted.bytes.is_empty());
+    let left: Vec<Value> = h.bundles(&shop).await;
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0]["id"], sentry_cli);
+    assert_eq!(h.bundles(&admin).await[0]["id"], build_a);
+    assert_eq!(
+        h.bundle(&sha1(BUILD_A)).await.len(),
+        1,
+        "admin still uses it"
+    );
+    assert!(
+        !resolved(&h.ingest(&shop, &event).await),
+        "the shop's cached map is gone"
+    );
+    assert!(resolved(&h.ingest(&admin, &event).await));
+    assert_eq!(
+        h.delete_bundle(&h.editor, &shop, &build_a).await,
+        StatusCode::NOT_FOUND
+    );
+
+    assert_eq!(
+        h.delete_bundle(&h.editor, &admin, &build_a).await,
+        StatusCode::NO_CONTENT
+    );
+    assert!(h.bundles(&admin).await.is_empty());
+    assert!(h.bundle(&sha1(BUILD_A)).await.is_empty());
+    assert!(!resolved(&h.ingest(&admin, &event).await));
+}
+
+async fn unused_source_maps_are_pruned(config: Config) {
+    let h = Harness::new(config).await;
+    let shop = h.app(&h.editor, "Shop").await;
+    let admin = h.app(&h.editor, "Admin").await;
+    let token = h.uploader(&h.editor).await;
+    h.upload_bundle(&token, BUILD_A, json!([shop.slug])).await;
+    h.upload_bundle(&token, BUILD_B, json!([shop.slug])).await;
+    h.upload_bundle(&token, SENTRY_CLI, json!([admin.slug]))
+        .await;
+    let now = TimestampMillis::now().as_millis();
+    h.set_last_used_at(&shop, BUILD_A_DEBUG_ID, now - 91 * 86_400_000)
+        .await;
+    h.set_last_used_at(&shop, BUILD_B_DEBUG_ID, now - 86_400_000)
+        .await;
+    let removed = h
+        .as_session(
+            &h.editor,
+            "DELETE",
+            &format!("/api/error-apps/{}", admin.id),
+            Value::Null,
+        )
+        .await;
+    assert_eq!(removed.status, StatusCode::OK, "{}", removed.json());
+    assert_eq!(h.bundle(&sha1(SENTRY_CLI)).await.len(), 1);
+
+    prune_expired(&h.state).await.unwrap();
+    let kept: Vec<String> = h
+        .file_rows(&shop)
+        .await
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect();
+    assert_eq!(kept, [BUILD_B_DEBUG_ID]);
+    assert!(h.bundle(&sha1(BUILD_A)).await.is_empty());
+    assert_eq!(h.bundle(&sha1(BUILD_B)).await.len(), 1);
+    assert!(
+        h.bundle(&sha1(SENTRY_CLI)).await.is_empty(),
+        "a bundle of deleted apps"
     );
 }
 

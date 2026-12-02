@@ -1,14 +1,15 @@
 //! Source map uploads with the Sentry tools: `sentry-cli sourcemaps upload`
 //! and the bundler plugins. Only API tokens with `sourcemaps:write` reach these
 //! routes, so a cookie gets 401 and the routes need no CSRF guard. `{org}` is
-//! ignored, because the token names its workspace.
+//! ignored, because the token names its workspace. The bundle list and delete
+//! of an error app are dashboard routes in `api_routes`.
 
 use std::io::Read;
 
 use axum::Json;
 use axum::Router;
 use axum::extract::rejection::JsonRejection;
-use axum::extract::{DefaultBodyLimit, FromRequestParts, Multipart, Path, State};
+use axum::extract::{DefaultBodyLimit, FromRequestParts, Multipart, Path, Query, State};
 use axum::http::StatusCode;
 use axum::http::request::Parts;
 use axum::routing::{get, post};
@@ -21,12 +22,18 @@ use serde_json::{Value, json};
 use sha1::Digest;
 use tokio::sync::Semaphore;
 
-use super::store::Visible;
+use sqlx::Row;
+use uuid::Uuid;
+
+use super::http::visible;
+use super::store::{self, Visible};
 use crate::api_tokens::{Access, ApiProduct, ResourceLimit, Scope, authenticate, bearer};
 use crate::error::AppError;
+use crate::paging::{Cursor, Key, PageParams, Paged};
 use crate::state::AppState;
-use crate::workspaces::Role;
+use crate::workspaces::{Member, Role};
 
+const BUNDLE_PAGE: i64 = 50;
 const CHUNK_SIZE: usize = 8 * 1024 * 1024;
 const CHUNKS_PER_REQUEST: usize = 2;
 const MAX_REQUEST_SIZE: usize = CHUNK_SIZE * CHUNKS_PER_REQUEST;
@@ -518,4 +525,125 @@ async fn store_bundle(
     }
     tx.commit().await?;
     Ok(())
+}
+
+/// A bundle as one app sees it: the counts and size are of that app's files.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BundleView {
+    id: String,
+    release: Option<String>,
+    dist: Option<String>,
+    file_count: i64,
+    skipped_count: i64,
+    size: i64,
+    created_at: TimestampMillis,
+    last_used_at: Option<TimestampMillis>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BundlePage {
+    items: Vec<BundleView>,
+    next_cursor: Option<String>,
+}
+
+/// The app's bundles, newest first.
+pub async fn list_bundles(
+    State(state): State<AppState>,
+    member: Member,
+    Path(id): Path<String>,
+    Query(page): Query<PageParams>,
+) -> Result<Json<BundlePage>, AppError> {
+    let paging = page.parse(BUNDLE_PAGE)?;
+    let app = store::get_app(&state.db, member.workspace_id, &id).await?;
+    visible(&state, &member).await?.require(&app.id)?;
+    let after = paging.int_after()?;
+    let (keyset, limit) = if after.is_some() {
+        (
+            "AND (b.created_at < $2 OR (b.created_at = $2 AND b.id < $3))",
+            "$4",
+        )
+    } else {
+        ("", "$2")
+    };
+    let sql = format!(
+        "SELECT b.id, b.release, b.dist, b.skipped_count, b.created_at, \
+         CAST(COUNT(f.debug_id) AS BIGINT) AS file_count, CAST(COALESCE(SUM(f.size), 0) AS BIGINT) AS size, \
+         MAX(f.last_used_at) AS last_used_at \
+         FROM sourcemap_bundle_apps ba JOIN sourcemap_bundles b ON b.id = ba.bundle_id \
+         LEFT JOIN sourcemap_files f ON f.app_id = ba.app_id AND f.bundle_id = b.id \
+         WHERE ba.app_id = $1 {keyset} \
+         GROUP BY b.id, b.release, b.dist, b.skipped_count, b.created_at \
+         ORDER BY b.created_at DESC, b.id DESC LIMIT {limit}"
+    );
+    let mut query = sqlx::query(&sql).bind(&app.id);
+    if let Some((after_ms, after_id)) = after {
+        query = query.bind(after_ms).bind(after_id);
+    }
+    let rows = query
+        .bind(paging.fetch())
+        .fetch_all(state.db.pool())
+        .await?;
+    let items = rows
+        .iter()
+        .map(|row| {
+            Ok(BundleView {
+                id: row.try_get("id")?,
+                release: row.try_get("release")?,
+                dist: row.try_get("dist")?,
+                file_count: row.try_get("file_count")?,
+                skipped_count: row.try_get("skipped_count")?,
+                size: row.try_get("size")?,
+                created_at: TimestampMillis::from_millis(row.try_get("created_at")?),
+                last_used_at: row
+                    .try_get::<Option<i64>, _>("last_used_at")?
+                    .map(TimestampMillis::from_millis),
+            })
+        })
+        .collect::<Result<Vec<_>, sqlx::Error>>()?;
+    let Paged { items, next_cursor } = paging.finish(items, |bundle| {
+        Cursor::new(Key::Int(bundle.created_at.as_millis()), bundle.id.clone())
+    });
+    Ok(Json(BundlePage { items, next_cursor }))
+}
+
+/// Deletes the app's files of the bundle, and the bundle once no app links it.
+pub async fn delete_bundle(
+    State(state): State<AppState>,
+    member: Member,
+    Path((id, bundle_id)): Path<(String, String)>,
+) -> Result<StatusCode, AppError> {
+    member.require_editor()?;
+    let app = store::get_app(&state.db, member.workspace_id, &id).await?;
+    visible(&state, &member).await?.require(&app.id)?;
+    let mut tx = state.db.begin_immediate().await?;
+    let unlinked =
+        sqlx::query("DELETE FROM sourcemap_bundle_apps WHERE bundle_id = $1 AND app_id = $2")
+            .bind(&bundle_id)
+            .bind(&app.id)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected();
+    if unlinked == 0 {
+        return Err(AppError::NotFound);
+    }
+    let debug_ids: Vec<String> = sqlx::query_scalar(
+        "DELETE FROM sourcemap_files WHERE app_id = $1 AND bundle_id = $2 RETURNING debug_id",
+    )
+    .bind(&app.id)
+    .bind(&bundle_id)
+    .fetch_all(&mut *tx)
+    .await?;
+    sqlx::query(
+        "DELETE FROM sourcemap_bundles WHERE id = $1 \
+         AND NOT EXISTS (SELECT 1 FROM sourcemap_bundle_apps WHERE bundle_id = $1)",
+    )
+    .bind(&bundle_id)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let ids: Vec<Uuid> = debug_ids.iter().filter_map(|id| id.parse().ok()).collect();
+    state.sourcemap_caches.forget(&app.id, &ids);
+    Ok(StatusCode::NO_CONTENT)
 }
