@@ -263,34 +263,37 @@ pub async fn create_app(
         ));
     }
     let platform = normalize_platform(platform);
-    let slug = unique_slug(db, &slugify(name)).await?;
     let mut key_bytes = [0u8; 16];
     rand::thread_rng().fill_bytes(&mut key_bytes);
     let public_key = hex::encode(key_bytes);
     let created_at = now();
-    let mut tx = db.pool().begin().await?;
-    let sql = statement(
-        db,
-        "UPDATE error_app_counters SET next_id = next_id + 1 WHERE id = 1 RETURNING next_id",
-    );
-    let row = sqlx::query(&sql).fetch_one(&mut *tx).await?;
-    let next_id: i64 = row.try_get("next_id")?;
-    let id = (next_id - 1).to_string();
-    let sql = statement(
-        db,
-        "INSERT INTO error_apps (id, project_id, name, slug, public_key, platform, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-    );
-    sqlx::query(&sql)
-        .bind(&id)
-        .bind(project_id.to_string())
-        .bind(name)
-        .bind(&slug)
-        .bind(&public_key)
-        .bind(&platform)
-        .bind(&created_at)
-        .execute(&mut *tx)
-        .await?;
-    tx.commit().await?;
+    let mut retries = 0;
+    let (id, slug) = loop {
+        let slug = unique_slug(db, &slugify(name)).await?;
+        match insert_app(
+            db,
+            project_id,
+            name,
+            &slug,
+            &public_key,
+            &platform,
+            &created_at,
+        )
+        .await
+        {
+            Ok(id) => break (id, slug),
+            // A concurrent create took the same free slug first. Pick again.
+            Err(error)
+                if retries < 3
+                    && error
+                        .as_database_error()
+                        .is_some_and(|error| error.is_unique_violation()) =>
+            {
+                retries += 1;
+            }
+            Err(error) => return Err(error.into()),
+        }
+    };
     Ok(App {
         id,
         project_id,
@@ -307,6 +310,42 @@ pub async fn create_app(
         replay_daily_bytes: 512 * 1024 * 1024,
         replay_hourly_limit: 1000,
     })
+}
+
+/// Returns the new app's id.
+async fn insert_app(
+    db: &Database,
+    project_id: Id,
+    name: &str,
+    slug: &str,
+    public_key: &str,
+    platform: &str,
+    created_at: &str,
+) -> Result<String, sqlx::Error> {
+    let mut tx = db.pool().begin().await?;
+    let sql = statement(
+        db,
+        "UPDATE error_app_counters SET next_id = next_id + 1 WHERE id = 1 RETURNING next_id",
+    );
+    let row = sqlx::query(&sql).fetch_one(&mut *tx).await?;
+    let next_id: i64 = row.try_get("next_id")?;
+    let id = (next_id - 1).to_string();
+    let sql = statement(
+        db,
+        "INSERT INTO error_apps (id, project_id, name, slug, public_key, platform, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    );
+    sqlx::query(&sql)
+        .bind(&id)
+        .bind(project_id.to_string())
+        .bind(name)
+        .bind(slug)
+        .bind(public_key)
+        .bind(platform)
+        .bind(created_at)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(id)
 }
 
 pub async fn delete_app(db: &Database, workspace_id: Id, id: &str) -> Result<(), AppError> {
@@ -1217,7 +1256,7 @@ pub async fn delete_issues(
     );
     let delete_events = statement(db, "DELETE FROM events WHERE issue_id = ?");
     let delete_issue = statement(db, "DELETE FROM issues WHERE id = ?");
-    let mut tx = db.pool().begin().await?;
+    let mut tx = db.begin_immediate().await?;
     let mut deleted = 0;
     for id in ids {
         let row = sqlx::query(&find)

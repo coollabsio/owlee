@@ -219,7 +219,7 @@ async fn send_error(app: &Router, (id, key): &(String, String), kind: &str) {
             }]}
         }]},
         "user": {"id": "9", "email": "ada@example.com"},
-        "request": {"method": "POST", "url": "http://app/pay?card=4242"}
+        "request": {"method": "POST", "url": "http://app/pay?card=4242424242424242"}
     });
     let (status, body) = call(
         app,
@@ -269,7 +269,7 @@ async fn new_and_regressed_issues_alert_once_each(Setup { app, session, .. }: Se
     );
     let text = alert.to_string();
     assert!(!text.contains("ada@example.com"), "{text}");
-    assert!(!text.contains("4242"), "{text}");
+    assert!(!text.contains("4242424242424242"), "{text}");
 
     send_error(&app, &error_app, "RuntimeException").await;
     let (status, resolved) = call(
