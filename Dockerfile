@@ -31,7 +31,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 FROM scratch AS server
 COPY --from=build /owlee /owlee
 
-FROM debian:bookworm-20261104-slim
+FROM debian:bookworm-20261123-slim
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates sqlite3 postgresql-client \
     && rm -rf /var/lib/apt/lists/* \
