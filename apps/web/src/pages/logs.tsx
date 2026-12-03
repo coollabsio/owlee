@@ -1,7 +1,7 @@
 import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { X } from "reicon-react";
-import { Link, NavLink, useSearchParams } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import { type Column, DataTable } from "@/components/data-table";
 import { Button, CardText, ErrorText, Input, LayerCard, LoadMore, PageHeader, Select, Skeleton, StatusBadge } from "@/components/ui";
 import { ApiError, api, flattenPages, withCursor } from "@/lib/api";
@@ -28,7 +28,6 @@ import {
 } from "@/lib/logs";
 import { cn, toLocalInput } from "@/lib/utils";
 import { useListScope, useWorkspace, withProject } from "@/lib/workspace";
-import { SourcesCard } from "@/pages/telemetry-sources";
 
 export const LEVEL_TONE: Record<LogLevel, "neutral" | "info" | "warning" | "error"> = {
   trace: "neutral",
@@ -38,32 +37,6 @@ export const LEVEL_TONE: Record<LogLevel, "neutral" | "info" | "warning" | "erro
   error: "error",
   fatal: "error",
 };
-
-function LogsTabs() {
-  const tab = ({ isActive }: { isActive: boolean }) =>
-    cn(
-      "flex h-9 shrink-0 items-center border-b-2 px-2.5 text-[0.8125rem] font-medium transition-colors",
-      isActive ? "border-[var(--ui-accent)] text-[var(--ui-fg)]" : "border-transparent text-[var(--ui-fg-faint)] hover:text-[var(--ui-fg)]",
-    );
-  return (
-    <div className="-mt-2 min-w-0 border-b border-[var(--ui-divider)]">
-      <nav className="-mb-px flex gap-1 overflow-x-auto overflow-y-hidden" aria-label="Logs sections">
-        <NavLink end to="/logs" className={tab}>Search</NavLink>
-        <NavLink to="/logs/sources" className={tab}>Sources</NavLink>
-      </nav>
-    </div>
-  );
-}
-
-export function LogSourcesPage() {
-  return (
-    <div className="flex flex-col gap-6">
-      <PageHeader title="Logs" description="Sources send logs, traces, and metrics over OTLP/HTTP." />
-      <LogsTabs />
-      <SourcesCard />
-    </div>
-  );
-}
 
 /** The URL holds the search: `q`, the range (`range`, or `from` and `to` in epoch ms), and the open log. */
 export function LogsPage() {
@@ -80,7 +53,6 @@ export function LogsPage() {
   return (
     <div className="flex flex-col gap-6">
       <PageHeader title="Logs" description="Search the logs your OpenTelemetry sources send." />
-      <LogsTabs />
       {/* A new search remounts the view, so the paged rows, the tail, and the preset's clock start fresh. */}
       <LogsView key={JSON.stringify([workspace.id, project, q, range])} q={q} range={range} selected={params.get("log")} update={update} />
     </div>

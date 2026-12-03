@@ -5,6 +5,7 @@ import {
   Category,
   CalendarDays,
   ChartLine,
+  CloudConnection,
   Element3,
   Global,
   Hierarchy,
@@ -111,6 +112,7 @@ export const products: Product[] = [
         links: [
           { to: "/logs", label: "Logs", icon: DocumentText },
           { to: "/traces", label: "Traces", icon: Hierarchy },
+          { to: "/sources", label: "Sources", icon: CloudConnection },
         ],
       },
     ],

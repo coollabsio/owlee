@@ -15,7 +15,7 @@ import { useListScope, useProjectChoice, useWorkspace } from "@/lib/workspace";
 /** A token just made or rotated. Owlee shows it this one time. */
 type Issued = { id: string; name: string; token: string };
 
-const sourcePath = (id: string) => `/logs/sources/${id}`;
+const sourcePath = (id: string) => `/sources/${id}`;
 
 function useSources({ allProjects = false } = {}) {
   const scope = useListScope({ allProjects });
@@ -271,7 +271,16 @@ function EditSourceDialog({ kind, source, onClose }: { kind: "rename" | "quota";
   );
 }
 
-export function LogSourceDetailPage() {
+export function SourcesPage() {
+  return (
+    <div className="flex flex-col gap-6">
+      <PageHeader title="Sources" description="Sources send logs, traces, and metrics over OTLP/HTTP." />
+      <SourcesCard />
+    </div>
+  );
+}
+
+export function SourceDetailPage() {
   const { id = "" } = useParams();
   const location = useLocation();
   const navigate = useNavigate();
@@ -295,7 +304,7 @@ export function LogSourceDetailPage() {
     mutationFn: async (kind: "rotate" | "delete") => {
       if (kind === "delete") {
         await api<void>(`/api/telemetry-sources/${id}`, { method: "DELETE" });
-        navigate("/logs/sources");
+        navigate("/sources");
         return;
       }
       const rotated = await api<{ token: string }>(`/api/telemetry-sources/${id}/rotate`, { method: "POST" });
@@ -327,7 +336,7 @@ export function LogSourceDetailPage() {
     <div className="flex flex-col gap-6">
       <div>
         <nav className="mb-2 flex items-center gap-2 text-[0.8125rem] text-[var(--ui-fg-faint)]">
-          <Link to="/logs/sources">Sources</Link>
+          <Link to="/sources">Sources</Link>
           <span>/</span>
           <span className="text-[var(--ui-fg-dim)]">{source.name}</span>
         </nav>

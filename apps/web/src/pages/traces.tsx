@@ -42,7 +42,6 @@ import {
 import { cn, fullTime, percent } from "@/lib/utils";
 import { useListScope, useWorkspace } from "@/lib/workspace";
 import { FacetButton, KeyValues, LEVEL_TONE, logTime, RangePicker, SearchBox, Section } from "@/pages/logs";
-import { SourcesCard } from "@/pages/telemetry-sources";
 
 const STATUS_TONE: Record<SpanStatus, "neutral" | "success" | "error"> = { unset: "neutral", ok: "success", error: "error" };
 
@@ -69,7 +68,6 @@ function TracesTabs() {
       <nav className="-mb-px flex gap-1 overflow-x-auto overflow-y-hidden" aria-label="Traces sections">
         <NavLink end to="/traces" className={tab}>Traces</NavLink>
         <NavLink to="/traces/services" className={tab}>Services</NavLink>
-        <NavLink to="/traces/sources" className={tab}>Sources</NavLink>
       </nav>
     </div>
   );
@@ -91,16 +89,6 @@ function withRange(path: string, range: RangeSpec, options: RangeOptions) {
   writeRange(params, range, options);
   const search = params.toString();
   return search ? `${base}?${search}` : base;
-}
-
-export function TraceSourcesPage() {
-  return (
-    <div className="flex flex-col gap-6">
-      <PageHeader title="Traces" description="Sources send logs, traces, and metrics over OTLP/HTTP." />
-      <TracesTabs />
-      <SourcesCard />
-    </div>
-  );
 }
 
 /** The URL holds the search: `q` and the range, as on the logs page. */
