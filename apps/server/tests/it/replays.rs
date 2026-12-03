@@ -730,9 +730,90 @@ async fn routes_are_scoped_to_the_app_and_workspace(config: Config) {
         StatusCode::NOT_FOUND
     );
 
+    // The list reads every app of the workspace, and `app_id` narrows it.
+    let ids_of = |page: Value| -> Vec<String> {
+        page["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| {
+                format!(
+                    "{}/{}",
+                    item["appId"].as_str().unwrap(),
+                    item["id"].as_str().unwrap()
+                )
+            })
+            .collect()
+    };
+    let everything = h.as_editor("GET", "/api/error-replays", None).await;
+    assert_eq!(everything.status, StatusCode::OK);
+    let mut listed = ids_of(everything.json());
+    listed.sort();
+    let mut expected = vec![
+        format!("{}/{id}", a.id),
+        format!("{}/{other}", a.id),
+        format!("{}/{id}", b.id),
+    ];
+    expected.sort();
+    assert_eq!(listed, expected);
+    assert_eq!(everything.json()["items"][0]["appName"], "Shop");
+    let only_b = h
+        .as_editor("GET", &format!("/api/error-replays?app_id={}", b.id), None)
+        .await
+        .json();
+    assert_eq!(ids_of(only_b), [format!("{}/{id}", b.id)]);
+
+    // A token limited to app B lists only app B.
+    let limited = h
+        .as_editor(
+            "POST",
+            "/api/api-tokens",
+            Some(
+                json!({ "name": "B only", "scopes": ["errors:read"], "expires_in_days": null,
+                "resources": { "projects": [], "error_apps": [b.id] } }),
+            ),
+        )
+        .await;
+    assert_eq!(limited.status, StatusCode::CREATED, "{}", limited.json());
+    let limited = vec![(
+        "authorization",
+        format!("Bearer {}", limited.json()["token"].as_str().unwrap()),
+    )];
+    let seen = h
+        .send("GET", "/api/error-replays", Vec::new(), &limited)
+        .await;
+    assert_eq!(ids_of(seen.json()), [format!("{}/{id}", b.id)]);
+    let hidden = h
+        .send(
+            "GET",
+            &format!("/api/error-replays?app_id={}", a.id),
+            Vec::new(),
+            &limited,
+        )
+        .await;
+    assert_eq!(hidden.json()["items"], json!([]));
+
     let stranger = editor_session(&h.state).await.unwrap();
+    let foreign = h
+        .send(
+            "GET",
+            "/api/error-replays",
+            Vec::new(),
+            &Harness::cookie(&stranger),
+        )
+        .await;
+    assert_eq!(foreign.status, StatusCode::OK);
+    assert_eq!(foreign.json()["items"], json!([]));
+    let foreign = h
+        .send(
+            "GET",
+            &format!("/api/error-replays?app_id={}", a.id),
+            Vec::new(),
+            &Harness::cookie(&stranger),
+        )
+        .await;
+    assert_eq!(foreign.json()["items"], json!([]));
     for path in [
-        format!("/api/error-apps/{}/replays", a.id),
         format!("/api/error-apps/{}/replays/{other}", a.id),
         format!("/api/error-apps/{}/replays/{other}/segments/0", a.id),
     ] {
@@ -795,7 +876,7 @@ async fn api_token_scopes(config: Config) {
         tokens.push(created.json()["token"].as_str().unwrap().to_owned());
     }
     let bearer = |token: &str| vec![("authorization", format!("Bearer {token}"))];
-    let list = format!("/api/error-apps/{}/replays", app.id);
+    let list = "/api/error-replays".to_owned();
     let detail = format!("/api/error-apps/{}/replays/{id}", app.id);
     let segment = format!("/api/error-apps/{}/replays/{id}/segments/0", app.id);
 
@@ -890,7 +971,7 @@ async fn list_filters_and_pages(config: Config) {
         ids.push(id);
         tokio::time::sleep(std::time::Duration::from_millis(3)).await;
     }
-    let list = |query: &str| format!("/api/error-apps/{}/replays?{query}", app.id);
+    let list = |query: &str| format!("/api/error-replays?app_id={}&{query}", app.id);
     let page = h.as_editor("GET", &list("limit=2"), None).await.json();
     assert_eq!(page["items"][0]["id"], ids[2]);
     assert_eq!(page["items"][1]["id"], ids[1]);

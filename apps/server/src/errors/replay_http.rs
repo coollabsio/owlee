@@ -1,5 +1,5 @@
-//! Replay routes of an error app. Each loads the app through the workspace
-//! and token checks, then reads only rows of that app.
+//! Replay routes. The list reads the workspace's visible apps. The other routes
+//! load one app through the workspace and token checks, then read only rows of that app.
 
 use axum::Json;
 use axum::body::Body;
@@ -11,12 +11,12 @@ use owlee_errors::RecordingEncoding;
 use serde::{Deserialize, Serialize};
 
 use super::http::{AppView, app_view, visible};
-use super::replay_store::{self, ReplayDetail, ReplayFilter, ReplaySummary};
+use super::replay_store::{self, ReplayDetail, ReplayFilter, ReplayScope, ReplaySummary};
 use super::store::{self, App};
 use crate::error::AppError;
 use crate::paging::PageParams;
 use crate::state::AppState;
-use crate::workspaces::Member;
+use crate::workspaces::{Member, ProjectFilter};
 
 const REPLAY_PAGE: i64 = 50;
 const MIN_DAILY_BYTES: i64 = 1024 * 1024;
@@ -72,6 +72,8 @@ pub async fn set_settings(
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct ReplayQuery {
+    #[serde(default, rename = "app_id")]
+    pub app_id: String,
     #[serde(default)]
     pub url: String,
     #[serde(default)]
@@ -89,15 +91,20 @@ pub struct ReplayPage {
     pub next_cursor: Option<String>,
 }
 
+/// The replays of every app in the workspace that the caller can see.
 pub async fn list(
     State(state): State<AppState>,
     member: Member,
-    Path(id): Path<String>,
     Query(query): Query<ReplayQuery>,
+    Query(project): Query<ProjectFilter>,
     Query(page): Query<PageParams>,
 ) -> Result<Json<ReplayPage>, AppError> {
     let paging = page.parse(REPLAY_PAGE)?;
-    let app = load_app(&state, &member, &id).await?;
+    let project_id = project
+        .resolve(&state.db, member.workspace_id)
+        .await?
+        .map(|id| id.to_string())
+        .unwrap_or_default();
     let has_errors = match query.has_errors.as_deref() {
         None | Some("" | "false") => false,
         Some("true") => true,
@@ -113,7 +120,14 @@ pub async fn list(
         environment: query.environment,
         has_errors,
     };
-    let page = replay_store::list(&state.db, &app.id, &filter, &paging).await?;
+    let visible = visible(&state, &member).await?;
+    let scope = ReplayScope {
+        workspace_id: member.workspace_id,
+        visible: &visible,
+        project_id,
+        app_id: query.app_id,
+    };
+    let page = replay_store::list(&state.db, &scope, &filter, &paging).await?;
     Ok(Json(ReplayPage {
         items: page.items,
         next_cursor: page.next_cursor,

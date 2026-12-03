@@ -26,6 +26,7 @@ import {
   ShieldTick,
   Sms,
   Link,
+  MonitorRecorder,
   Siren,
   Setting2,
   Sitemap,
@@ -97,6 +98,7 @@ export const products: Product[] = [
       {
         links: [
           { to: "/errors", label: "Issues", icon: Bug },
+          { to: "/errors/replays", label: "Replays", icon: MonitorRecorder },
           { to: "/errors/apps", label: "Apps", icon: Element3 },
         ],
       },

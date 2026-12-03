@@ -53,9 +53,9 @@ test("one history change shows once: the SDK records it as a navigation breadcru
 
 test("watch replay opens 5 seconds before the error, never before the start", () => {
   const replay = { id: "r1", startedMs: Date.parse("2026-11-23T10:00:00Z") };
-  expect(watchReplayPath("a1", replay, "2026-11-23T10:01:00Z")).toBe("/errors/apps/a1/replays/r1?t=55000");
-  expect(watchReplayPath("a1", replay, "2026-11-23T10:00:02Z")).toBe("/errors/apps/a1/replays/r1?t=0");
-  expect(watchReplayPath("a1", { id: "r1", startedMs: null }, "2026-11-23T10:00:02Z")).toBe("/errors/apps/a1/replays/r1");
+  expect(watchReplayPath("a1", replay, "2026-11-23T10:01:00Z")).toBe("/errors/replays/a1/r1?t=55000");
+  expect(watchReplayPath("a1", replay, "2026-11-23T10:00:02Z")).toBe("/errors/replays/a1/r1?t=0");
+  expect(watchReplayPath("a1", { id: "r1", startedMs: null }, "2026-11-23T10:00:02Z")).toBe("/errors/replays/a1/r1");
 });
 
 test("clock shows minutes and seconds, and hours past an hour", () => {

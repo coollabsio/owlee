@@ -152,7 +152,7 @@ impl Visible {
 
     /// Binds for [`visible_filter`]: a flag, then the ids as `,1,2,`.
     /// App ids are digits, so `,` and the `LIKE` wildcards never occur in them.
-    fn binds(&self) -> [String; 2] {
+    pub(super) fn binds(&self) -> [String; 2] {
         match self {
             Self::All => [String::new(), String::new()],
             Self::Apps(apps) => ["1".to_owned(), format!(",{},", apps.join(","))],

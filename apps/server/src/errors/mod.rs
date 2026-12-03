@@ -39,7 +39,6 @@ pub fn api_routes() -> Router<AppState> {
             "/error-apps/{id}/replays-settings",
             put(replay_http::set_settings),
         )
-        .route("/error-apps/{id}/replays", get(replay_http::list))
         .route(
             "/error-apps/{id}/replays/{replay_id}",
             get(replay_http::detail).delete(replay_http::delete),
@@ -49,6 +48,7 @@ pub fn api_routes() -> Router<AppState> {
             "/error-apps/{id}/sourcemaps/{bundle_id}",
             delete(sourcemaps::delete_bundle),
         )
+        .route("/error-replays", get(replay_http::list))
         .route("/error-issues", get(http::list_issues))
         .route(
             "/error-issues/bulk",

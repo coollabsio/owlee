@@ -168,18 +168,18 @@ static TOOLS: [Tool; 7] = [
     },
     Tool {
         name: "list_replays",
-        description: "List the session replays of one error app, newest first, 50 per page. Metadata only: \
-             pages, duration, browser, release, user label, and linked error count. \
+        description: "List session replays, newest first, 50 per page. Metadata only: \
+             app, pages, duration, browser, release, user label, and linked error count. \
              Pass nextCursor from the result as cursor for the next page.",
         product: ApiProduct::Errors,
         method: Method::GET,
-        path: "/error-apps/{id}/replays",
+        path: "/error-replays",
         params: &[
             Param {
-                name: "id",
-                description: "Error app id, from list_error_apps.",
-                at: In::Path,
-                required: true,
+                name: "app_id",
+                description: "Only replays of this app, from list_error_apps.",
+                at: In::Query,
+                required: false,
                 values: &[],
             },
             Param {

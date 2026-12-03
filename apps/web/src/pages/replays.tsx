@@ -2,7 +2,7 @@ import { keepPreviousData, useInfiniteQuery, useMutation, useQueries, useQuery, 
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { type Column, DataTable } from "@/components/data-table";
-import { Button, ConfirmDialog, ErrorText, Field, Input, LayerCard, LoadMore, PageHeader, Skeleton, Spinner, StatusBadge, Switch } from "@/components/ui";
+import { Button, ConfirmDialog, ErrorText, Field, Input, LayerCard, LoadMore, PageHeader, Select, Skeleton, Spinner, StatusBadge, Switch } from "@/components/ui";
 import { api, ApiError, flattenPages, withCursor, type ErrorApp } from "@/lib/api";
 import { useCanEdit } from "@/lib/me";
 import {
@@ -22,12 +22,13 @@ import {
   type ToPlayer,
 } from "@/lib/replay";
 import { cn, fullTime, timeAgo } from "@/lib/utils";
+import { useListScope } from "@/lib/workspace";
 import { useDebounced } from "@/pages/issue-detail";
 
 const iso = (ms: number) => new Date(ms).toISOString();
-const replayPath = (appId: string, replayId: string) => `/errors/apps/${appId}/replays/${replayId}`;
+const replayPath = (row: { appId: string; id: string }) => `/errors/replays/${row.appId}/${row.id}`;
 
-const replayColumns = (appId: string): Column<ReplaySummary>[] => [
+const replayColumns: Column<ReplaySummary>[] = [
   {
     key: "started",
     header: "Started",
@@ -36,13 +37,14 @@ const replayColumns = (appId: string): Column<ReplaySummary>[] => [
       const at = iso(row.startedMs ?? row.receivedMs);
       return (
         <span className="flex items-center gap-2" title={fullTime(at)}>
-          <Link className="row-link" to={replayPath(appId, row.id)}>{timeAgo(at)}</Link>
+          <Link className="row-link" to={replayPath(row)}>{timeAgo(at)}</Link>
           {row.live ? <StatusBadge tone="success">Live</StatusBadge> : null}
           {row.hasStart ? null : <StatusBadge tone="warning">Incomplete</StatusBadge>}
         </span>
       );
     },
   },
+  { key: "app", header: "App", cellClassName: "whitespace-nowrap", cell: (row) => row.appName },
   {
     key: "duration",
     header: "Length",
@@ -77,73 +79,89 @@ const replayColumns = (appId: string): Column<ReplaySummary>[] => [
   },
 ];
 
-/** The replay list on the app page. */
-export function ReplaysCard({ app }: { app: ErrorApp }) {
-  const [url, setUrl] = useState("");
-  const [release, setRelease] = useState("");
-  const [environment, setEnvironment] = useState("");
-  const [hasErrors, setHasErrors] = useState(false);
+const filterKeys = ["app", "url", "release", "environment"] as const;
+
+/** Replays of every app in the current project, newest first. */
+export function ReplaysPage() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const value = (key: string) => searchParams.get(key) ?? "";
+  const hasErrors = searchParams.get("errors") === "1";
+  function setFilter(key: string, next: string) {
+    const params = new URLSearchParams(searchParams);
+    if (next) params.set(key, next);
+    else params.delete(key);
+    setSearchParams(params, { replace: true });
+  }
   const params = new URLSearchParams();
-  for (const [key, value] of Object.entries({ url, release, environment })) if (value.trim()) params.set(key, value.trim());
+  for (const key of filterKeys) {
+    const text = value(key).trim();
+    if (text) params.set(key === "app" ? "app_id" : key, text);
+  }
   if (hasErrors) params.set("hasErrors", "true");
   const query = useDebounced(params.toString(), 300);
-  const off = !app.replays.enabled;
+  const scope = useListScope();
+  const apps = useQuery({ queryKey: scope.key("apps"), queryFn: () => api<ErrorApp[]>(scope.path("/api/error-apps")) });
   const list = useInfiniteQuery({
-    queryKey: ["replays", app.id, query],
-    queryFn: ({ pageParam }) => api<ReplayList>(withCursor(`/api/error-apps/${app.id}/replays${query ? `?${query}` : ""}`, pageParam)),
+    queryKey: scope.key("replays", query),
+    queryFn: ({ pageParam }) => api<ReplayList>(withCursor(scope.path(`/api/error-replays${query ? `?${query}` : ""}`), pageParam)),
     initialPageParam: "",
     getNextPageParam: (page) => page.nextCursor ?? undefined,
     placeholderData: keepPreviousData,
-    enabled: !off || app.replays.totalBytes > 0,
   });
   const rows = flattenPages(list.data?.pages.map((page) => page.items));
-
-  if (off && app.replays.totalBytes === 0) {
-    return (
-      <LayerCard title="Replays" description="Recordings of what users did on the page before an error." actions={<StatusBadge>Off</StatusBadge>}>
-        <div className="flex flex-col gap-2 text-[0.8125rem] text-[var(--ui-fg-faint)]">
-          <p>Replays are off for this app. An editor can turn them on under Session replay below, then add the Replay integration to the browser SDK.</p>
-          <p>{REPLAY_PRIVACY_TEXT}</p>
-        </div>
-      </LayerCard>
-    );
-  }
+  const anyOn = apps.data?.some((app) => app.replays.enabled) ?? true;
 
   return (
-    <LayerCard
-      title="Replays"
-      description={off ? "Replays are off. New recordings are not stored. Stored ones stay until they expire or you delete them." : "Newest first."}
-      actions={off ? <StatusBadge>Off</StatusBadge> : null}
-      flush
-    >
-      <div className="flex flex-wrap items-center gap-2 border-b border-[var(--ui-divider)] p-2">
-        <div className="w-56">
-          <Input placeholder="Page URL contains" aria-label="Page URL contains" value={url} onChange={(event) => setUrl(event.target.value)} />
+    <div className="flex flex-col gap-6">
+      <PageHeader title="Replays" description="Recordings of what users did on the page, from the Replay integration of the browser SDK. Newest first." />
+      <LayerCard title="Replay list" flush>
+        <div className="flex flex-wrap items-center gap-2 border-b border-[var(--ui-divider)] p-3">
+          <div className="w-40">
+            <Select
+              aria-label="App"
+              value={value("app")}
+              onChange={(app) => setFilter("app", app)}
+              options={[{ value: "", label: "All apps" }, ...(apps.data ?? []).map((app) => ({ value: app.id, label: app.name }))]}
+            />
+          </div>
+          <div className="w-56">
+            <Input placeholder="Page URL contains" aria-label="Page URL contains" value={value("url")} onChange={(event) => setFilter("url", event.target.value)} />
+          </div>
+          <div className="w-36">
+            <Input placeholder="Release" aria-label="Release" value={value("release")} onChange={(event) => setFilter("release", event.target.value)} />
+          </div>
+          <div className="w-36">
+            <Input placeholder="Environment" aria-label="Environment" value={value("environment")} onChange={(event) => setFilter("environment", event.target.value)} />
+          </div>
+          <label className="flex items-center gap-1.5 px-1 text-[0.75rem] text-[var(--ui-fg-faint)]">
+            <input type="checkbox" checked={hasErrors} onChange={(event) => setFilter("errors", event.target.checked ? "1" : "")} />
+            With errors only
+          </label>
         </div>
-        <div className="w-36">
-          <Input placeholder="Release" aria-label="Release" value={release} onChange={(event) => setRelease(event.target.value)} />
-        </div>
-        <div className="w-36">
-          <Input placeholder="Environment" aria-label="Environment" value={environment} onChange={(event) => setEnvironment(event.target.value)} />
-        </div>
-        <label className="flex items-center gap-1.5 px-1 text-[0.75rem] text-[var(--ui-fg-faint)]">
-          <input type="checkbox" checked={hasErrors} onChange={(event) => setHasErrors(event.target.checked)} />
-          With errors only
-        </label>
-      </div>
-      {list.isError ? (
-        <div className="p-4"><ErrorText error={list.error} /></div>
-      ) : !list.isLoading && rows.length === 0 ? (
-        <p className="p-6 text-center text-[0.8125rem] text-[var(--ui-fg-faint)]">
-          {query ? "No replays match these filters." : "No replays yet. They show up here a few seconds after a recorded page sends its first part."}
-        </p>
-      ) : (
-        <>
-          <DataTable columns={replayColumns(app.id)} rows={rows} rowKey={(row) => row.id} rowLink={(row) => replayPath(app.id, row.id)} loading={list.isLoading} />
-          <LoadMore query={list} label="Load older replays" />
-        </>
-      )}
-    </LayerCard>
+        {list.isError ? (
+          <div className="p-4"><ErrorText error={list.error} /></div>
+        ) : !list.isLoading && rows.length === 0 ? (
+          <div className="flex flex-col items-center gap-2 p-6 text-center text-[0.8125rem] text-[var(--ui-fg-faint)]">
+            {query ? (
+              <p>No replays match these filters.</p>
+            ) : anyOn ? (
+              <p>No replays yet. They show up here a few seconds after a recorded page sends its first part.</p>
+            ) : (
+              <>
+                <p>Replays are off for every app. Turn on Store replays in the Session replay settings of an app, then add the Replay integration to the browser SDK.</p>
+                <p>{REPLAY_PRIVACY_TEXT}</p>
+                <Link className="button mt-2" to="/errors/apps">Open apps</Link>
+              </>
+            )}
+          </div>
+        ) : (
+          <>
+            <DataTable columns={replayColumns} rows={rows} rowKey={(row) => `${row.appId}/${row.id}`} rowLink={replayPath} loading={list.isLoading} />
+            <LoadMore query={list} label="Load older replays" />
+          </>
+        )}
+      </LayerCard>
+    </div>
   );
 }
 
@@ -163,14 +181,18 @@ export function ReplaySettingsCard({ app }: { app: ErrorApp }) {
       }),
     onSuccess: async (data) => {
       client.setQueryData(["app", app.id], data);
-      await client.invalidateQueries({ queryKey: ["replays", app.id] });
+      await client.invalidateQueries({ queryKey: ["replays"] });
     },
   });
   const fields = save.error instanceof ApiError ? (save.error.fields ?? {}) : {};
   const dailyError = fields.daily_bytes ?? fields.dailyBytes;
   const hourlyError = fields.hourly_limit ?? fields.hourlyLimit;
   return (
-    <LayerCard title="Session replay" description="Stores recordings that the browser SDK sends. Off until an editor turns it on.">
+    <LayerCard
+      title="Session replay"
+      description="Stores recordings that the browser SDK sends. Off until an editor turns it on."
+      actions={<Link className="button is-sm" to={`/errors/replays?app=${app.id}`}>View replays</Link>}
+    >
       <form
         className="flex flex-col gap-4"
         onSubmit={(event) => {
@@ -277,13 +299,12 @@ function ReplayPlayer({ segments, seek, onState }: { segments: RrwebEvent[][]; s
 const kindLabel: Record<TimelineItem["kind"], string> = { error: "Error", breadcrumb: "Event", navigation: "Page" };
 
 export function ReplayPage() {
-  const { id = "", replayId = "" } = useParams();
+  const { appId: id = "", replayId = "" } = useParams();
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const canEdit = useCanEdit();
   const client = useQueryClient();
   const base = `/api/error-apps/${id}/replays/${replayId}`;
-  const app = useQuery({ queryKey: ["app", id], queryFn: () => api<ErrorApp>(`/api/error-apps/${id}`) });
   // React Query skips interval refetches while the tab is hidden.
   const detail = useQuery({
     queryKey: ["replay", id, replayId],
@@ -298,9 +319,9 @@ export function ReplayPage() {
   const remove = useMutation({
     mutationFn: () => api(base, { method: "DELETE" }),
     onSuccess: async () => {
-      await client.invalidateQueries({ queryKey: ["replays", id] });
+      await client.invalidateQueries({ queryKey: ["replays"] });
       client.removeQueries({ queryKey: ["replay", id, replayId] });
-      navigate(`/errors/apps/${id}`);
+      navigate("/errors/replays");
     },
   });
 
@@ -347,9 +368,9 @@ export function ReplayPage() {
     <div className="flex flex-col gap-4">
       <div>
         <nav className="mb-2 flex flex-wrap items-center gap-2 text-[0.8125rem] text-[var(--ui-fg-faint)]">
-          <Link to="/errors/apps">Apps</Link>
+          <Link to="/errors/replays">Replays</Link>
           <span>/</span>
-          <Link to={`/errors/apps/${id}`}>{app.data?.name ?? "App"}</Link>
+          <Link to={`/errors/replays?app=${id}`}>{data.appName}</Link>
           <span>/</span>
           <span className="text-[var(--ui-fg-dim)]">Replay</span>
         </nav>

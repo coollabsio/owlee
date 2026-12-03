@@ -250,10 +250,11 @@ as links to other hosts. The CSP blocks them, so those pages play with less styl
 
 ### Pages
 
-- The error app page gets a "Replays" tab. It lists replays by receive time with duration, first URL, URL count,
-  user label, browser, release, and error count. Filters: URL (substring match on `replay_urls.url`), release,
-  environment, and "has errors".
-- The replay page `/errors/apps/{app_id}/replays/{replay_id}` has the player, a timeline under it with one mark for
+- The Errors section has a "Replays" view, `/errors/replays`, next to Issues and Apps (D13). It lists the replays of
+  every app in the current project by receive time with app, duration, first URL, URL count, user label, browser,
+  release, and error count. Filters: app, URL (substring match on `replay_urls.url`), release, environment, and
+  "has errors". The error app page keeps only the replay settings, with a link to the view filtered to that app.
+- The replay page `/errors/replays/{app_id}/{replay_id}` has the player, a timeline under it with one mark for
   each linked error event, and a side list of breadcrumbs and navigations. The side list comes from the Sentry
   custom rrweb events (`type: 5`, `data.tag: breadcrumb`) in the recording, read in the browser. A click on a
   list item or a mark moves the player to that time.
@@ -272,7 +273,7 @@ as links to other hosts. The CSP blocks them, so those pages play with less styl
 
 | Route | Use |
 |---|---|
-| `GET /api/error-apps/{id}/replays?url=&release=&environment=&hasErrors=&from=&to=&cursor=` | replay list |
+| `GET /api/error-replays?project=&app_id=&url=&release=&environment=&hasErrors=&cursor=` | replay list of the workspace's visible apps |
 | `GET /api/error-apps/{id}/replays/{replay_id}` | replay metadata, URLs, linked events, segment ids |
 | `GET /api/error-apps/{id}/replays/{replay_id}/segments/{segment_id}` | one segment |
 | `DELETE /api/error-apps/{id}/replays/{replay_id}` | delete one replay (editors) |
@@ -365,6 +366,7 @@ PRIVACY.md gets a "Session replay" part:
 | D10 | Replays have a daily byte cap and an hourly cap on new replays, not spike protection. Bytes are the disk cost. The hourly cap stops a sender with the public key from spending the whole day's bytes in minutes with random replay ids. Segments of a known replay do not count against it, so replays that already started can finish. | 2026-11-23 |
 | D11 | Replay-only envelopes use their own app and IP token buckets (`OWLEE_REPLAY_RATE_APP_PER_MIN`, default 1200, and `OWLEE_REPLAY_RATE_IP_PER_MIN`, default 120). One session sends about 12 envelopes a minute, so the error buckets (120 and 60 a minute) would refuse errors after about 10 sessions. The IP check before the body cannot know the category, so a replay-only envelope gives back its error IP token after the parse. | 2026-11-23 |
 | D12 | The outcome is decided for each item. A replay refusal drops the replay items, adds the `replay` category to `X-Sentry-Rate-Limits`, and never changes the status of the event item. The SDK reads that header on every response. | 2026-11-23 |
+| D13 | Replays are a view of their own in the Errors section, not a card on the error app page. A replay is data to look at, like an issue, and the app page holds the app's settings. The view lists all apps, as the issue feed does, so the list route reads the workspace with the project, app, and token limit filters of `/error-issues`. The replay page keeps the app id in its path, because a replay id is unique only in its app. | 2026-12-03 |
 
 ## 14. Build notes
 

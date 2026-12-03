@@ -3,6 +3,8 @@ export type RrwebEvent = { type: number; timestamp: number; data?: unknown };
 
 export type ReplaySummary = {
   id: string;
+  appId: string;
+  appName: string;
   replayType: "session" | "buffer";
   /** False when the segment with the full page snapshot was not stored, so nothing can be played. */
   hasStart: boolean;
@@ -100,7 +102,7 @@ export function replayTimeline(events: RrwebEvent[], errors: ReplayError[]): Tim
 
 /** The replay page for an event, opened 5 seconds before the error. */
 export function watchReplayPath(appId: string, replay: { id: string; startedMs: number | null }, eventTimestamp: string) {
-  const path = `/errors/apps/${appId}/replays/${replay.id}`;
+  const path = `/errors/replays/${appId}/${replay.id}`;
   const errorMs = Date.parse(eventTimestamp);
   if (replay.startedMs == null || Number.isNaN(errorMs)) return path;
   return `${path}?t=${Math.max(0, errorMs - replay.startedMs - 5000)}`;

@@ -14,7 +14,7 @@ import { type GuideCode, guideFor, isPlatformId, type PlatformGuide, type Platfo
 import { formatBytes } from "@/lib/replay";
 import { cn, fullTime, intakeSummary, timeAgo } from "@/lib/utils";
 import { useListScope, useProjectChoice } from "@/lib/workspace";
-import { ReplaySettingsCard, ReplaysCard } from "@/pages/replays";
+import { ReplaySettingsCard } from "@/pages/replays";
 
 export function ErrorAppsPage() {
   const canEdit = useCanEdit();
@@ -268,7 +268,6 @@ export function ErrorAppDetailPage() {
           </p>
         </LayerCard>
       )}
-      <ReplaysCard app={data} />
       <SetupGuide app={data} open={!receiving || showGuide} onToggle={receiving ? () => setShowGuide((value) => !value) : undefined} />
       <SourceMapsCard app={data} />
       <DsnCard dsn={data.dsn} />

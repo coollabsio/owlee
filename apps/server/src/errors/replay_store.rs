@@ -7,7 +7,7 @@ use owlee_platform::{AppKey, Database, Id};
 use serde::Serialize;
 use sqlx::Row;
 
-use super::store::hash_user_key;
+use super::store::{Visible, hash_user_key};
 use crate::error::AppError;
 use crate::paging::{Cursor, Key, Paged, Paging};
 
@@ -248,6 +248,8 @@ fn user_hashes(app_key: &AppKey, segment: &ReplaySegment) -> Vec<String> {
 #[serde(rename_all = "camelCase")]
 pub struct ReplaySummary {
     pub id: String,
+    pub app_id: String,
+    pub app_name: String,
     pub replay_type: String,
     pub has_start: bool,
     pub started_ms: Option<i64>,
@@ -268,7 +270,12 @@ pub struct ReplaySummary {
     pub live: bool,
 }
 
-const SUMMARY_COLUMNS: &str = "r.replay_id, r.replay_type, r.has_start, r.started_ms, r.last_ms, \
+/// Replays with their app and its project, for workspace filters.
+const SUMMARY_SOURCE: &str = "replays r
+         JOIN error_apps a ON a.id = r.app_id
+         JOIN projects pr ON pr.id = a.project_id";
+
+const SUMMARY_COLUMNS: &str = "r.replay_id, a.id AS app_id, a.name AS app_name, r.replay_type, r.has_start, r.started_ms, r.last_ms, \
      r.received_ms, r.last_received_ms, r.segment_count, r.bytes, r.first_url, r.url_count, \
      r.release, r.environment, r.browser, r.os, r.user_label, \
      (SELECT CAST(COUNT(*) AS BIGINT) FROM events e WHERE e.app_id = r.app_id AND e.replay_id = r.replay_id) AS error_count";
@@ -280,6 +287,8 @@ fn summary(row: &sqlx::any::AnyRow, now_ms: i64) -> Result<ReplaySummary, AppErr
     let last_received_ms: i64 = row.try_get("last_received_ms")?;
     Ok(ReplaySummary {
         id: row.try_get("replay_id")?,
+        app_id: row.try_get("app_id")?,
+        app_name: row.try_get("app_name")?,
         replay_type: row.try_get("replay_type")?,
         has_start,
         started_ms,
@@ -303,6 +312,14 @@ fn summary(row: &sqlx::any::AnyRow, now_ms: i64) -> Result<ReplaySummary, AppErr
     })
 }
 
+/// Which replays a list reads: one workspace, narrowed by project, app, and the caller's visible apps.
+pub struct ReplayScope<'a> {
+    pub workspace_id: Id,
+    pub visible: &'a Visible,
+    pub project_id: String,
+    pub app_id: String,
+}
+
 #[derive(Default)]
 pub struct ReplayFilter {
     pub url: String,
@@ -314,33 +331,43 @@ pub struct ReplayFilter {
 /// Newest first by `(received_ms, replay_id)`.
 pub async fn list(
     db: &Database,
-    app_id: &str,
+    scope: &ReplayScope<'_>,
     filter: &ReplayFilter,
     paging: &Paging,
 ) -> Result<Paged<ReplaySummary>, AppError> {
     let after = paging.int_after()?;
     let (keyset, limit) = if after.is_some() {
         (
-            "AND (r.received_ms < $9 OR (r.received_ms = $9 AND r.replay_id < $10))",
-            "$11",
+            "AND (r.received_ms < $15 OR (r.received_ms = $15 AND r.replay_id < $16))",
+            "$17",
         )
     } else {
-        ("", "$9")
+        ("", "$15")
     };
     let url = filter.url.trim();
     let sql = format!(
-        "SELECT {SUMMARY_COLUMNS} FROM replays r
-         WHERE r.app_id = $1
-           AND ($2 = '' OR EXISTS (SELECT 1 FROM replay_urls u WHERE u.app_id = r.app_id
-                AND u.replay_id = r.replay_id AND lower(u.url) LIKE $3 ESCAPE '\\'))
-           AND ($4 = '' OR r.release = $5)
-           AND ($6 = '' OR r.environment = $7)
-           AND ($8 = 0 OR EXISTS (SELECT 1 FROM events e WHERE e.app_id = r.app_id AND e.replay_id = r.replay_id))
+        "SELECT {SUMMARY_COLUMNS} FROM {SUMMARY_SOURCE}
+         WHERE pr.workspace_id = $1
+           AND ($2 = '' OR a.project_id = $3)
+           AND ($4 = '' OR r.app_id = $5)
+           AND ($6 = '' OR $7 LIKE ('%,' || r.app_id || ',%'))
+           AND ($8 = '' OR EXISTS (SELECT 1 FROM replay_urls u WHERE u.app_id = r.app_id
+                AND u.replay_id = r.replay_id AND lower(u.url) LIKE $9 ESCAPE '\\'))
+           AND ($10 = '' OR r.release = $11)
+           AND ($12 = '' OR r.environment = $13)
+           AND ($14 = 0 OR EXISTS (SELECT 1 FROM events e WHERE e.app_id = r.app_id AND e.replay_id = r.replay_id))
            {keyset}
          ORDER BY r.received_ms DESC, r.replay_id DESC LIMIT {limit}"
     );
+    let [visible_flag, visible_apps] = scope.visible.binds();
     let mut query = sqlx::query(&sql)
-        .bind(app_id)
+        .bind(scope.workspace_id.to_string())
+        .bind(&scope.project_id)
+        .bind(&scope.project_id)
+        .bind(&scope.app_id)
+        .bind(&scope.app_id)
+        .bind(visible_flag)
+        .bind(visible_apps)
         .bind(url)
         .bind(like_pattern(url))
         .bind(&filter.release)
@@ -379,7 +406,7 @@ pub async fn summary_of(
     replay_id: &str,
 ) -> Result<ReplaySummary, AppError> {
     let row = sqlx::query(&format!(
-        "SELECT {SUMMARY_COLUMNS} FROM replays r WHERE r.app_id = $1 AND r.replay_id = $2"
+        "SELECT {SUMMARY_COLUMNS} FROM {SUMMARY_SOURCE} WHERE r.app_id = $1 AND r.replay_id = $2"
     ))
     .bind(app_id)
     .bind(replay_id)
