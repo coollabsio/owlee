@@ -73,7 +73,7 @@ export type TimelineItem = {
 
 const CUSTOM_EVENT = 5;
 
-type BreadcrumbPayload = { timestamp?: number; category?: string; message?: string; data?: { to?: string; url?: string } };
+type BreadcrumbPayload = { timestamp?: number; category?: string; message?: string };
 type SpanPayload = { op?: string; description?: string; startTimestamp?: number };
 
 /** Breadcrumbs and navigations from the SDK's custom rrweb events, plus the linked errors, by time. */
@@ -84,12 +84,10 @@ export function replayTimeline(events: RrwebEvent[], errors: ReplayError[]): Tim
     const data = event.data as { tag?: string; payload?: unknown } | undefined;
     if (data?.tag === "breadcrumb") {
       const crumb = (data.payload ?? {}) as BreadcrumbPayload;
+      // The replay SDK records each history change as a navigation.push span too, with the full URL.
+      if (crumb.category === "navigation") continue;
       const atMs = typeof crumb.timestamp === "number" ? crumb.timestamp * 1000 : event.timestamp;
-      if (crumb.category === "navigation") {
-        items.push({ kind: "navigation", atMs, label: crumb.data?.to ?? crumb.message ?? "Navigation", detail: null });
-      } else {
-        items.push({ kind: "breadcrumb", atMs, label: crumb.category ?? "Breadcrumb", detail: crumb.message ?? null });
-      }
+      items.push({ kind: "breadcrumb", atMs, label: crumb.category ?? "Breadcrumb", detail: crumb.message ?? null });
     } else if (data?.tag === "performanceSpan") {
       const span = (data.payload ?? {}) as SpanPayload;
       if (!span.op?.startsWith("navigation.") || !span.description) continue;

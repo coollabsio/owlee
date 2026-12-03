@@ -35,10 +35,19 @@ test("the timeline reads SDK breadcrumbs, navigations, and errors in time order"
   ];
   const error = { eventId: "e1", issueId: "i1", title: "TypeError: x is undefined", timestampMs: 3_000 };
   expect(replayTimeline(events, [error])).toEqual([
-    { kind: "navigation", atMs: 1_250, label: "/cart", detail: null },
     { kind: "breadcrumb", atMs: 2_000, label: "ui.click", detail: "button#save" },
     { kind: "error", atMs: 3_000, label: "TypeError: x is undefined", detail: null, error },
     { kind: "navigation", atMs: 4_000, label: "/checkout", detail: null },
+  ]);
+});
+
+test("one history change shows once: the SDK records it as a navigation breadcrumb and a navigation.push span", () => {
+  const events = [
+    { type: 5, timestamp: 1_000, data: { tag: "breadcrumb", payload: { timestamp: 4.5, category: "navigation", data: { from: "/", to: "/second-page" } } } },
+    { type: 5, timestamp: 1_100, data: { tag: "performanceSpan", payload: { op: "navigation.push", description: "https://shop.example.com/second-page", startTimestamp: 4.502 } } },
+  ];
+  expect(replayTimeline(events, [])).toEqual([
+    { kind: "navigation", atMs: 4_502, label: "https://shop.example.com/second-page", detail: null },
   ]);
 });
 
