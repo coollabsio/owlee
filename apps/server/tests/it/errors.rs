@@ -1255,3 +1255,113 @@ async fn postgres_ingest_groups_events() {
     let state = boot(fast_ingest(config)).await.expect("postgres boot");
     exercise(router(state.clone()), state).await;
 }
+
+async fn store_status(app: &Router, app_id: &str, key: &str) -> StatusCode {
+    let mut event = sample();
+    event["event_id"] = json!(hex_id());
+    let auth = format!("Sentry sentry_key={key}, sentry_version=7");
+    let (status, _, _) = call(
+        app,
+        "POST",
+        &format!("/api/{app_id}/store/"),
+        event.to_string().into_bytes(),
+        None,
+        &[
+            ("content-type", "application/json"),
+            ("x-sentry-auth", &auth),
+        ],
+    )
+    .await;
+    status
+}
+
+#[tokio::test]
+async fn a_token_renames_an_app_and_rotates_its_dsn_key() {
+    let (app, state) = app().await;
+    let editor = editor_session(&state).await.unwrap();
+    let shop = create_app(&app, &editor, "Shop").await;
+    let hidden = create_app(&app, &editor, "Hidden").await;
+    let shop_id = shop["id"].as_str().unwrap();
+    let hidden_id = hidden["id"].as_str().unwrap();
+    let old_key = shop["publicKey"].as_str().unwrap();
+    let (status, created, _) = call(
+        &app,
+        "POST",
+        "/api/api-tokens",
+        json_body(json!({
+            "name": "CI",
+            "scopes": ["errors:read", "errors:write"],
+            "expires_in_days": null,
+            "resources": { "projects": [], "error_apps": [shop_id] },
+        })),
+        Some(&editor),
+        JSON,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let auth = format!("Bearer {}", created["token"].as_str().unwrap());
+    let token: &[(&str, &str)] = &[
+        ("content-type", "application/json"),
+        ("authorization", &auth),
+    ];
+    let rename = || json_body(json!({ "name": "Storefront", "platform": "node" }));
+
+    let (status, renamed, _) = call(
+        &app,
+        "PUT",
+        &format!("/api/error-apps/{shop_id}"),
+        rename(),
+        None,
+        token,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{renamed}");
+    assert_eq!(renamed["name"], "Storefront");
+    assert_eq!(renamed["platform"], "node");
+    assert_eq!(renamed["slug"], shop["slug"]);
+    for (method, uri, body) in [
+        ("PUT", format!("/api/error-apps/{hidden_id}"), rename()),
+        (
+            "POST",
+            format!("/api/error-apps/{hidden_id}/rotate-key"),
+            Vec::new(),
+        ),
+    ] {
+        let (status, body, _) = call(&app, method, &uri, body, None, token).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{uri}: {body}");
+    }
+
+    assert_eq!(store_status(&app, shop_id, old_key).await, StatusCode::OK);
+    let (status, rotated, _) = call(
+        &app,
+        "POST",
+        &format!("/api/error-apps/{shop_id}/rotate-key"),
+        Vec::new(),
+        None,
+        token,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{rotated}");
+    let new_key = rotated["publicKey"].as_str().unwrap();
+    assert_ne!(new_key, old_key);
+    assert!(
+        rotated["dsn"].as_str().unwrap().contains(new_key),
+        "{rotated}"
+    );
+    assert_eq!(
+        store_status(&app, shop_id, old_key).await,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(store_status(&app, shop_id, new_key).await, StatusCode::OK);
+
+    let (status, audit, _) = call(&app, "GET", "/api/audit", Vec::new(), Some(&editor), &[]).await;
+    assert_eq!(status, StatusCode::OK, "{audit}");
+    let actions: Vec<&str> = audit["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["action"].as_str().unwrap())
+        .filter(|action| action.starts_with("error_app."))
+        .collect();
+    assert_eq!(actions, ["error_app.key_rotated", "error_app.updated"]);
+}

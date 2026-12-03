@@ -19,7 +19,9 @@ use sqlx::Row;
 
 use crate::limit::TokenBucket;
 
-pub use routes::{api_routes, fallback, ingest_routes, public_routes};
+pub use routes::{
+    api_routes, domain_routes, fallback, ingest_routes, public_api_routes, public_routes,
+};
 pub use seed::seed_demo;
 
 /// Per-client buckets for the routes that need no sign-in.

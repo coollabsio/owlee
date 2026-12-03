@@ -1,7 +1,7 @@
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use owlee_errors::normalize_event;
-use owlee_platform::Id;
+use owlee_platform::{Id, TimestampMillis};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -10,7 +10,7 @@ use super::store::{self, App, EventSummary, IssueRow, Visible};
 use crate::error::AppError;
 use crate::paging::PageParams;
 use crate::state::AppState;
-use crate::workspaces::{Member, ProjectFilter, require_project};
+use crate::workspaces::{Member, ProjectFilter, audit};
 
 /// The apps this request may see. Resolve it once per request.
 pub(super) async fn visible(state: &AppState, member: &Member) -> Result<Visible, AppError> {
@@ -93,7 +93,7 @@ pub async fn list_apps(
     member: Member,
     Query(filter): Query<ProjectFilter>,
 ) -> Result<Json<Vec<AppView>>, AppError> {
-    let project = filter.resolve(&state.db, member.workspace_id).await?;
+    let project = filter.requested(&state.db, member.workspace_id).await?;
     let visible = visible(&state, &member).await?;
     let apps = store::list_apps(&state.db, member.workspace_id, project).await?;
     let mut views = Vec::with_capacity(apps.len());
@@ -109,12 +109,9 @@ pub async fn create_app(
     Json(body): Json<NewApp>,
 ) -> Result<Json<AppView>, AppError> {
     member.require_editor()?;
-    require_project(&state.db, member.workspace_id, body.project_id).await?;
-    if let Some(limit) = &member.limit {
-        if !limit.projects.contains(&body.project_id) {
-            return Err(AppError::ResourceNotAllowed);
-        }
-    }
+    member
+        .require_project_for_create(&state.db, body.project_id)
+        .await?;
     let app = store::create_app(&state.db, body.project_id, &body.name, &body.platform).await?;
     Ok(Json(app_view(&state, app).await?))
 }
@@ -219,6 +216,61 @@ fn parse_domains(raw: &[String]) -> Result<Vec<String>, AppError> {
         ));
     }
     Ok(domains)
+}
+
+#[derive(Deserialize)]
+pub struct AppUpdate {
+    pub name: String,
+    pub platform: Option<String>,
+}
+
+pub async fn update_app(
+    State(state): State<AppState>,
+    member: Member,
+    Path(id): Path<String>,
+    Json(body): Json<AppUpdate>,
+) -> Result<Json<AppView>, AppError> {
+    member.require_editor()?;
+    require_visible_app(&state, &member, &id).await?;
+    let app = store::update_app(
+        &state.db,
+        member.workspace_id,
+        &id,
+        &body.name,
+        body.platform.as_deref(),
+    )
+    .await?;
+    audit(
+        &state.db,
+        &member,
+        "error_app.updated",
+        "error_app",
+        Some(&app.id),
+        TimestampMillis::now(),
+    )
+    .await;
+    Ok(Json(app_view(&state, app).await?))
+}
+
+/// A new DSN key. The old DSN is rejected from the next request on.
+pub async fn rotate_app_key(
+    State(state): State<AppState>,
+    member: Member,
+    Path(id): Path<String>,
+) -> Result<Json<AppView>, AppError> {
+    member.require_editor()?;
+    require_visible_app(&state, &member, &id).await?;
+    let app = store::rotate_public_key(&state.db, member.workspace_id, &id).await?;
+    audit(
+        &state.db,
+        &member,
+        "error_app.key_rotated",
+        "error_app",
+        Some(&app.id),
+        TimestampMillis::now(),
+    )
+    .await;
+    Ok(Json(app_view(&state, app).await?))
 }
 
 pub async fn delete_app(
@@ -349,7 +401,7 @@ pub async fn list_issues(
 ) -> Result<Json<IssueFeed>, AppError> {
     let paging = page.parse(ISSUE_PAGE)?;
     let project_id = project
-        .resolve(&state.db, member.workspace_id)
+        .requested(&state.db, member.workspace_id)
         .await?
         .map(|id| id.to_string())
         .unwrap_or_default();
@@ -615,7 +667,7 @@ pub async fn get_event(
 }
 
 /// The normalized event with `replay`, the linked replay when it exists in the same app, else
-/// null, and `traceSpans`, whether a source of the workspace has spans of the event's trace.
+/// null, and `traceSpans`, whether a source the member sees has spans of the event's trace.
 async fn event_with_replay(
     state: &AppState,
     member: &Member,
@@ -635,7 +687,13 @@ async fn event_with_replay(
         object.insert("replay".to_owned(), replay.unwrap_or(Value::Null));
         let trace_spans = match trace_id {
             Some(trace_id) => {
-                crate::telemetry::trace_has_spans(&state.db, member.workspace_id, trace_id).await?
+                crate::telemetry::trace_has_spans(
+                    &state.db,
+                    member.workspace_id,
+                    &member.visible_projects(),
+                    trace_id,
+                )
+                .await?
             }
             None => false,
         };
@@ -663,6 +721,7 @@ pub async fn export_user_events(
     member: Member,
     Query(query): Query<PrivacyQuery>,
 ) -> Result<Json<Value>, AppError> {
+    member.require_unlimited()?;
     member.require_editor()?;
     let key = privacy_key(&state, &query)?;
     let events = store::events_for_user(&state.db, member.workspace_id, &key).await?;
@@ -678,6 +737,7 @@ pub async fn delete_user_events(
     member: Member,
     Query(query): Query<PrivacyQuery>,
 ) -> Result<Json<Value>, AppError> {
+    member.require_unlimited()?;
     member.require_editor()?;
     let key = privacy_key(&state, &query)?;
     let deleted = store::delete_events_for_user(&state.db, member.workspace_id, &key).await?;

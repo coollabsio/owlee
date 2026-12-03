@@ -11,6 +11,8 @@ use owlee_platform::{AppKey, Database, Id, ParseIdError, TimestampMillis};
 use serde::de::DeserializeOwned;
 use sqlx::{Any, Row, Transaction};
 
+use crate::workspaces::Projects;
+
 const MONITOR_COLUMNS: &str = "\
 m.id, m.project_id, m.name, m.description, m.job_type, m.url, m.method, m.headers_json, m.body, \
 m.timeout_ms, m.interval_seconds, m.degraded_after_ms, m.expected_status, m.assertions_json, \
@@ -18,26 +20,21 @@ m.follow_redirects, m.failure_threshold, m.active, m.state, m.consecutive_failur
 m.next_check_at, m.created_at, m.updated_at, m.agent_id, m.check_type, m.state_changed_at, \
 m.agent_lost_at";
 
-/// `column` names a project inside the workspace bound at `$n`, and the project
-/// bound at `$n + 1` when `project` is set. Bind them with `bind_scope`.
-fn in_scope(column: &str, n: usize, project: Option<Id>) -> String {
-    let mut sql = format!("{column} IN (SELECT id FROM projects WHERE workspace_id = ${n})");
-    if project.is_some() {
-        sql.push_str(&format!(" AND {column} = ${}", n + 1));
-    }
-    sql
+/// `column` names a project inside the workspace bound at `$n`, and one of
+/// `projects` bound from `$n + 1`. Bind them with `bind_scope`.
+fn in_scope(column: &str, n: usize, projects: &Projects) -> String {
+    format!(
+        "{column} IN (SELECT id FROM projects WHERE workspace_id = ${n}){}",
+        projects.sql(column, n + 1)
+    )
 }
 
 fn bind_scope<'q>(
     query: sqlx::query::Query<'q, Any, sqlx::any::AnyArguments<'q>>,
     workspace_id: Id,
-    project: Option<Id>,
+    projects: &Projects,
 ) -> sqlx::query::Query<'q, Any, sqlx::any::AnyArguments<'q>> {
-    let query = query.bind(workspace_id.to_string());
-    match project {
-        Some(project_id) => query.bind(project_id.to_string()),
-        None => query,
-    }
+    projects.bind(query.bind(workspace_id.to_string()))
 }
 
 #[derive(Clone, Debug)]
@@ -660,13 +657,13 @@ pub async fn consume_email_token(
 pub async fn list_monitors(
     db: &Database,
     workspace_id: Id,
-    project: Option<Id>,
+    projects: &Projects,
 ) -> Result<Vec<Monitor>, sqlx::Error> {
     let sql = format!(
         "SELECT {MONITOR_COLUMNS} FROM monitors m WHERE {} ORDER BY lower(m.name), m.id",
-        in_scope("m.project_id", 1, project)
+        in_scope("m.project_id", 1, projects)
     );
-    let rows = bind_scope(sqlx::query(&sql), workspace_id, project)
+    let rows = bind_scope(sqlx::query(&sql), workspace_id, projects)
         .fetch_all(db.pool())
         .await?;
     rows.iter().map(map_monitor).collect()
@@ -690,7 +687,7 @@ pub async fn workspace_monitor(
 ) -> Result<Option<Monitor>, sqlx::Error> {
     let sql = format!(
         "SELECT {MONITOR_COLUMNS} FROM monitors m WHERE m.id = $1 AND {}",
-        in_scope("m.project_id", 2, None)
+        in_scope("m.project_id", 2, &Projects::All)
     );
     let row = sqlx::query(&sql)
         .bind(id.to_string())
@@ -797,7 +794,7 @@ pub async fn set_active(
 pub async fn delete_monitor(db: &Database, workspace_id: Id, id: Id) -> Result<bool, sqlx::Error> {
     let sql = format!(
         "DELETE FROM monitors WHERE id = $1 AND {}",
-        in_scope("project_id", 2, None)
+        in_scope("project_id", 2, &Projects::All)
     );
     let result = sqlx::query(&sql)
         .bind(id.to_string())
@@ -849,13 +846,13 @@ a.id, a.project_id, a.name, a.last_seen_at, a.created_at, \
 pub async fn list_agents(
     db: &Database,
     workspace_id: Id,
-    project: Option<Id>,
+    projects: &Projects,
 ) -> Result<Vec<Agent>, sqlx::Error> {
     let sql = format!(
         "SELECT {AGENT_COLUMNS} FROM agents a WHERE {} ORDER BY lower(a.name), a.id",
-        in_scope("a.project_id", 1, project)
+        in_scope("a.project_id", 1, projects)
     );
-    let rows = bind_scope(sqlx::query(&sql), workspace_id, project)
+    let rows = bind_scope(sqlx::query(&sql), workspace_id, projects)
         .fetch_all(db.pool())
         .await?;
     rows.iter().map(map_agent).collect()
@@ -868,7 +865,7 @@ pub async fn workspace_agent(
 ) -> Result<Option<Agent>, sqlx::Error> {
     let sql = format!(
         "SELECT {AGENT_COLUMNS} FROM agents a WHERE a.id = $1 AND {}",
-        in_scope("a.project_id", 2, None)
+        in_scope("a.project_id", 2, &Projects::All)
     );
     let row = sqlx::query(&sql)
         .bind(id.to_string())
@@ -1403,13 +1400,13 @@ const PAGE_COLUMNS: &str =
 pub async fn list_pages(
     db: &Database,
     workspace_id: Id,
-    project: Option<Id>,
+    projects: &Projects,
 ) -> Result<Vec<Page>, sqlx::Error> {
     let sql = format!(
         "SELECT {PAGE_COLUMNS} FROM status_pages WHERE {} ORDER BY lower(title)",
-        in_scope("project_id", 1, project)
+        in_scope("project_id", 1, projects)
     );
-    let rows = bind_scope(sqlx::query(&sql), workspace_id, project)
+    let rows = bind_scope(sqlx::query(&sql), workspace_id, projects)
         .fetch_all(db.pool())
         .await?;
     rows.iter().map(map_page).collect()
@@ -1422,7 +1419,7 @@ pub async fn workspace_page(
 ) -> Result<Option<Page>, sqlx::Error> {
     let sql = format!(
         "SELECT {PAGE_COLUMNS} FROM status_pages WHERE id = $1 AND {}",
-        in_scope("project_id", 2, None)
+        in_scope("project_id", 2, &Projects::All)
     );
     let row = sqlx::query(&sql)
         .bind(id.to_string())
@@ -1432,65 +1429,76 @@ pub async fn workspace_page(
     row.as_ref().map(map_page).transpose()
 }
 
-/// Status pages in the workspace that show this monitor as a component.
+/// Status pages in `projects` that show this monitor as a component. A page
+/// can sit in another project than the monitor.
 pub async fn pages_for_monitor(
     db: &Database,
     workspace_id: Id,
+    projects: &Projects,
     monitor_id: Id,
 ) -> Result<Vec<Page>, sqlx::Error> {
     let sql = format!(
         "SELECT {PAGE_COLUMNS} FROM status_pages \
          WHERE id IN (SELECT page_id FROM page_components WHERE monitor_id = $1) AND {} \
          ORDER BY lower(title)",
-        in_scope("project_id", 2, None)
+        in_scope("project_id", 2, projects)
     );
-    let rows = sqlx::query(&sql)
-        .bind(monitor_id.to_string())
-        .bind(workspace_id.to_string())
-        .fetch_all(db.pool())
-        .await?;
+    let rows = bind_scope(
+        sqlx::query(&sql).bind(monitor_id.to_string()),
+        workspace_id,
+        projects,
+    )
+    .fetch_all(db.pool())
+    .await?;
     rows.iter().map(map_page).collect()
 }
 
-/// The newest unresolved incident linked to this monitor, auto or manual.
+/// The newest unresolved incident in `projects` linked to this monitor, auto or manual.
 pub async fn open_incident_for_monitor(
     db: &Database,
     workspace_id: Id,
+    projects: &Projects,
     monitor_id: Id,
 ) -> Result<Option<Id>, sqlx::Error> {
     let sql = format!(
         "SELECT id FROM incidents WHERE monitor_id = $1 AND status != 'resolved' AND {} \
          ORDER BY started_at DESC LIMIT 1",
-        in_scope("project_id", 2, None)
+        in_scope("project_id", 2, projects)
     );
-    let row = sqlx::query(&sql)
-        .bind(monitor_id.to_string())
-        .bind(workspace_id.to_string())
-        .fetch_optional(db.pool())
-        .await?;
+    let row = bind_scope(
+        sqlx::query(&sql).bind(monitor_id.to_string()),
+        workspace_id,
+        projects,
+    )
+    .fetch_optional(db.pool())
+    .await?;
     row.map(|row| parse_id(&row, "id")).transpose()
 }
 
-/// The newest incidents linked to this monitor, auto or manual.
+/// The newest incidents in `projects` linked to this monitor, auto or manual.
 pub async fn incidents_for_monitor(
     db: &Database,
     workspace_id: Id,
+    projects: &Projects,
     monitor_id: Id,
     limit: i64,
 ) -> Result<Vec<Incident>, sqlx::Error> {
     let sql = format!(
-        "{} ORDER BY started_at DESC, id LIMIT $3",
+        "{} ORDER BY started_at DESC, id LIMIT ${}",
         incident_select(&format!(
             "monitor_id = $1 AND {}",
-            in_scope("project_id", 2, None)
-        ))
+            in_scope("project_id", 2, projects)
+        )),
+        3 + projects.params()
     );
-    let rows = sqlx::query(&sql)
-        .bind(monitor_id.to_string())
-        .bind(workspace_id.to_string())
-        .bind(limit)
-        .fetch_all(db.pool())
-        .await?;
+    let rows = bind_scope(
+        sqlx::query(&sql).bind(monitor_id.to_string()),
+        workspace_id,
+        projects,
+    )
+    .bind(limit)
+    .fetch_all(db.pool())
+    .await?;
     rows.iter().map(map_incident).collect()
 }
 
@@ -1544,7 +1552,7 @@ pub async fn update_page(db: &Database, page: &Page) -> Result<(), sqlx::Error> 
 pub async fn delete_page(db: &Database, workspace_id: Id, id: Id) -> Result<bool, sqlx::Error> {
     let sql = format!(
         "DELETE FROM status_pages WHERE id = $1 AND {}",
-        in_scope("project_id", 2, None)
+        in_scope("project_id", 2, &Projects::All)
     );
     let result = sqlx::query(&sql)
         .bind(id.to_string())
@@ -1615,7 +1623,7 @@ pub enum IncidentStatusFilter {
 
 #[derive(Debug, Default)]
 pub struct IncidentFilter {
-    pub project: Option<Id>,
+    pub projects: Projects,
     pub status: IncidentStatusFilter,
     pub impact: Option<IncidentImpact>,
     /// Matched against the title, case-insensitively.
@@ -1631,8 +1639,8 @@ pub async fn list_incidents(
     after: Option<(i64, &str)>,
     limit: i64,
 ) -> Result<Vec<Incident>, sqlx::Error> {
-    let mut clauses = vec![in_scope("project_id", 1, filter.project)];
-    let mut next = if filter.project.is_some() { 3 } else { 2 };
+    let mut clauses = vec![in_scope("project_id", 1, &filter.projects)];
+    let mut next = 2 + filter.projects.params();
     let mut param = || {
         next += 1;
         next - 1
@@ -1663,7 +1671,7 @@ pub async fn list_incidents(
         incident_select(&clauses.join(" AND ")),
         param()
     );
-    let mut query = bind_scope(sqlx::query(&sql), workspace_id, filter.project);
+    let mut query = bind_scope(sqlx::query(&sql), workspace_id, &filter.projects);
     if let Some(status) = status {
         query = query.bind(status.as_str());
     }
@@ -1704,7 +1712,10 @@ pub async fn workspace_incident(
     workspace_id: Id,
     id: Id,
 ) -> Result<Option<Incident>, sqlx::Error> {
-    let sql = incident_select(&format!("id = $1 AND {}", in_scope("project_id", 2, None)));
+    let sql = incident_select(&format!(
+        "id = $1 AND {}",
+        in_scope("project_id", 2, &Projects::All)
+    ));
     let row = sqlx::query(&sql)
         .bind(id.to_string())
         .bind(workspace_id.to_string())
@@ -1723,7 +1734,7 @@ pub async fn edit_incident(
 ) -> Result<bool, sqlx::Error> {
     let sql = format!(
         "UPDATE incidents SET title = $1, impact = $2, updated_at = $3 WHERE id = $4 AND {}",
-        in_scope("project_id", 5, None)
+        in_scope("project_id", 5, &Projects::All)
     );
     let result = sqlx::query(&sql)
         .bind(title)
@@ -1767,7 +1778,7 @@ pub async fn edit_update(
 pub async fn delete_incident(db: &Database, workspace_id: Id, id: Id) -> Result<bool, sqlx::Error> {
     let sql = format!(
         "DELETE FROM incidents WHERE id = $1 AND {}",
-        in_scope("project_id", 2, None)
+        in_scope("project_id", 2, &Projects::All)
     );
     let result = sqlx::query(&sql)
         .bind(id.to_string())
@@ -1920,14 +1931,14 @@ pub async fn apply_incident_status(
 pub async fn list_maintenances(
     db: &Database,
     workspace_id: Id,
-    project: Option<Id>,
+    projects: &Projects,
 ) -> Result<Vec<Maintenance>, sqlx::Error> {
     let sql = format!(
         "SELECT id, project_id, page_id, title, message, starts_at, ends_at, created_at FROM maintenances \
          WHERE {} ORDER BY starts_at DESC",
-        in_scope("project_id", 1, project)
+        in_scope("project_id", 1, projects)
     );
-    let rows = bind_scope(sqlx::query(&sql), workspace_id, project)
+    let rows = bind_scope(sqlx::query(&sql), workspace_id, projects)
         .fetch_all(db.pool())
         .await?;
     let mut maintenances = Vec::new();
@@ -1995,7 +2006,7 @@ pub async fn workspace_maintenance(
     let sql = format!(
         "SELECT id, project_id, page_id, title, message, starts_at, ends_at, created_at FROM maintenances \
          WHERE id = $1 AND {}",
-        in_scope("project_id", 2, None)
+        in_scope("project_id", 2, &Projects::All)
     );
     let row = sqlx::query(&sql)
         .bind(id.to_string())
@@ -2051,7 +2062,7 @@ pub async fn delete_maintenance(
 ) -> Result<bool, sqlx::Error> {
     let sql = format!(
         "DELETE FROM maintenances WHERE id = $1 AND {}",
-        in_scope("project_id", 2, None)
+        in_scope("project_id", 2, &Projects::All)
     );
     let result = sqlx::query(&sql)
         .bind(id.to_string())
@@ -2695,4 +2706,66 @@ fn parse_json<T: DeserializeOwned + Default>(value: &str) -> T {
 
 fn corrupt(message: String) -> sqlx::Error {
     sqlx::Error::Protocol(message)
+}
+
+#[derive(serde::Serialize)]
+pub struct AuditEvent {
+    pub id: Id,
+    /// `None` when the actor's account is gone.
+    pub actor: Option<AuditActor>,
+    pub action: String,
+    pub resource_type: String,
+    pub resource_id: Option<String>,
+    pub occurred_at: TimestampMillis,
+}
+
+#[derive(serde::Serialize)]
+pub struct AuditActor {
+    pub id: Id,
+    pub email: String,
+    pub display_name: String,
+}
+
+/// A workspace's audit events, newest first, after `(occurred_at, id)` of the previous page.
+pub async fn audit_page(
+    db: &Database,
+    workspace_id: Id,
+    after: Option<(i64, &str)>,
+    fetch: i64,
+) -> Result<Vec<AuditEvent>, sqlx::Error> {
+    let (before_at, before_id) = after.unwrap_or((i64::MAX, ""));
+    let rows = sqlx::query(
+        "SELECT a.id, a.action, a.resource_type, a.resource_id, a.occurred_at, \
+                u.id AS actor_id, u.email, u.display_name FROM audit_events a \
+         LEFT JOIN users u ON u.id = a.actor_id \
+         WHERE a.workspace_id = $1 \
+           AND (a.occurred_at < $2 OR (a.occurred_at = $2 AND a.id < $3)) \
+         ORDER BY a.occurred_at DESC, a.id DESC LIMIT $4",
+    )
+    .bind(workspace_id.to_string())
+    .bind(before_at)
+    .bind(before_id)
+    .bind(fetch)
+    .fetch_all(db.pool())
+    .await?;
+    rows.iter()
+        .map(|row| {
+            let actor = match optional_id(row, "actor_id")? {
+                Some(id) => Some(AuditActor {
+                    id,
+                    email: row.try_get("email")?,
+                    display_name: row.try_get("display_name")?,
+                }),
+                None => None,
+            };
+            Ok(AuditEvent {
+                id: parse_id(row, "id")?,
+                actor,
+                action: row.try_get("action")?,
+                resource_type: row.try_get("resource_type")?,
+                resource_id: row.try_get("resource_id")?,
+                occurred_at: millis(row, "occurred_at")?,
+            })
+        })
+        .collect()
 }

@@ -31,8 +31,11 @@ pub fn api_routes() -> Router<AppState> {
         .route("/error-apps", get(http::list_apps).post(http::create_app))
         .route(
             "/error-apps/{id}",
-            get(http::get_app).delete(http::delete_app),
+            get(http::get_app)
+                .put(http::update_app)
+                .delete(http::delete_app),
         )
+        .route("/error-apps/{id}/rotate-key", post(http::rotate_app_key))
         .route("/error-apps/{id}/quota", put(http::set_app_quota))
         .route("/error-apps/{id}/protection", put(http::set_app_protection))
         .route(
@@ -76,7 +79,7 @@ pub fn replay_recording_routes() -> Router<AppState> {
     )
 }
 
-/// Cookie only, unlike `api_routes`, so a token cannot export or erase a person's events.
+/// The `privacy` scope. A token with a resource limit gets 403: a lookup spans every app.
 pub fn privacy_routes() -> Router<AppState> {
     Router::new().route(
         "/privacy/errors",

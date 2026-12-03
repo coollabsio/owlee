@@ -12,7 +12,7 @@ use sqlx::any::AnyRow;
 use crate::error::AppError;
 use crate::intake::IntakeCounts;
 use crate::state::AppState;
-use crate::workspaces::{Member, ProjectFilter, require_project};
+use crate::workspaces::{Member, ProjectFilter, Projects};
 
 /// Telemetry tokens never start with `owl_`, the API token prefix.
 const TOKEN_PREFIX: &str = "otlp_";
@@ -58,33 +58,33 @@ fn source_from_row(row: &AnyRow) -> Result<Source, sqlx::Error> {
 pub(super) async fn list(
     db: &Database,
     workspace_id: Id,
-    project_id: Option<Id>,
+    projects: &Projects,
 ) -> Result<Vec<Source>, AppError> {
-    let project = project_id.map(|id| id.to_string()).unwrap_or_default();
-    let rows = sqlx::query(&format!(
+    let sql = format!(
         "SELECT {COLUMNS} FROM telemetry_sources s JOIN projects p ON p.id = s.project_id \
-         WHERE p.workspace_id = $1 AND ($2 = '' OR s.project_id = $2) AND s.deleted_at IS NULL \
-         ORDER BY s.created_at, s.id"
-    ))
-    .bind(workspace_id.to_string())
-    .bind(project)
-    .fetch_all(db.pool())
-    .await?;
+         WHERE p.workspace_id = $1{} AND s.deleted_at IS NULL \
+         ORDER BY s.created_at, s.id",
+        projects.sql("s.project_id", 2)
+    );
+    let query = sqlx::query(&sql).bind(workspace_id.to_string());
+    let rows = projects.bind(query).fetch_all(db.pool()).await?;
     Ok(rows.iter().map(source_from_row).collect::<Result<_, _>>()?)
 }
 
-/// 404 unless the source is live and in the workspace.
-async fn get(db: &Database, workspace_id: Id, id: &str) -> Result<Source, AppError> {
+/// 404 unless the source is live, in the workspace, and in a project the member can see.
+async fn get(db: &Database, member: &Member, id: &str) -> Result<Source, AppError> {
     let row = sqlx::query(&format!(
         "SELECT {COLUMNS} FROM telemetry_sources s JOIN projects p ON p.id = s.project_id \
          WHERE s.id = $1 AND p.workspace_id = $2 AND s.deleted_at IS NULL"
     ))
     .bind(id)
-    .bind(workspace_id.to_string())
+    .bind(member.workspace_id.to_string())
     .fetch_optional(db.pool())
     .await?
     .ok_or(AppError::NotFound)?;
-    Ok(source_from_row(&row)?)
+    let source = source_from_row(&row)?;
+    member.require_visible(source.project_id.parse().map_err(|_| AppError::NotFound)?)?;
+    Ok(source)
 }
 
 /// The live source a bearer token belongs to.
@@ -188,8 +188,8 @@ pub async fn list_sources(
     member: Member,
     Query(filter): Query<ProjectFilter>,
 ) -> Result<Json<Vec<SourceView>>, AppError> {
-    let project = filter.resolve(&state.db, member.workspace_id).await?;
-    let sources = list(&state.db, member.workspace_id, project).await?;
+    let projects = filter.resolve(&state.db, &member).await?;
+    let sources = list(&state.db, member.workspace_id, &projects).await?;
     Ok(Json(
         sources
             .into_iter()
@@ -210,7 +210,9 @@ pub async fn create_source(
     Json(body): Json<NewSource>,
 ) -> Result<Json<WithToken<SourceView>>, AppError> {
     member.require_editor()?;
-    require_project(&state.db, member.workspace_id, body.project_id).await?;
+    member
+        .require_project_for_create(&state.db, body.project_id)
+        .await?;
     let name = clean_name(&body.name)?;
     let project_id = body.project_id.to_string();
     require_free_name(&state.db, &project_id, &name, "").await?;
@@ -262,7 +264,7 @@ pub async fn update_source(
     Json(body): Json<SourcePatch>,
 ) -> Result<Json<SourceView>, AppError> {
     member.require_editor()?;
-    let mut source = get(&state.db, member.workspace_id, &id).await?;
+    let mut source = get(&state.db, &member, &id).await?;
     if let Some(Some(quota)) = body.daily_quota
         && !(1..=MAX_DAILY_QUOTA).contains(&quota)
     {
@@ -294,7 +296,7 @@ pub async fn delete_source(
     Path(id): Path<String>,
 ) -> Result<StatusCode, AppError> {
     member.require_editor()?;
-    let source = get(&state.db, member.workspace_id, &id).await?;
+    let source = get(&state.db, &member, &id).await?;
     sqlx::query(
         "UPDATE telemetry_sources SET deleted_at = $1 WHERE id = $2 AND deleted_at IS NULL",
     )
@@ -316,7 +318,7 @@ pub async fn rotate_token(
     Path(id): Path<String>,
 ) -> Result<Json<Rotated>, AppError> {
     member.require_editor()?;
-    let source = get(&state.db, member.workspace_id, &id).await?;
+    let source = get(&state.db, &member, &id).await?;
     let (token, hint) = new_token();
     sqlx::query("UPDATE telemetry_sources SET token_hash = $1, token_hint = $2 WHERE id = $3")
         .bind(hash_token(&token))

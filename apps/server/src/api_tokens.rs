@@ -5,6 +5,7 @@
 use std::collections::BTreeMap;
 
 use axum::extract::{Path, Request, State};
+use axum::http::request::Parts;
 use axum::http::{HeaderMap, Method, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
@@ -32,6 +33,28 @@ pub enum ApiProduct {
     Replays,
     /// Source map uploads from build tools, on the Sentry upload routes.
     Sourcemaps,
+    Projects,
+    /// Monitors, status pages, incidents, and maintenances.
+    Status,
+    /// Private agents. Create and rotate return the agent's secret.
+    Agents,
+    Notifications,
+    Insights,
+    /// Verified domains for analytics and short links.
+    Domains,
+    /// Logs, services, and traces.
+    Telemetry,
+    /// Telemetry sources.
+    Sources,
+    Workspace,
+    /// Members and invitations.
+    Members,
+    Audit,
+    Privacy,
+    /// Instance settings, accounts, and storage, outside any workspace. Only an
+    /// installation admin can grant it, and each route still checks the user's
+    /// own root or installation-admin standing.
+    Admin,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -50,8 +73,111 @@ impl Access {
             _ => Self::Write,
         }
     }
+
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Read => "read",
+            Self::Write => "write",
+            Self::Delete => "delete",
+        }
+    }
 }
 
+/// A product's scope slug and the accesses a token can be granted for it.
+pub struct ProductDef {
+    pub product: ApiProduct,
+    pub slug: &'static str,
+    pub accesses: &'static [Access],
+    /// Its routes answer 403 to a workspace member even for read.
+    pub editor_only: bool,
+    /// The accesses on workspace-wide data. A token with a resource limit gets
+    /// 403 `resource_not_allowed` for them.
+    pub workspace_wide: &'static [Access],
+    /// The accesses only the workspace owner can grant. Its routes answer 403
+    /// to anyone else.
+    pub owner_only: &'static [Access],
+}
+
+const R: &[Access] = &[Access::Read];
+const W: &[Access] = &[Access::Write];
+const RD: &[Access] = &[Access::Read, Access::Delete];
+const D: &[Access] = &[Access::Delete];
+const WD: &[Access] = &[Access::Write, Access::Delete];
+const RWD: &[Access] = &[Access::Read, Access::Write, Access::Delete];
+
+const fn def(product: ApiProduct, slug: &'static str, accesses: &'static [Access]) -> ProductDef {
+    ProductDef {
+        product,
+        slug,
+        accesses,
+        editor_only: false,
+        workspace_wide: &[],
+        owner_only: &[],
+    }
+}
+
+impl ProductDef {
+    const fn editor_only(self) -> Self {
+        Self {
+            editor_only: true,
+            ..self
+        }
+    }
+
+    const fn workspace_wide(self, accesses: &'static [Access]) -> Self {
+        Self {
+            workspace_wide: accesses,
+            ..self
+        }
+    }
+
+    const fn owner_only(self, accesses: &'static [Access]) -> Self {
+        Self {
+            owner_only: accesses,
+            ..self
+        }
+    }
+}
+
+/// The one source of scope names and of the scopes a token can hold, in canonical order.
+pub const PRODUCTS: &[ProductDef] = &[
+    def(ApiProduct::Errors, "errors", RWD),
+    def(ApiProduct::Replays, "replays", R),
+    def(ApiProduct::Sourcemaps, "sourcemaps", W),
+    def(ApiProduct::Projects, "projects", RWD),
+    def(ApiProduct::Status, "status", RWD),
+    def(ApiProduct::Agents, "agents", RWD),
+    def(ApiProduct::Notifications, "notifications", RWD)
+        .editor_only()
+        .workspace_wide(RWD),
+    def(ApiProduct::Insights, "insights", RWD),
+    def(ApiProduct::Domains, "domains", RWD).workspace_wide(RWD),
+    def(ApiProduct::Telemetry, "telemetry", R),
+    def(ApiProduct::Sources, "sources", RWD),
+    def(ApiProduct::Workspace, "workspace", RWD)
+        .workspace_wide(WD)
+        .owner_only(D),
+    def(ApiProduct::Members, "members", RWD).workspace_wide(RWD),
+    def(ApiProduct::Audit, "audit", R)
+        .editor_only()
+        .workspace_wide(R),
+    def(ApiProduct::Privacy, "privacy", RD)
+        .editor_only()
+        .workspace_wide(RD),
+    def(ApiProduct::Admin, "admin", RWD).workspace_wide(RWD),
+];
+
+impl ApiProduct {
+    fn def(self) -> &'static ProductDef {
+        PRODUCTS
+            .iter()
+            .find(|def| def.product == self)
+            .expect("every ApiProduct has a row in PRODUCTS")
+    }
+}
+
+/// `<product>:<access>`. A scope a product does not grant can still be named,
+/// as the one a request needed, but no token holds it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Scope {
     pub product: ApiProduct,
@@ -59,43 +185,56 @@ pub struct Scope {
 }
 
 impl Scope {
-    pub const ALL: [Self; 5] = [
-        Self::new(ApiProduct::Errors, Access::Read),
-        Self::new(ApiProduct::Errors, Access::Write),
-        Self::new(ApiProduct::Errors, Access::Delete),
-        Self::new(ApiProduct::Replays, Access::Read),
-        Self::new(ApiProduct::Sourcemaps, Access::Write),
-    ];
-
     #[must_use]
     pub const fn new(product: ApiProduct, access: Access) -> Self {
         Self { product, access }
     }
 
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match (self.product, self.access) {
-            (ApiProduct::Errors, Access::Read) => "errors:read",
-            (ApiProduct::Errors, Access::Write) => "errors:write",
-            (ApiProduct::Errors, Access::Delete) => "errors:delete",
-            (ApiProduct::Replays, Access::Read) => "replays:read",
-            (ApiProduct::Replays, Access::Write) => "replays:write",
-            (ApiProduct::Replays, Access::Delete) => "replays:delete",
-            (ApiProduct::Sourcemaps, Access::Read) => "sourcemaps:read",
-            (ApiProduct::Sourcemaps, Access::Write) => "sourcemaps:write",
-            (ApiProduct::Sourcemaps, Access::Delete) => "sourcemaps:delete",
-        }
+    /// Every scope a token can hold, in canonical order.
+    pub fn grantable() -> impl Iterator<Item = Self> {
+        PRODUCTS.iter().flat_map(|def| {
+            def.accesses
+                .iter()
+                .map(|&access| Self::new(def.product, access))
+        })
     }
 
+    /// A workspace member gets 403 for it, whatever the access.
+    fn editor_only(self) -> bool {
+        self.product.def().editor_only
+    }
+
+    /// Anyone but the workspace owner gets 403 for it.
+    fn owner_only(self) -> bool {
+        self.product.def().owner_only.contains(&self.access)
+    }
+
+    /// A token with a resource limit gets 403 for it.
+    fn workspace_wide(self) -> bool {
+        self.product.def().workspace_wide.contains(&self.access)
+    }
+
+    /// A grantable scope only.
     #[must_use]
     pub fn parse(text: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|scope| scope.as_str() == text)
+        Self::grantable().find(|scope| scope.to_string() == text)
+    }
+}
+
+impl std::fmt::Display for Scope {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "{}:{}",
+            self.product.def().slug,
+            self.access.as_str()
+        )
     }
 }
 
 impl Serialize for Scope {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(self.as_str())
+        serializer.collect_str(self)
     }
 }
 
@@ -109,10 +248,44 @@ pub struct ResourceLimit {
 }
 
 /// The routers a token can call, each tagged with the product its scopes name.
+/// A path can hold methods of two products, or token methods here and cookie
+/// methods in `routes::router`: axum merges the method routers of one path and
+/// keeps each method's layers. The cookie-only routes are sign-in, sessions and
+/// password, setup, the workspace list and create, invitation preview and
+/// acceptance, `/api-tokens`, `/dashboard`, and `/overview`. Public and ingest
+/// routes take no token.
 pub fn product_routes() -> Router<AppState> {
-    crate::errors::api_routes()
-        .route_layer(Extension(ApiProduct::Errors))
-        .merge(crate::errors::replay_recording_routes().route_layer(Extension(ApiProduct::Replays)))
+    let products = [
+        (ApiProduct::Errors, crate::errors::api_routes()),
+        (
+            ApiProduct::Replays,
+            crate::errors::replay_recording_routes(),
+        ),
+        (ApiProduct::Projects, crate::workspaces::project_routes()),
+        (ApiProduct::Status, crate::routes::status_routes()),
+        (ApiProduct::Agents, crate::routes::agent_routes()),
+        (
+            ApiProduct::Notifications,
+            crate::routes::notification_routes(),
+        ),
+        (ApiProduct::Insights, crate::insights::api_routes()),
+        (ApiProduct::Domains, crate::insights::domain_routes()),
+        (ApiProduct::Telemetry, crate::telemetry::data_routes()),
+        (ApiProduct::Sources, crate::telemetry::source_routes()),
+        (ApiProduct::Workspace, crate::workspaces::workspace_routes()),
+        (
+            ApiProduct::Members,
+            crate::workspaces::member_routes().merge(crate::invitations::member_routes()),
+        ),
+        (ApiProduct::Audit, crate::workspaces::audit_routes()),
+        (ApiProduct::Privacy, crate::errors::privacy_routes()),
+        (ApiProduct::Admin, crate::routes::admin_routes()),
+    ];
+    products
+        .into_iter()
+        .fold(Router::new(), |all, (product, routes)| {
+            all.merge(routes.route_layer(Extension(product)))
+        })
 }
 
 /// Cookie only. `deny_tokens` covers them, so a token cannot mint more tokens.
@@ -187,6 +360,26 @@ pub(crate) async fn authenticate(
         scopes: parse_scopes(&row)?,
         limit: parse_resources(&row)?,
     })
+}
+
+/// `authenticate`, then 403 unless the route is in `product_routes` and the
+/// token holds the scope its product and the request method name.
+pub(crate) async fn authorize(
+    parts: &Parts,
+    state: &AppState,
+    token: &str,
+) -> Result<TokenOwner, AppError> {
+    let owner = authenticate(state, token, TimestampMillis::now()).await?;
+    let product = parts
+        .extensions
+        .get::<ApiProduct>()
+        .copied()
+        .ok_or(AppError::TokenNotAllowed)?;
+    let needed = Scope::new(product, Access::for_method(&parts.method));
+    if !owner.scopes.contains(&needed) {
+        return Err(AppError::MissingScope(needed));
+    }
+    Ok(owner)
 }
 
 fn parse_scopes(row: &sqlx::any::AnyRow) -> Result<Vec<Scope>, sqlx::Error> {
@@ -338,7 +531,13 @@ async fn create(
         errors.insert("name".to_owned(), "Use 1 to 100 characters.".to_owned());
     }
     let parsed: Option<Vec<Scope>> = body.scopes.iter().map(|text| Scope::parse(text)).collect();
-    match parsed {
+    let wants_admin = parsed
+        .iter()
+        .flatten()
+        .any(|scope| scope.product == ApiProduct::Admin);
+    let refuse_admin =
+        wants_admin && !crate::routes::is_installation_admin(&state, &member.user).await?;
+    match &parsed {
         None => {
             errors.insert("scopes".to_owned(), "Choose known scopes only.".to_owned());
         }
@@ -346,11 +545,44 @@ async fn create(
             errors.insert("scopes".to_owned(), "Choose at least one scope.".to_owned());
         }
         Some(scopes)
-            if !member.is_editor() && scopes.iter().any(|scope| scope.access != Access::Read) =>
+            // Admin scopes follow the installation role, not the workspace role.
+            if !member.is_editor()
+                && scopes
+                    .iter()
+                    .any(|scope| scope.access != Access::Read && scope.product != ApiProduct::Admin) =>
         {
             errors.insert(
                 "scopes".to_owned(),
                 "A workspace member can choose read scopes only.".to_owned(),
+            );
+        }
+        Some(scopes) if !member.is_editor() && scopes.iter().any(|scope| scope.editor_only()) => {
+            errors.insert(
+                "scopes".to_owned(),
+                "Only a workspace owner or admin can choose notifications, audit, or privacy scopes."
+                    .to_owned(),
+            );
+        }
+        Some(scopes)
+            if member.role != Role::Owner && scopes.iter().any(|scope| scope.owner_only()) =>
+        {
+            errors.insert(
+                "scopes".to_owned(),
+                "Only the workspace owner can choose the workspace delete scope.".to_owned(),
+            );
+        }
+        Some(_) if refuse_admin => {
+            errors.insert(
+                "scopes".to_owned(),
+                "Only an installation admin can choose admin scopes.".to_owned(),
+            );
+        }
+        Some(scopes)
+            if body.resources.is_some() && scopes.iter().any(|scope| scope.workspace_wide()) =>
+        {
+            errors.insert(
+                "scopes".to_owned(),
+                "A token limited to projects or apps cannot hold workspace-wide scopes.".to_owned(),
             );
         }
         Some(_) => {}
@@ -378,11 +610,10 @@ async fn create(
         return Err(AppError::Validation(errors));
     }
     // Canonical order without duplicates.
-    let scopes: Vec<Scope> = Scope::ALL
-        .into_iter()
-        .filter(|scope| body.scopes.iter().any(|text| text == scope.as_str()))
+    let requested = parsed.unwrap_or_default();
+    let scopes: Vec<Scope> = Scope::grantable()
+        .filter(|scope| requested.contains(scope))
         .collect();
-    let scope_strings: Vec<&str> = scopes.iter().map(|scope| scope.as_str()).collect();
 
     let now = TimestampMillis::now();
     let id = Id::new();
@@ -401,7 +632,7 @@ async fn create(
     .bind(name)
     .bind(&prefix)
     .bind(hash_token(&token))
-    .bind(serde_json::to_string(&scope_strings).map_err(|_| AppError::Internal)?)
+    .bind(serde_json::to_string(&scopes).map_err(|_| AppError::Internal)?)
     .bind(
         limit
             .as_ref()

@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use axum::Json;
 use axum::Router;
@@ -35,7 +35,7 @@ use crate::repo::{
 use crate::seed::{DEMO_EMAIL, DEMO_PASSWORD};
 use crate::setup::{self, NewOwner};
 use crate::state::{self, AppState};
-use crate::workspaces::{self, Member, ProjectFilter, audit, require_project};
+use crate::workspaces::{self, Member, ProjectFilter, audit};
 
 const DAY_MS: i64 = 86_400_000;
 // Above the 64 KiB monitor body that validation allows, after JSON escaping.
@@ -60,62 +60,18 @@ pub fn router(state: AppState) -> Router {
         .route("/auth/password", post(change_password))
         .route("/auth/sessions", get(list_sessions))
         .route("/auth/sessions/{id}", delete(revoke_session))
-        .route("/admin/settings", get(admin_settings))
-        .route("/admin/settings/registration", put(set_registration))
-        .route("/admin/settings/quotas", put(set_quotas))
-        .route("/admin/settings/smtp", put(save_smtp).delete(delete_smtp))
-        .route("/admin/update", get(update_status))
-        .merge(crate::accounts::routes())
         .merge(workspaces::routes())
         .merge(crate::invitations::routes())
-        .merge(crate::storage::routes())
+        // Cross-product summaries with the audit log stay with the session.
         .route("/overview", get(overview))
         .route("/dashboard", get(crate::dashboard::show))
-        .route("/monitors", get(list_monitors).post(create_monitor))
-        .route(
-            "/monitors/{id}",
-            get(get_monitor).put(update_monitor).delete(delete_monitor),
-        )
-        .route("/monitors/test", post(test_monitor))
-        .route("/monitors/{id}/checks", post(run_check))
-        .route("/monitors/{id}/active", post(set_active))
-        .route("/agents", get(list_agents).post(create_agent))
-        .route("/agents/{id}", put(rename_agent).delete(delete_agent))
-        .route("/agents/{id}/token", post(rotate_agent_token))
-        .route("/pages", get(list_pages).post(create_page))
-        .route(
-            "/pages/{id}",
-            get(get_page).put(update_page).delete(delete_page),
-        )
-        .route("/incidents", get(list_incidents).post(create_incident))
-        .route(
-            "/incidents/{id}",
-            get(get_incident).put(edit_incident).delete(delete_incident),
-        )
-        .route("/incidents/{id}/updates", post(add_update))
-        .route("/incidents/{id}/updates/{update_id}", put(edit_update))
-        .route(
-            "/maintenances",
-            get(list_maintenances).post(create_maintenance),
-        )
-        .route(
-            "/maintenances/{id}",
-            put(update_maintenance).delete(delete_maintenance),
-        )
-        .route("/notifications", get(list_channels).post(create_channel))
-        .route(
-            "/notifications/{id}",
-            put(update_channel).delete(delete_channel),
-        )
-        .route("/notifications/{id}/test", post(test_channel))
-        .route("/public/{slug}", get(public_page))
-        .route("/public/{slug}/incidents", get(public_page_incidents))
-        .merge(crate::insights::api_routes())
-        .merge(crate::telemetry::api_routes())
-        .merge(crate::errors::privacy_routes())
         .merge(crate::api_tokens::routes())
         .route_layer(middleware::from_fn(crate::api_tokens::deny_tokens))
         .merge(crate::api_tokens::product_routes())
+        // No auth, so a bearer header changes nothing. Each handler rate limits.
+        .route("/public/{slug}", get(public_page))
+        .route("/public/{slug}/incidents", get(public_page_incidents))
+        .merge(crate::insights::public_api_routes())
         .route_layer(middleware::from_fn_with_state(state.clone(), same_origin));
     // Bearer-token agents, MCP, source map uploads, the OpenAPI document, and public ingest are called from
     // other origins on purpose. The ingest routes below read raw bodies with their own caps.
@@ -143,6 +99,70 @@ pub fn router(state: AppState) -> Router {
         .layer(middleware::from_fn(crate::security_headers::add))
         .layer(TraceLayer::new_for_http())
         .with_state(state)
+}
+
+/// Monitors, status pages, incidents, and maintenances.
+pub(crate) fn status_routes() -> Router<AppState> {
+    Router::new()
+        .route("/monitors", get(list_monitors).post(create_monitor))
+        .route("/monitors/test", post(test_monitor))
+        .route(
+            "/monitors/{id}",
+            get(get_monitor).put(update_monitor).delete(delete_monitor),
+        )
+        .route("/monitors/{id}/checks", post(run_check))
+        .route("/monitors/{id}/active", post(set_active))
+        .route("/pages", get(list_pages).post(create_page))
+        .route(
+            "/pages/{id}",
+            get(get_page).put(update_page).delete(delete_page),
+        )
+        .route("/incidents", get(list_incidents).post(create_incident))
+        .route(
+            "/incidents/{id}",
+            get(get_incident).put(edit_incident).delete(delete_incident),
+        )
+        .route("/incidents/{id}/updates", post(add_update))
+        .route("/incidents/{id}/updates/{update_id}", put(edit_update))
+        .route(
+            "/maintenances",
+            get(list_maintenances).post(create_maintenance),
+        )
+        .route(
+            "/maintenances/{id}",
+            put(update_maintenance).delete(delete_maintenance),
+        )
+}
+
+/// Instance settings, accounts, and storage. Each handler takes a `Caller` and
+/// checks root or installation admin.
+pub(crate) fn admin_routes() -> Router<AppState> {
+    Router::new()
+        .route("/admin/settings", get(admin_settings))
+        .route("/admin/settings/registration", put(set_registration))
+        .route("/admin/settings/quotas", put(set_quotas))
+        .route("/admin/settings/smtp", put(save_smtp).delete(delete_smtp))
+        .route("/admin/update", get(update_status))
+        .merge(crate::storage::routes())
+        .merge(crate::accounts::routes())
+}
+
+/// Private agents. Create and rotate return the agent's secret.
+pub(crate) fn agent_routes() -> Router<AppState> {
+    Router::new()
+        .route("/agents", get(list_agents).post(create_agent))
+        .route("/agents/{id}", put(rename_agent).delete(delete_agent))
+        .route("/agents/{id}/token", post(rotate_agent_token))
+}
+
+pub(crate) fn notification_routes() -> Router<AppState> {
+    Router::new()
+        .route("/notifications", get(list_channels).post(create_channel))
+        .route(
+            "/notifications/{id}",
+            put(update_channel).delete(delete_channel),
+        )
+        .route("/notifications/{id}/test", post(test_channel))
 }
 
 /// Cross-site request forgery guard for the cookie routes. `SameSite=Lax`
@@ -748,9 +768,9 @@ async fn me(
 
 async fn admin_settings(
     State(state): State<AppState>,
-    jar: CookieJar,
+    caller: Caller,
 ) -> Result<Json<Value>, AppError> {
-    require_root(&state, &jar).await?;
+    require_root(&state, caller).await?;
     Ok(Json(settings_body(&state).await?))
 }
 
@@ -758,9 +778,9 @@ async fn admin_settings(
 /// most once a day, and once an hour after a failure.
 async fn update_status(
     State(state): State<AppState>,
-    jar: CookieJar,
+    caller: Caller,
 ) -> Result<Json<Value>, AppError> {
-    require_installation_admin(&state, &jar).await?;
+    require_installation_admin(&state, caller).await?;
     let latest = match &state.update_check {
         Some(check) => check.newer_version().await,
         None => None,
@@ -781,10 +801,10 @@ struct RegistrationBody {
 
 async fn set_registration(
     State(state): State<AppState>,
-    jar: CookieJar,
+    caller: Caller,
     Json(body): Json<RegistrationBody>,
 ) -> Result<Json<Value>, AppError> {
-    let actor = require_root(&state, &jar).await?;
+    let actor = require_root(&state, caller).await?;
     let now = TimestampMillis::now();
     instance_settings::set_registration_open(
         &state.db,
@@ -824,10 +844,10 @@ struct SmtpBody {
 
 async fn save_smtp(
     State(state): State<AppState>,
-    jar: CookieJar,
+    caller: Caller,
     Json(body): Json<SmtpBody>,
 ) -> Result<Json<Value>, AppError> {
-    let actor = require_root(&state, &jar).await?;
+    let actor = require_root(&state, caller).await?;
     let input = smtp_input(&body, &state.config.app_key)?;
     let now = TimestampMillis::now();
     instance_settings::save_smtp(&state.db, input, now).await?;
@@ -845,9 +865,9 @@ async fn save_smtp(
 
 async fn delete_smtp(
     State(state): State<AppState>,
-    jar: CookieJar,
+    caller: Caller,
 ) -> Result<Json<Value>, AppError> {
-    let actor = require_root(&state, &jar).await?;
+    let actor = require_root(&state, caller).await?;
     let now = TimestampMillis::now();
     instance_settings::clear_smtp(&state.db, now).await?;
     let _ = repo::insert_audit(
@@ -890,10 +910,10 @@ struct QuotaBody {
 
 async fn set_quotas(
     State(state): State<AppState>,
-    jar: CookieJar,
+    caller: Caller,
     Json(body): Json<QuotaBody>,
 ) -> Result<Json<Value>, AppError> {
-    let actor = require_root(&state, &jar).await?;
+    let actor = require_root(&state, caller).await?;
     if !(1..=100_000_000).contains(&body.error_daily) {
         return Err(AppError::field(
             "error_daily",
@@ -1005,27 +1025,27 @@ async fn overview(
     member: Member,
     Query(filter): Query<ProjectFilter>,
 ) -> Result<Json<Value>, AppError> {
-    let project = filter.resolve(&state.db, member.workspace_id).await?;
-    let monitors = repo::list_monitors(&state.db, member.workspace_id, project).await?;
+    let project = filter.resolve(&state.db, &member).await?;
+    let monitors = repo::list_monitors(&state.db, member.workspace_id, &project).await?;
     let stats = load_stats(&state, &monitor_ids(&monitors)).await?;
     let monitors = monitors
         .iter()
         .map(|monitor| {
             monitor_view(
                 &state,
-                member.is_editor(),
+                &member,
                 monitor,
                 present::monitor_response(monitor, stats_view(&stats), 30, Vec::new()),
             )
         })
         .collect::<Vec<_>>();
     let open = repo::IncidentFilter {
-        project,
+        projects: project,
         status: repo::IncidentStatusFilter::Unresolved,
         ..Default::default()
     };
     let incidents = repo::list_incidents(&state.db, member.workspace_id, &open, None, 8).await?;
-    let incidents = incident_views(&state, incidents).await?;
+    let incidents = incident_views(&state, &member, incidents).await?;
     let activity = repo::recent_audit(&state.db, member.workspace_id, 12).await?;
     Ok(Json(json!({
         "monitors": monitors,
@@ -1073,8 +1093,8 @@ async fn list_monitors(
     member: Member,
     Query(filter): Query<ProjectFilter>,
 ) -> Result<Json<Vec<present::MonitorResponse>>, AppError> {
-    let project = filter.resolve(&state.db, member.workspace_id).await?;
-    let monitors = repo::list_monitors(&state.db, member.workspace_id, project).await?;
+    let project = filter.resolve(&state.db, &member).await?;
+    let monitors = repo::list_monitors(&state.db, member.workspace_id, &project).await?;
     let stats = load_stats(&state, &monitor_ids(&monitors)).await?;
     Ok(Json(
         monitors
@@ -1082,7 +1102,7 @@ async fn list_monitors(
             .map(|monitor| {
                 monitor_view(
                     &state,
-                    member.is_editor(),
+                    &member,
                     monitor,
                     present::monitor_response(monitor, stats_view(&stats), 30, Vec::new()),
                 )
@@ -1157,6 +1177,8 @@ async fn update_monitor(
         .request
         .open(&state.config.app_key, id)
         .map(|request| (request, existing.url.clone()));
+    let mut body = body;
+    body.url = kept_url(&member, &existing.url, body.url);
     let input = monitor_input(body, saved.as_ref())?;
     validate_monitor(&input).map_err(AppError::Validation)?;
     let now = TimestampMillis::now();
@@ -1184,12 +1206,23 @@ async fn update_monitor(
     Ok(Json(detail(&state, &member, id).await?))
 }
 
+/// A token caller reads the URL without secrets. Sending that URL back keeps
+/// the saved one, so an edit through the API does not drop its query string.
+fn kept_url(member: &Member, saved: &str, url: String) -> String {
+    if member.via_token && url.trim() == present::without_secrets(saved) {
+        saved.to_owned()
+    } else {
+        url
+    }
+}
+
 async fn delete_monitor(
     State(state): State<AppState>,
     member: Member,
     Path(id): Path<Id>,
 ) -> Result<StatusCode, AppError> {
     member.require_editor()?;
+    workspace_monitor(&state, &member, id).await?;
     if !repo::delete_monitor(&state.db, member.workspace_id, id).await? {
         return Err(AppError::NotFound);
     }
@@ -1264,8 +1297,8 @@ async fn list_agents(
     member: Member,
     Query(filter): Query<ProjectFilter>,
 ) -> Result<Json<Vec<present::AgentResponse>>, AppError> {
-    let project = filter.resolve(&state.db, member.workspace_id).await?;
-    let agents = repo::list_agents(&state.db, member.workspace_id, project).await?;
+    let project = filter.resolve(&state.db, &member).await?;
+    let agents = repo::list_agents(&state.db, member.workspace_id, &project).await?;
     Ok(Json(
         agents.iter().map(present::AgentResponse::from).collect(),
     ))
@@ -1332,9 +1365,7 @@ async fn rename_agent(
     Json(body): Json<AgentRenameBody>,
 ) -> Result<Json<present::AgentResponse>, AppError> {
     member.require_editor()?;
-    let agent = repo::workspace_agent(&state.db, member.workspace_id, id)
-        .await?
-        .ok_or(AppError::NotFound)?;
+    let agent = workspace_agent(&state, &member, id).await?;
     let name = agent_name(&state, agent.project_id, &body.name, Some(id)).await?;
     repo::rename_agent(&state.db, id, &name).await?;
     audit(
@@ -1359,9 +1390,7 @@ async fn rotate_agent_token(
     Path(id): Path<Id>,
 ) -> Result<Json<Value>, AppError> {
     member.require_editor()?;
-    let agent = repo::workspace_agent(&state.db, member.workspace_id, id)
-        .await?
-        .ok_or(AppError::NotFound)?;
+    let agent = workspace_agent(&state, &member, id).await?;
     let token = generate_token();
     repo::set_agent_token(&state.db, id, &hash_token(&token)).await?;
     audit(
@@ -1384,9 +1413,7 @@ async fn delete_agent(
     Path(id): Path<Id>,
 ) -> Result<StatusCode, AppError> {
     member.require_editor()?;
-    let agent = repo::workspace_agent(&state.db, member.workspace_id, id)
-        .await?
-        .ok_or(AppError::NotFound)?;
+    let agent = workspace_agent(&state, &member, id).await?;
     if !repo::delete_agent(&state.db, id).await? {
         return Err(AppError::Conflict(format!(
             "{} still has {} monitor(s). Delete them first.",
@@ -1551,6 +1578,19 @@ async fn set_active(
         monitor.next_check_at.as_millis()
     };
     repo::set_active(&state.db, id, body.active, next, now.as_millis()).await?;
+    audit(
+        &state.db,
+        &member,
+        if body.active {
+            "monitor.resumed"
+        } else {
+            "monitor.paused"
+        },
+        "monitor",
+        Some(id),
+        now,
+    )
+    .await;
     Ok(Json(detail(&state, &member, id).await?))
 }
 
@@ -1571,12 +1611,13 @@ async fn list_pages(
     member: Member,
     Query(filter): Query<ProjectFilter>,
 ) -> Result<Json<Vec<present::PageResponse>>, AppError> {
-    let project = filter.resolve(&state.db, member.workspace_id).await?;
-    let pages = repo::list_pages(&state.db, member.workspace_id, project).await?;
+    let project = filter.resolve(&state.db, &member).await?;
+    let pages = repo::list_pages(&state.db, member.workspace_id, &project).await?;
+    let shown = Shown::to(&state, &member).await?;
     let mut response = Vec::new();
     for page in pages {
         let components = repo::components(&state.db, page.id).await?;
-        response.push(present::page_response(&page, &components));
+        response.push(shown.page_response(&page, components));
     }
     Ok(Json(response))
 }
@@ -1630,11 +1671,10 @@ async fn get_page(
     member: Member,
     Path(id): Path<Id>,
 ) -> Result<Json<present::PageResponse>, AppError> {
-    let page = repo::workspace_page(&state.db, member.workspace_id, id)
-        .await?
-        .ok_or(AppError::NotFound)?;
+    let page = workspace_page(&state, &member, id).await?;
     let components = repo::components(&state.db, id).await?;
-    Ok(Json(present::page_response(&page, &components)))
+    let shown = Shown::to(&state, &member).await?;
+    Ok(Json(shown.page_response(&page, components)))
 }
 
 async fn update_page(
@@ -1644,9 +1684,7 @@ async fn update_page(
     Json(body): Json<PageBody>,
 ) -> Result<Json<present::PageResponse>, AppError> {
     member.require_editor()?;
-    let existing = repo::workspace_page(&state.db, member.workspace_id, id)
-        .await?
-        .ok_or(AppError::NotFound)?;
+    let existing = workspace_page(&state, &member, id).await?;
     let (title, description, slug, homepage) = validate_page(&body)?;
     if let Some(other) = repo::page_by_slug(&state.db, &slug).await? {
         if other.id != id {
@@ -1681,6 +1719,7 @@ async fn delete_page(
     Path(id): Path<Id>,
 ) -> Result<StatusCode, AppError> {
     member.require_editor()?;
+    workspace_page(&state, &member, id).await?;
     if !repo::delete_page(&state.db, member.workspace_id, id).await? {
         return Err(AppError::NotFound);
     }
@@ -1744,7 +1783,7 @@ async fn list_incidents(
 ) -> Result<Json<Paged<present::IncidentResponse>>, AppError> {
     let paging = page.parse(INCIDENT_PAGE)?;
     let filter = repo::IncidentFilter {
-        project: project.resolve(&state.db, member.workspace_id).await?,
+        projects: project.resolve(&state.db, &member).await?,
         status: query.status.map_or(
             repo::IncidentStatusFilter::Any,
             repo::IncidentStatusFilter::Is,
@@ -1766,7 +1805,7 @@ async fn list_incidents(
             incident.id.to_string(),
         )
     });
-    let items = incident_views(&state, page.items).await?;
+    let items = incident_views(&state, &member, page.items).await?;
     Ok(Json(Paged {
         items,
         next_cursor: page.next_cursor,
@@ -1830,11 +1869,7 @@ async fn get_incident(
     member: Member,
     Path(id): Path<Id>,
 ) -> Result<Json<present::IncidentResponse>, AppError> {
-    let incident = repo::workspace_incident(&state.db, member.workspace_id, id)
-        .await?
-        .ok_or(AppError::NotFound)?;
-    let updates = repo::updates_for(&state.db, &[id]).await?;
-    Ok(Json(present::incident_response(&incident, &updates)))
+    incident_view(&state, &member, id).await
 }
 
 async fn add_update(
@@ -1844,9 +1879,7 @@ async fn add_update(
     Json(body): Json<UpdateBody>,
 ) -> Result<Json<present::IncidentResponse>, AppError> {
     member.require_editor()?;
-    let incident = repo::workspace_incident(&state.db, member.workspace_id, id)
-        .await?
-        .ok_or(AppError::NotFound)?;
+    let incident = workspace_incident(&state, &member, id).await?;
     let message = validate_update_message(&body.message)?;
     let now = TimestampMillis::now();
     let resolved = resolved_at_after_update(
@@ -1878,8 +1911,7 @@ async fn add_update(
         .await?
         .ok_or(AppError::Internal)?;
     notify_incident(&state, &updated, &message).await;
-    let updates = repo::updates_for(&state.db, &[id]).await?;
-    Ok(Json(present::incident_response(&updated, &updates)))
+    incident_view(&state, &member, id).await
 }
 
 /// Corrects the wording. It sends no alerts; status changes go through `add_update`.
@@ -1894,6 +1926,7 @@ async fn edit_incident(
     if title.is_empty() || title.chars().count() > 200 {
         return Err(AppError::field("title", "Use 1 to 200 characters."));
     }
+    workspace_incident(&state, &member, id).await?;
     let now = TimestampMillis::now();
     if !repo::edit_incident(&state.db, member.workspace_id, id, title, body.impact, now).await? {
         return Err(AppError::NotFound);
@@ -1919,9 +1952,7 @@ async fn edit_update(
 ) -> Result<Json<present::IncidentResponse>, AppError> {
     member.require_editor()?;
     let message = validate_update_message(&body.message)?;
-    repo::workspace_incident(&state.db, member.workspace_id, id)
-        .await?
-        .ok_or(AppError::NotFound)?;
+    workspace_incident(&state, &member, id).await?;
     let now = TimestampMillis::now();
     if !repo::edit_update(&state.db, id, update_id, &message, now).await? {
         return Err(AppError::NotFound);
@@ -1943,11 +1974,12 @@ async fn incident_view(
     member: &Member,
     id: Id,
 ) -> Result<Json<present::IncidentResponse>, AppError> {
-    let incident = repo::workspace_incident(&state.db, member.workspace_id, id)
-        .await?
-        .ok_or(AppError::NotFound)?;
+    let incident = workspace_incident(state, member, id).await?;
     let updates = repo::updates_for(&state.db, &[id]).await?;
-    Ok(Json(present::incident_response(&incident, &updates)))
+    let shown = Shown::to(state, member).await?;
+    Ok(Json(
+        shown.incident(present::incident_response(&incident, &updates)),
+    ))
 }
 
 fn validate_update_message(message: &str) -> Result<String, AppError> {
@@ -1967,6 +1999,7 @@ async fn delete_incident(
     Path(id): Path<Id>,
 ) -> Result<StatusCode, AppError> {
     member.require_editor()?;
+    workspace_incident(&state, &member, id).await?;
     if !repo::delete_incident(&state.db, member.workspace_id, id).await? {
         return Err(AppError::NotFound);
     }
@@ -1998,12 +2031,13 @@ async fn list_maintenances(
     member: Member,
     Query(filter): Query<ProjectFilter>,
 ) -> Result<Json<Vec<present::MaintenanceResponse>>, AppError> {
-    let project = filter.resolve(&state.db, member.workspace_id).await?;
+    let project = filter.resolve(&state.db, &member).await?;
     let now = TimestampMillis::now();
-    let rows = repo::list_maintenances(&state.db, member.workspace_id, project).await?;
+    let rows = repo::list_maintenances(&state.db, member.workspace_id, &project).await?;
+    let shown = Shown::to(&state, &member).await?;
     Ok(Json(
         rows.iter()
-            .map(|row| present::maintenance_response(row, now))
+            .map(|row| shown.maintenance(present::maintenance_response(row, now)))
             .collect(),
     ))
 }
@@ -2054,9 +2088,7 @@ async fn update_maintenance(
     Json(body): Json<MaintenanceBody>,
 ) -> Result<Json<present::MaintenanceResponse>, AppError> {
     member.require_editor()?;
-    let existing = repo::workspace_maintenance(&state.db, member.workspace_id, id)
-        .await?
-        .ok_or(AppError::NotFound)?;
+    let existing = workspace_maintenance(&state, &member, id).await?;
     let (title, message) = validate_maintenance(&body)?;
     ensure_links(&state, &member, Some(body.page_id), None).await?;
     ensure_monitors(&state, &member, &body.monitor_ids).await?;
@@ -2116,6 +2148,7 @@ async fn delete_maintenance(
     Path(id): Path<Id>,
 ) -> Result<StatusCode, AppError> {
     member.require_editor()?;
+    workspace_maintenance(&state, &member, id).await?;
     if !repo::delete_maintenance(&state.db, member.workspace_id, id).await? {
         return Err(AppError::NotFound);
     }
@@ -2147,6 +2180,7 @@ async fn list_channels(
     member: Member,
 ) -> Result<Json<Vec<present::ChannelResponse>>, AppError> {
     member.require_editor_to_read()?;
+    member.require_unlimited()?;
     let channels =
         repo::list_channels(&state.db, &state.config.app_key, member.workspace_id).await?;
     let mut response = Vec::new();
@@ -2162,6 +2196,7 @@ async fn create_channel(
     Json(body): Json<ChannelBody>,
 ) -> Result<(StatusCode, Json<present::ChannelResponse>), AppError> {
     member.require_editor()?;
+    member.require_unlimited()?;
     let (name, provider, config) =
         validate_channel(&body, None, state.config.allow_private_webhooks)?;
     ensure_monitors(&state, &member, &body.monitor_ids).await?;
@@ -2205,6 +2240,7 @@ async fn update_channel(
     Json(body): Json<ChannelBody>,
 ) -> Result<Json<present::ChannelResponse>, AppError> {
     member.require_editor()?;
+    member.require_unlimited()?;
     let existing =
         repo::workspace_channel(&state.db, &state.config.app_key, member.workspace_id, id)
             .await?
@@ -2212,6 +2248,7 @@ async fn update_channel(
     let (name, provider, config) =
         validate_channel(&body, Some(&existing), state.config.allow_private_webhooks)?;
     ensure_monitors(&state, &member, &body.monitor_ids).await?;
+    let now = TimestampMillis::now();
     let channel = Channel {
         id,
         workspace_id: existing.workspace_id,
@@ -2227,9 +2264,18 @@ async fn update_channel(
         &state.config.app_key,
         &channel,
         &body.monitor_ids,
-        TimestampMillis::now(),
+        now,
     )
     .await?;
+    audit(
+        &state.db,
+        &member,
+        "notification.updated",
+        "notification",
+        Some(id),
+        now,
+    )
+    .await;
     Ok(Json(channel_view(&state, channel).await?))
 }
 
@@ -2239,6 +2285,7 @@ async fn delete_channel(
     Path(id): Path<Id>,
 ) -> Result<StatusCode, AppError> {
     member.require_editor()?;
+    member.require_unlimited()?;
     if !repo::delete_channel(&state.db, member.workspace_id, id).await? {
         return Err(AppError::NotFound);
     }
@@ -2260,6 +2307,7 @@ async fn test_channel(
     Path(id): Path<Id>,
 ) -> Result<Json<present::ChannelResponse>, AppError> {
     member.require_editor()?;
+    member.require_unlimited()?;
     let channel =
         repo::workspace_channel(&state.db, &state.config.app_key, member.workspace_id, id)
             .await?
@@ -2467,7 +2515,8 @@ async fn detail(
     )
     .await?;
     let alert_channel_count = channels.len();
-    let alert_channels = if member.is_editor() {
+    // Channels are workspace-wide, so a token with a resource limit names none.
+    let alert_channels = if member.is_editor() && member.limit.is_none() {
         channels
             .into_iter()
             .map(|channel| present::LinkedChannel {
@@ -2479,7 +2528,10 @@ async fn detail(
     } else {
         Vec::new()
     };
-    let status_pages = repo::pages_for_monitor(&state.db, member.workspace_id, id)
+    // A cookie editor can link records of different projects, so the linked
+    // pages and incidents follow the token's limit, not the monitor's project.
+    let projects = member.visible_projects();
+    let status_pages = repo::pages_for_monitor(&state.db, member.workspace_id, &projects, id)
         .await?
         .into_iter()
         .map(|page| present::LinkedPage {
@@ -2491,12 +2543,17 @@ async fn detail(
     Ok(present::MonitorDetail {
         monitor: monitor_view(
             state,
-            member.is_editor(),
+            member,
             &monitor,
             present::monitor_response(&monitor, stats_view(&stats), 90, recent),
         ),
-        open_incident_id: repo::open_incident_for_monitor(&state.db, member.workspace_id, id)
-            .await?,
+        open_incident_id: repo::open_incident_for_monitor(
+            &state.db,
+            member.workspace_id,
+            &projects,
+            id,
+        )
+        .await?,
         alert_channels,
         alert_channel_count,
         status_pages,
@@ -2507,7 +2564,7 @@ async fn detail(
             repo::answered_latencies(&state.db, id, TimestampMillis::now().as_millis() - DAY_MS)
                 .await?,
         ),
-        incidents: repo::incidents_for_monitor(&state.db, member.workspace_id, id, 10)
+        incidents: repo::incidents_for_monitor(&state.db, member.workspace_id, &projects, id, 10)
             .await?
             .into_iter()
             .map(present::MonitorIncident::from)
@@ -2517,8 +2574,10 @@ async fn detail(
 
 async fn incident_views(
     state: &AppState,
+    member: &Member,
     incidents: Vec<Incident>,
 ) -> Result<Vec<present::IncidentResponse>, AppError> {
+    let shown = Shown::to(state, member).await?;
     let ids = incidents
         .iter()
         .map(|incident| incident.id)
@@ -2526,7 +2585,7 @@ async fn incident_views(
     let updates = repo::updates_for(&state.db, &ids).await?;
     Ok(incidents
         .iter()
-        .map(|incident| present::incident_response(incident, &updates))
+        .map(|incident| shown.incident(present::incident_response(incident, &updates)))
         .collect())
 }
 
@@ -2856,8 +2915,8 @@ fn require_http_url(url: &str, allow_private: bool) -> Result<String, AppError> 
     Ok(url)
 }
 
-/// The `project_id` of a create body. Missing is a field error, and a project
-/// outside the member's workspace is 404.
+/// The `project_id` of a create body. Missing is a field error, a project
+/// outside the member's workspace is 404, and one outside the token's limit 403.
 async fn body_project(
     state: &AppState,
     member: &Member,
@@ -2865,18 +2924,123 @@ async fn body_project(
 ) -> Result<Id, AppError> {
     let project_id =
         project_id.ok_or_else(|| AppError::field("project_id", "Choose a project."))?;
-    require_project(&state.db, member.workspace_id, project_id).await?;
+    member
+        .require_project_for_create(&state.db, project_id)
+        .await?;
     Ok(project_id)
 }
 
+/// The by-id lookups below are 404 for a record in another workspace or in a
+/// project the token's limit hides.
 async fn workspace_monitor(state: &AppState, member: &Member, id: Id) -> Result<Monitor, AppError> {
-    repo::workspace_monitor(&state.db, member.workspace_id, id)
+    let monitor = repo::workspace_monitor(&state.db, member.workspace_id, id)
         .await?
-        .ok_or(AppError::NotFound)
+        .ok_or(AppError::NotFound)?;
+    member.require_visible(monitor.project_id)?;
+    Ok(monitor)
 }
 
-/// Linked monitors must sit in the member's workspace. Any other id reads as
-/// missing, so a foreign id is indistinguishable from an unknown one.
+async fn workspace_agent(
+    state: &AppState,
+    member: &Member,
+    id: Id,
+) -> Result<repo::Agent, AppError> {
+    let agent = repo::workspace_agent(&state.db, member.workspace_id, id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    member.require_visible(agent.project_id)?;
+    Ok(agent)
+}
+
+async fn workspace_page(state: &AppState, member: &Member, id: Id) -> Result<Page, AppError> {
+    let page = repo::workspace_page(&state.db, member.workspace_id, id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    member.require_visible(page.project_id)?;
+    Ok(page)
+}
+
+async fn workspace_incident(
+    state: &AppState,
+    member: &Member,
+    id: Id,
+) -> Result<Incident, AppError> {
+    let incident = repo::workspace_incident(&state.db, member.workspace_id, id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    member.require_visible(incident.project_id)?;
+    Ok(incident)
+}
+
+async fn workspace_maintenance(
+    state: &AppState,
+    member: &Member,
+    id: Id,
+) -> Result<Maintenance, AppError> {
+    let maintenance = repo::workspace_maintenance(&state.db, member.workspace_id, id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    member.require_visible(maintenance.project_id)?;
+    Ok(maintenance)
+}
+
+/// The monitors and status pages a response may name. A cookie editor can link
+/// records of different projects, so a token with a resource limit sees only
+/// the links inside its limit. `None` shows every link.
+struct Shown {
+    monitors: Option<HashSet<Id>>,
+    pages: Option<HashSet<Id>>,
+}
+
+impl Shown {
+    async fn to(state: &AppState, member: &Member) -> Result<Self, AppError> {
+        if member.limit.is_none() {
+            return Ok(Self {
+                monitors: None,
+                pages: None,
+            });
+        }
+        let projects = member.visible_projects();
+        let monitors = repo::list_monitors(&state.db, member.workspace_id, &projects).await?;
+        let pages = repo::list_pages(&state.db, member.workspace_id, &projects).await?;
+        Ok(Self {
+            monitors: Some(monitors.iter().map(|monitor| monitor.id).collect()),
+            pages: Some(pages.iter().map(|page| page.id).collect()),
+        })
+    }
+
+    fn monitor(&self, id: Id) -> bool {
+        self.monitors.as_ref().is_none_or(|ids| ids.contains(&id))
+    }
+
+    fn page(&self, id: Id) -> bool {
+        self.pages.as_ref().is_none_or(|ids| ids.contains(&id))
+    }
+
+    fn page_response(
+        &self,
+        page: &Page,
+        mut components: Vec<repo::Component>,
+    ) -> present::PageResponse {
+        components.retain(|component| self.monitor(component.monitor_id));
+        present::page_response(page, &components)
+    }
+
+    fn incident(&self, mut view: present::IncidentResponse) -> present::IncidentResponse {
+        view.monitor_id = view.monitor_id.filter(|&id| self.monitor(id));
+        view.page_id = view.page_id.filter(|&id| self.page(id));
+        view
+    }
+
+    fn maintenance(&self, mut view: present::MaintenanceResponse) -> present::MaintenanceResponse {
+        view.monitor_ids.retain(|&id| self.monitor(id));
+        view.page_id = view.page_id.filter(|&id| self.page(id));
+        view
+    }
+}
+
+/// Linked monitors must sit in the member's workspace and limit. Any other id
+/// reads as missing, so a foreign or hidden id is indistinguishable from an unknown one.
 async fn component_names(
     state: &AppState,
     member: &Member,
@@ -2884,12 +3048,22 @@ async fn component_names(
 ) -> Result<Vec<(Id, String)>, AppError> {
     let mut names = Vec::new();
     for id in ids {
-        let monitor = repo::workspace_monitor(&state.db, member.workspace_id, *id)
-            .await?
-            .ok_or_else(|| AppError::field("monitor_ids", "One of the monitors does not exist."))?;
+        let monitor = workspace_monitor(state, member, *id)
+            .await
+            .map_err(|error| {
+                unknown_link(error, "monitor_ids", "One of the monitors does not exist.")
+            })?;
         names.push((monitor.id, monitor.name));
     }
     Ok(names)
+}
+
+/// A linked id that is not found is a field error of the body, not a 404 of the route.
+fn unknown_link(error: AppError, field: &str, message: &str) -> AppError {
+    match error {
+        AppError::NotFound => AppError::field(field, message),
+        other => other,
+    }
 }
 
 async fn ensure_links(
@@ -2898,19 +3072,15 @@ async fn ensure_links(
     page_id: Option<Id>,
     monitor_id: Option<Id>,
 ) -> Result<(), AppError> {
-    if let Some(page_id) = page_id
-        && repo::workspace_page(&state.db, member.workspace_id, page_id)
-            .await?
-            .is_none()
-    {
-        return Err(AppError::field("page_id", "Choose a status page."));
+    if let Some(page_id) = page_id {
+        workspace_page(state, member, page_id)
+            .await
+            .map_err(|error| unknown_link(error, "page_id", "Choose a status page."))?;
     }
-    if let Some(monitor_id) = monitor_id
-        && repo::workspace_monitor(&state.db, member.workspace_id, monitor_id)
-            .await?
-            .is_none()
-    {
-        return Err(AppError::field("monitor_id", "Choose a monitor."));
+    if let Some(monitor_id) = monitor_id {
+        workspace_monitor(state, member, monitor_id)
+            .await
+            .map_err(|error| unknown_link(error, "monitor_id", "Choose a monitor."))?;
     }
     Ok(())
 }
@@ -2953,8 +3123,33 @@ pub(crate) async fn user_response(
     ))
 }
 
-pub(crate) async fn require_root(state: &AppState, jar: &CookieJar) -> Result<User, AppError> {
-    let user = require_user(state, jar).await?;
+/// The session user, or the owner of a token that holds the route's `admin`
+/// scope. The `/admin` routes are instance-wide, so neither names a workspace.
+/// A token acts with its user's standing, which `require_root` and
+/// `require_installation_admin` still check.
+pub(crate) struct Caller(User);
+
+impl axum::extract::FromRequestParts<AppState> for Caller {
+    type Rejection = AppError;
+
+    async fn from_request_parts(
+        parts: &mut axum::http::request::Parts,
+        state: &AppState,
+    ) -> Result<Self, AppError> {
+        match crate::api_tokens::bearer(&parts.headers) {
+            Some(token) => Ok(Self(
+                crate::api_tokens::authorize(parts, state, token)
+                    .await?
+                    .user,
+            )),
+            None => Ok(Self(
+                require_user(state, &CookieJar::from_headers(&parts.headers)).await?,
+            )),
+        }
+    }
+}
+
+pub(crate) async fn require_root(state: &AppState, Caller(user): Caller) -> Result<User, AppError> {
     let root_id = instance_settings::root_user_id(&state.db).await?;
     if root_id != Some(user.id) {
         return Err(AppError::Forbidden(
@@ -2967,9 +3162,8 @@ pub(crate) async fn require_root(state: &AppState, jar: &CookieJar) -> Result<Us
 /// Root, or an account the root user promoted. Guards `/admin/*`.
 pub(crate) async fn require_installation_admin(
     state: &AppState,
-    jar: &CookieJar,
+    Caller(user): Caller,
 ) -> Result<User, AppError> {
-    let user = require_user(state, jar).await?;
     if !is_installation_admin(state, &user).await? {
         return Err(AppError::Forbidden("Only an admin can change this."));
     }
@@ -2982,17 +3176,18 @@ pub(crate) async fn is_installation_admin(state: &AppState, user: &User) -> Resu
 }
 
 /// Request headers, bodies, URL credentials, and query strings often carry API
-/// tokens. Editors see the URL and which headers and body are saved, members
-/// see neither.
+/// tokens. Editors see which headers and body are saved, members do not. Only an
+/// editor's cookie session sees the full URL, see `kept_url`.
 fn monitor_view(
     state: &AppState,
-    editor: bool,
+    member: &Member,
     monitor: &Monitor,
     mut response: present::MonitorResponse,
 ) -> present::MonitorResponse {
-    if editor {
+    if member.is_editor() {
         present::reveal_request(&mut response, &state.config.app_key, monitor);
-    } else {
+    }
+    if !member.is_editor() || member.via_token {
         response.url = present::without_secrets(&response.url);
     }
     response

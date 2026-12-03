@@ -1489,3 +1489,367 @@ async fn saving_a_site_or_link_host_adds_its_domain_once() {
         ]
     );
 }
+
+async fn create_token(
+    app: &Router,
+    session: &TestSession,
+    scopes: &[&str],
+    resources: Value,
+) -> String {
+    let (status, created, _) = call(
+        app,
+        "POST",
+        "/api/api-tokens",
+        Some(json!({ "name": "CI", "scopes": scopes, "expires_in_days": null, "resources": resources })),
+        Some(session),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    created["token"].as_str().unwrap().to_owned()
+}
+
+async fn with_token(
+    app: &Router,
+    method: &str,
+    uri: &str,
+    body: Option<Value>,
+    token: &str,
+) -> (StatusCode, Value) {
+    let mut request = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("authorization", format!("Bearer {token}"));
+    if body.is_some() {
+        request = request.header("content-type", "application/json");
+    }
+    let response = app
+        .clone()
+        .oneshot(
+            request
+                .body(Body::from(
+                    body.map(|value| value.to_string()).unwrap_or_default(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = response.status();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    let json = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+    (status, json)
+}
+
+fn ids(rows: &Value) -> Vec<&str> {
+    rows.as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["id"].as_str().unwrap())
+        .collect()
+}
+
+#[tokio::test]
+async fn a_limited_token_reaches_only_the_sites_and_links_of_its_projects() {
+    let (app, state) = app().await;
+    let editor = editor_session(&state).await.unwrap();
+    let (status, blog, _) = call(
+        &app,
+        "POST",
+        "/api/projects",
+        Some(json!({"name": "Blog"})),
+        Some(&editor),
+        Some(BROWSER),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{blog}");
+    let blog = blog["id"].as_str().unwrap().to_owned();
+    let shop_site = create_site(&app, &editor, "coolify.io").await;
+    let (_, blog_site, _) = call(
+        &app,
+        "POST",
+        "/api/sites",
+        Some(json!({"project_id": blog, "name": "Blog", "domain": "blog.example"})),
+        Some(&editor),
+        Some(BROWSER),
+    )
+    .await;
+    let blog_site_id = blog_site["id"].as_str().unwrap();
+    let shop_link = create_link(&app, &state, &editor, "go.shop.test", "shop").await;
+    let (_, shop_host, _) = call(
+        &app,
+        "POST",
+        "/api/link-hosts",
+        Some(json!({"hostname": "l.coolify.io", "site_id": shop_site["id"]})),
+        Some(&editor),
+        Some(BROWSER),
+    )
+    .await;
+    let (_, blog_host, _) = call(
+        &app,
+        "POST",
+        "/api/link-hosts",
+        Some(json!({"hostname": "go.blog.test", "site_id": blog_site_id})),
+        Some(&editor),
+        Some(BROWSER),
+    )
+    .await;
+    mark_verified(&state, &blog_host).await;
+    let (status, blog_link, _) = call(
+        &app,
+        "POST",
+        "/api/links",
+        Some(json!({"project_id": blog, "host_id": blog_host["id"], "slug": "blog", "destination": "https://example.org"})),
+        Some(&editor),
+        Some(BROWSER),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{blog_link}");
+
+    let token = create_token(
+        &app,
+        &editor,
+        &["insights:read", "insights:write", "insights:delete"],
+        json!({ "projects": [editor.project_id], "error_apps": [] }),
+    )
+    .await;
+    let (status, sites) = with_token(&app, "GET", "/api/sites", None, &token).await;
+    assert_eq!(status, StatusCode::OK, "{sites}");
+    assert_eq!(ids(&sites), [shop_site["id"].as_str().unwrap()]);
+    let (_, links) = with_token(&app, "GET", "/api/links", None, &token).await;
+    assert_eq!(ids(&links), [shop_link["id"].as_str().unwrap()]);
+    // The host without a site is workspace-wide, so the limit hides it too.
+    let (_, hosts) = with_token(&app, "GET", "/api/link-hosts", None, &token).await;
+    assert_eq!(ids(&hosts), [shop_host["id"].as_str().unwrap()]);
+
+    let (status, _) = with_token(
+        &app,
+        "GET",
+        &format!("/api/sites/{}", shop_site["id"].as_str().unwrap()),
+        None,
+        &token,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    for uri in [
+        format!("/api/sites/{blog_site_id}"),
+        format!("/api/sites/{blog_site_id}/overview"),
+        format!("/api/links/{}", blog_link["id"].as_str().unwrap()),
+    ] {
+        let (status, _) = with_token(&app, "GET", &uri, None, &token).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{uri}");
+    }
+    let (status, _) = with_token(
+        &app,
+        "PUT",
+        &format!("/api/link-hosts/{}", blog_host["id"].as_str().unwrap()),
+        Some(json!({"hostname": "go.blog.test", "site_id": blog_site_id})),
+        &token,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let (status, problem) = with_token(
+        &app,
+        "POST",
+        "/api/sites",
+        Some(json!({"project_id": blog, "name": "Blog", "domain": "blog2.example"})),
+        &token,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(problem["code"], json!("resource_not_allowed"));
+    let (status, problem) = with_token(
+        &app,
+        "POST",
+        "/api/link-hosts",
+        Some(json!({"hostname": "go.new.example"})),
+        &token,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(problem["code"], json!("resource_not_allowed"));
+    let (status, created) = with_token(
+        &app,
+        "POST",
+        "/api/sites",
+        Some(json!({"project_id": editor.project_id, "name": "Shop", "domain": "shop.example"})),
+        &token,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+}
+
+#[tokio::test]
+async fn insights_tokens_need_the_scope() {
+    let (app, state) = app().await;
+    let editor = editor_session(&state).await.unwrap();
+    let site = create_site(&app, &editor, "coolify.io").await;
+    let site_id = site["id"].as_str().unwrap();
+    let read = create_token(&app, &editor, &["insights:read"], Value::Null).await;
+
+    let (status, _) = with_token(&app, "GET", &format!("/api/sites/{site_id}"), None, &read).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, problem) = with_token(
+        &app,
+        "PUT",
+        &format!("/api/sites/{site_id}"),
+        Some(json!({"name": "Docs", "domain": "coolify.io"})),
+        &read,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(problem["code"], json!("missing_scope"));
+    for (method, uri, scope) in [
+        ("GET", "/api/domains".to_owned(), "domains:read"),
+        (
+            "DELETE",
+            format!("/api/sites/{site_id}/analytics"),
+            "insights:delete",
+        ),
+    ] {
+        let (status, problem) = with_token(&app, method, &uri, None, &read).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{uri}");
+        assert_eq!(
+            problem["detail"],
+            json!(format!("This token needs the {scope} scope.")),
+            "{uri}"
+        );
+    }
+
+    let (status, body, _) = call(
+        &app,
+        "PUT",
+        &format!("/api/sites/{site_id}/public"),
+        Some(json!({"enabled": true, "slug": "open-stats", "threshold": 0, "sections": []})),
+        Some(&editor),
+        Some(BROWSER),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let bearer = format!("Bearer {read}");
+    let (status, _) = get_with(
+        &app,
+        "/api/public/sites/open-stats/overview",
+        &[("authorization", &bearer)],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_limited_token_resets_only_the_analytics_of_sites_it_sees() {
+    let (app, state) = app().await;
+    let editor = editor_session(&state).await.unwrap();
+    let (status, blog, _) = call(
+        &app,
+        "POST",
+        "/api/projects",
+        Some(json!({"name": "Blog"})),
+        Some(&editor),
+        Some(BROWSER),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{blog}");
+    let shop_site = create_site(&app, &editor, "coolify.io").await;
+    let (status, blog_site, _) = call(
+        &app,
+        "POST",
+        "/api/sites",
+        Some(json!({"project_id": blog["id"], "name": "Blog", "domain": "blog.example"})),
+        Some(&editor),
+        Some(BROWSER),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{blog_site}");
+    let token = create_token(
+        &app,
+        &editor,
+        &["insights:delete"],
+        json!({"projects": [editor.project_id], "error_apps": []}),
+    )
+    .await;
+
+    let reset = |site: &Value| format!("/api/sites/{}/analytics", site["id"].as_str().unwrap());
+    let (status, problem) = with_token(&app, "DELETE", &reset(&blog_site), None, &token).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{problem}");
+    let (status, problem) = with_token(&app, "DELETE", &reset(&shop_site), None, &token).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{problem}");
+}
+
+#[tokio::test]
+async fn a_limited_token_cannot_put_a_link_on_a_hidden_host() {
+    let (app, state) = app().await;
+    let editor = editor_session(&state).await.unwrap();
+    let (status, blog, _) = call(
+        &app,
+        "POST",
+        "/api/projects",
+        Some(json!({"name": "Blog"})),
+        Some(&editor),
+        Some(BROWSER),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{blog}");
+    let shop_site = create_site(&app, &editor, "coolify.io").await;
+    let (status, blog_site, _) = call(
+        &app,
+        "POST",
+        "/api/sites",
+        Some(json!({"project_id": blog["id"], "name": "Blog", "domain": "blog.example"})),
+        Some(&editor),
+        Some(BROWSER),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{blog_site}");
+    let mut hosts = Vec::new();
+    for (hostname, site) in [("l.coolify.io", &shop_site), ("go.blog.test", &blog_site)] {
+        let (status, host, _) = call(
+            &app,
+            "POST",
+            "/api/link-hosts",
+            Some(json!({"hostname": hostname, "site_id": site["id"]})),
+            Some(&editor),
+            Some(BROWSER),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{host}");
+        hosts.push(host["id"].as_str().unwrap().to_owned());
+    }
+    sqlx::query("UPDATE domains SET verified = 1")
+        .execute(state.db.pool())
+        .await
+        .unwrap();
+    let [shop_host, blog_host] = [&hosts[0], &hosts[1]];
+    let token = create_token(
+        &app,
+        &editor,
+        &["insights:read", "insights:write"],
+        json!({ "projects": [editor.project_id], "error_apps": [] }),
+    )
+    .await;
+    let link = |host: &str, slug: &str| json!({"project_id": editor.project_id, "host_id": host, "slug": slug, "destination": "https://example.org"});
+
+    let (status, body) = with_token(
+        &app,
+        "POST",
+        "/api/links",
+        Some(link(blog_host, "a")),
+        &token,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    let (status, created) = with_token(
+        &app,
+        "POST",
+        "/api/links",
+        Some(link(shop_host, "b")),
+        &token,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let uri = format!("/api/links/{}", created["id"].as_str().unwrap());
+    let (status, body) = with_token(&app, "PUT", &uri, Some(link(blog_host, "b")), &token).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    let (_, saved) = with_token(&app, "GET", &uri, None, &token).await;
+    assert_eq!(saved["host_id"], json!(shop_host), "{saved}");
+}

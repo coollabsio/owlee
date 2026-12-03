@@ -16,8 +16,8 @@ pub(super) async fn visible_sources(
     member: &Member,
     project: &ProjectFilter,
 ) -> Result<HashMap<String, String>, AppError> {
-    let project = project.resolve(&state.db, member.workspace_id).await?;
-    Ok(sources::list(&state.db, member.workspace_id, project)
+    let projects = project.resolve(&state.db, member).await?;
+    Ok(sources::list(&state.db, member.workspace_id, &projects)
         .await?
         .into_iter()
         .map(|source| (source.id, source.name))

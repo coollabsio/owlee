@@ -171,7 +171,10 @@ pub async fn show(
     member: Member,
     Query(filter): Query<ProjectFilter>,
 ) -> Result<Json<Dashboard>, AppError> {
-    let project = filter.resolve(&state.db, member.workspace_id).await?;
+    // One project or all: the statements below bind a single project. Tokens
+    // never reach this route, and a limited one could not use it.
+    member.require_unlimited()?;
+    let project = filter.requested(&state.db, member.workspace_id).await?;
     let scope = Scope::new(member.workspace_id, project);
     let now = TimestampMillis::now();
     let db = &state.db;

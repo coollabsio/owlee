@@ -101,7 +101,7 @@ pub async fn list(
 ) -> Result<Json<ReplayPage>, AppError> {
     let paging = page.parse(REPLAY_PAGE)?;
     let project_id = project
-        .resolve(&state.db, member.workspace_id)
+        .requested(&state.db, member.workspace_id)
         .await?
         .map(|id| id.to_string())
         .unwrap_or_default();

@@ -957,3 +957,285 @@ async fn postgres_scopes_a_workspace_when_configured() {
     .await;
     assert_eq!(me["workspaces"].as_array().unwrap().len(), 1, "{me}");
 }
+
+async fn new_token(app: &App, session: &TestSession, scopes: &[&str], resources: Value) -> String {
+    let (status, created) = scoped(
+        app,
+        session,
+        "POST",
+        "/api/api-tokens",
+        Some(json!({ "name": "CI", "scopes": scopes, "expires_in_days": null, "resources": resources })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    created["token"].as_str().unwrap().to_owned()
+}
+
+async fn with_token(
+    app: &App,
+    token: &str,
+    method: &str,
+    uri: &str,
+    body: Option<Value>,
+) -> (StatusCode, Value) {
+    let mut request = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("authorization", format!("Bearer {token}"));
+    if body.is_some() {
+        request = request.header("content-type", "application/json");
+    }
+    let body = Body::from(body.map(|value| value.to_string()).unwrap_or_default());
+    let response = app
+        .router
+        .clone()
+        .oneshot(request.body(body).unwrap())
+        .await
+        .unwrap();
+    let status = response.status();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+
+const SETTINGS_SCOPES: [&str; 8] = [
+    "projects:read",
+    "projects:write",
+    "projects:delete",
+    "workspace:read",
+    "workspace:write",
+    "members:read",
+    "members:delete",
+    "audit:read",
+];
+
+#[tokio::test]
+async fn a_limited_token_sees_its_projects_and_no_workspace_settings() {
+    let app = app().await;
+    let owner = editor_session(&app.state).await.unwrap();
+    let shop = owner.project_id.to_string();
+    let (status, billing) = scoped(
+        &app,
+        &owner,
+        "POST",
+        "/api/projects",
+        Some(json!({ "name": "Billing" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{billing}");
+    let billing = billing["id"].as_str().unwrap().to_owned();
+    let limit = json!({ "projects": [billing], "error_apps": [] });
+    // Workspace-wide scopes cannot go with a resource limit.
+    let (status, problem) = scoped(
+        &app,
+        &owner,
+        "POST",
+        "/api/api-tokens",
+        Some(json!({ "name": "CI", "scopes": SETTINGS_SCOPES, "expires_in_days": null, "resources": limit })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{problem}");
+    let limited = new_token(&app, &owner, &SETTINGS_SCOPES[..4], limit).await;
+
+    let (status, projects) = with_token(&app, &limited, "GET", "/api/projects", None).await;
+    assert_eq!(status, StatusCode::OK, "{projects}");
+    assert_eq!(names(&projects), ["Billing"]);
+    let rename = Some(json!({ "name": "Shop" }));
+    let (status, _) = with_token(
+        &app,
+        &limited,
+        "PUT",
+        &format!("/api/projects/{shop}"),
+        rename,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = with_token(
+        &app,
+        &limited,
+        "DELETE",
+        &format!("/api/projects/{shop}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let rename = Some(json!({ "name": "Invoices" }));
+    let (status, renamed) = with_token(
+        &app,
+        &limited,
+        "PUT",
+        &format!("/api/projects/{billing}"),
+        rename,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{renamed}");
+
+    let (status, workspace) = with_token(&app, &limited, "GET", "/api/workspace", None).await;
+    assert_eq!(status, StatusCode::OK, "{workspace}");
+    assert_eq!(workspace["id"], owner.workspace_id.to_string());
+    assert_eq!(workspace["role"], "owner");
+
+    let (status, problem) = with_token(
+        &app,
+        &limited,
+        "POST",
+        "/api/projects",
+        Some(json!({ "name": "API" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{problem}");
+    assert_eq!(problem["code"], "resource_not_allowed");
+}
+
+#[tokio::test]
+async fn the_audit_log_pages_newest_first_for_editors() {
+    let app = app().await;
+    let owner = editor_session(&app.state).await.unwrap();
+    let member = member_session(&app.state, owner.workspace_id)
+        .await
+        .unwrap();
+    let token = new_token(&app, &owner, &SETTINGS_SCOPES, Value::Null).await;
+    for name in ["API", "Web"] {
+        let (status, _) = with_token(
+            &app,
+            &token,
+            "POST",
+            "/api/projects",
+            Some(json!({ "name": name })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED);
+    }
+    let (status, renamed) = with_token(
+        &app,
+        &token,
+        "PUT",
+        "/api/workspace",
+        Some(json!({ "name": "Renamed" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{renamed}");
+    let (_, workspace) = with_token(&app, &token, "GET", "/api/workspace", None).await;
+    assert_eq!(workspace["name"], "Renamed");
+
+    let mut actions = Vec::new();
+    let mut uri = "/api/audit?limit=2".to_owned();
+    loop {
+        let (status, page) = with_token(&app, &token, "GET", &uri, None).await;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        for item in page["items"].as_array().unwrap() {
+            assert_eq!(item["actor"]["id"], owner.user_id.to_string());
+            actions.push(item["action"].as_str().unwrap().to_owned());
+        }
+        match page["next_cursor"].as_str() {
+            Some(cursor) => uri = format!("/api/audit?limit=2&cursor={cursor}"),
+            None => break,
+        }
+    }
+    let ours: Vec<&str> = actions
+        .iter()
+        .map(String::as_str)
+        .filter(|action| action.starts_with("project.") || action.starts_with("workspace."))
+        .collect();
+    assert_eq!(
+        ours,
+        ["workspace.renamed", "project.created", "project.created"]
+    );
+
+    let (status, cookie_page) = scoped(&app, &owner, "GET", "/api/audit", None).await;
+    assert_eq!(status, StatusCode::OK, "{cookie_page}");
+    let (status, problem) = scoped(&app, &member, "GET", "/api/audit", None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{problem}");
+}
+
+fn membership_of(members: &Value, session: &TestSession) -> String {
+    members
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["user_id"] == session.user_id.to_string())
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+#[tokio::test]
+async fn an_admin_token_invites_and_changes_roles_but_only_the_owner_deletes_the_workspace() {
+    let app = app().await;
+    let owner = editor_session(&app.state).await.unwrap();
+    let admin = member_session(&app.state, owner.workspace_id)
+        .await
+        .unwrap();
+    let member = member_session(&app.state, owner.workspace_id)
+        .await
+        .unwrap();
+    let (_, members) = scoped(&app, &owner, "GET", "/api/members", None).await;
+    let admin_uri = format!("/api/members/{}", membership_of(&members, &admin));
+    let member_uri = format!("/api/members/{}", membership_of(&members, &member));
+    let promote = Some(json!({ "role": "admin" }));
+    let (status, _) = scoped(&app, &owner, "PUT", &admin_uri, promote.clone()).await;
+    assert_eq!(status, StatusCode::OK);
+    let scopes = ["members:read", "members:write"];
+    let token = new_token(&app, &admin, &scopes, Value::Null).await;
+
+    let invite = json!({ "email": "new@example.com", "role": "member" });
+    let (status, invitation) =
+        with_token(&app, &token, "POST", "/api/invitations", Some(invite)).await;
+    assert_eq!(status, StatusCode::CREATED, "{invitation}");
+    let (_, pending) = scoped(&app, &owner, "GET", "/api/invitations", None).await;
+    assert_eq!(pending[0]["email"], "new@example.com", "{pending}");
+
+    let owner_role = Some(json!({ "role": "owner" }));
+    let (status, _) = with_token(&app, &token, "PUT", &member_uri, owner_role).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (status, changed) = with_token(&app, &token, "PUT", &member_uri, promote).await;
+    assert_eq!(status, StatusCode::OK, "{changed}");
+    assert_eq!(changed["role"], "admin");
+
+    // An admin cannot choose `workspace:delete` (see api_tokens), and the route
+    // itself refuses anyone but the owner.
+    let (status, problem) = scoped(&app, &admin, "DELETE", "/api/workspace", None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{problem}");
+    assert_eq!(problem["code"], "forbidden");
+    let owner_token = new_token(&app, &owner, &["workspace:delete"], Value::Null).await;
+    let (status, _) = with_token(&app, &owner_token, "DELETE", "/api/workspace", None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _) = scoped(&app, &owner, "GET", "/api/workspace", None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn an_admin_token_that_removes_its_own_member_stops_working() {
+    let app = app().await;
+    let owner = editor_session(&app.state).await.unwrap();
+    let admin = member_session(&app.state, owner.workspace_id)
+        .await
+        .unwrap();
+    let (_, members) = scoped(&app, &owner, "GET", "/api/members", None).await;
+    let own = members
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["user_id"] == admin.user_id.to_string())
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let uri = format!("/api/members/{own}");
+    let (status, _) = scoped(&app, &owner, "PUT", &uri, Some(json!({ "role": "admin" }))).await;
+    assert_eq!(status, StatusCode::OK);
+    let token = new_token(
+        &app,
+        &admin,
+        &["members:read", "members:delete", "workspace:read"],
+        Value::Null,
+    )
+    .await;
+    let (status, _) = with_token(&app, &token, "DELETE", &uri, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _) = with_token(&app, &token, "GET", "/api/workspace", None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}

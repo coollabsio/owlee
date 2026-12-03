@@ -1,5 +1,6 @@
 //! All server integration tests, in one binary, so the server crate links once.
 
+mod admin_tokens;
 mod analytics_bench;
 mod api_tokens;
 mod auth;
@@ -22,5 +23,6 @@ mod s3;
 mod security_headers;
 mod setup;
 mod sourcemaps;
+mod status_tokens;
 mod telemetry;
 mod workspaces;

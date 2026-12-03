@@ -287,31 +287,169 @@ export const listSessions = () => api<AuthSession[]>("/api/auth/sessions");
 
 export const revokeSession = (id: string) => api<void>(`/api/auth/sessions/${id}`, { method: "DELETE" });
 
-export type ScopeProduct = "errors" | "replays" | "sourcemaps";
+export type ScopeProduct =
+  | "errors"
+  | "replays"
+  | "sourcemaps"
+  | "projects"
+  | "status"
+  | "agents"
+  | "notifications"
+  | "insights"
+  | "domains"
+  | "telemetry"
+  | "sources"
+  | "workspace"
+  | "members"
+  | "audit"
+  | "privacy"
+  | "admin";
 export type ScopeAccess = "read" | "write" | "delete";
 export type ApiScope = `${ScopeProduct}:${ScopeAccess}`;
 
 export const SCOPE_ACCESSES: ScopeAccess[] = ["read", "write", "delete"];
 
-/** One access row in the token form for each product that tokens can reach. */
-export const API_PRODUCTS: { product: ScopeProduct; label: string; hint: string; accesses: ScopeAccess[] }[] = [
+export type ScopeGroup = "Errors" | "Monitoring" | "Analytics" | "Logs and traces" | "Workspace" | "Instance";
+
+/**
+ * One access row in the token form for each product that tokens can reach. `accesses`, `editorOnly`, and `workspaceWide`
+ * match the server's `PRODUCTS`: a workspace member cannot choose an `editorOnly` product, and a token limited to projects
+ * or apps cannot hold a `workspaceWide` access.
+ */
+export const API_PRODUCTS: {
+  product: ScopeProduct;
+  group: ScopeGroup;
+  label: string;
+  hint: string;
+  accesses: ScopeAccess[];
+  editorOnly?: boolean;
+  workspaceWide?: ScopeAccess[];
+  ownerOnly?: ScopeAccess[];
+  installationAdminOnly?: boolean;
+}[] = [
   {
     product: "errors",
+    group: "Errors",
     label: "Errors",
     hint: "Read lists apps, issues, and events. Write also changes issue status and edits apps. Delete also deletes apps and issues.",
     accesses: SCOPE_ACCESSES,
   },
   {
     product: "replays",
+    group: "Errors",
     label: "Replay recordings",
     hint: "Read downloads the recorded pages of session replays. The replay list and details need only Errors read.",
     accesses: ["read"],
   },
   {
     product: "sourcemaps",
+    group: "Errors",
     label: "Source maps",
     hint: "Write uploads source maps from builds with sentry-cli or the Sentry bundler plugins.",
     accesses: ["write"],
+  },
+  {
+    product: "privacy",
+    group: "Errors",
+    label: "Personal data",
+    hint: "Read exports the error data of one person. Delete also erases it.",
+    accesses: ["read", "delete"],
+    editorOnly: true,
+    workspaceWide: ["read", "delete"],
+  },
+  {
+    product: "status",
+    group: "Monitoring",
+    label: "Status",
+    hint: "Monitors, status pages, incidents, and maintenances. Write creates and edits them and runs and tests checks. Delete also deletes them.",
+    accesses: SCOPE_ACCESSES,
+  },
+  {
+    product: "agents",
+    group: "Monitoring",
+    label: "Agents",
+    hint: "Private monitoring agents. Write creates and renames them and rotates their tokens, and shows the new token. Delete also deletes them.",
+    accesses: SCOPE_ACCESSES,
+  },
+  {
+    product: "notifications",
+    group: "Monitoring",
+    label: "Notifications",
+    hint: "Notification channels. Write creates, edits, and tests them. Delete also deletes them.",
+    accesses: SCOPE_ACCESSES,
+    editorOnly: true,
+    workspaceWide: SCOPE_ACCESSES,
+  },
+  {
+    product: "insights",
+    group: "Analytics",
+    label: "Insights",
+    hint: "Web analytics sites and their stats. Write creates sites and changes their settings. Delete also deletes them and resets their stats.",
+    accesses: SCOPE_ACCESSES,
+  },
+  {
+    product: "domains",
+    group: "Analytics",
+    label: "Domains",
+    hint: "Verified domains of the workspace. Write adds and verifies them. Delete also removes them.",
+    accesses: SCOPE_ACCESSES,
+    workspaceWide: SCOPE_ACCESSES,
+  },
+  {
+    product: "telemetry",
+    group: "Logs and traces",
+    label: "Telemetry",
+    hint: "Read searches logs, services, and traces.",
+    accesses: ["read"],
+  },
+  {
+    product: "sources",
+    group: "Logs and traces",
+    label: "Sources",
+    hint: "OTLP ingest sources. Write creates and edits them and rotates their ingest keys. Delete also deletes them.",
+    accesses: SCOPE_ACCESSES,
+  },
+  {
+    product: "projects",
+    group: "Workspace",
+    label: "Projects",
+    hint: "Read lists projects. Write creates and edits them. Delete also deletes them.",
+    accesses: SCOPE_ACCESSES,
+  },
+  {
+    product: "workspace",
+    group: "Workspace",
+    label: "Workspace",
+    hint: "Read shows the workspace. Write also renames it. Delete also deletes it, for the owner only.",
+    accesses: SCOPE_ACCESSES,
+    workspaceWide: ["write", "delete"],
+    ownerOnly: ["delete"],
+  },
+  {
+    product: "members",
+    group: "Workspace",
+    label: "Members",
+    hint: "Read lists members and pending invitations. Write also invites people and changes roles. Delete also removes members and revokes invitations.",
+    accesses: SCOPE_ACCESSES,
+    workspaceWide: SCOPE_ACCESSES,
+  },
+  {
+    product: "audit",
+    group: "Workspace",
+    label: "Audit log",
+    hint: "Read lists the audit log of the workspace.",
+    accesses: ["read"],
+    editorOnly: true,
+    workspaceWide: ["read"],
+  },
+  {
+    product: "admin",
+    group: "Instance",
+    label: "Instance admin",
+    hint: "Instance settings, accounts, and blob storage, with your own installation admin standing. Write changes them. Delete also deletes accounts and removes settings.",
+    accesses: SCOPE_ACCESSES,
+    workspaceWide: SCOPE_ACCESSES,
+    installationAdminOnly: true,
   },
 ];
 

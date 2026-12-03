@@ -17,7 +17,7 @@ use crate::state::AppState;
 
 pub use traces::trace_has_spans;
 
-pub fn api_routes() -> Router<AppState> {
+pub fn source_routes() -> Router<AppState> {
     Router::new()
         .route(
             "/telemetry-sources",
@@ -31,6 +31,11 @@ pub fn api_routes() -> Router<AppState> {
             "/telemetry-sources/{id}/rotate",
             post(sources::rotate_token),
         )
+}
+
+/// Logs, services, and traces. Read only.
+pub fn data_routes() -> Router<AppState> {
+    Router::new()
         .route("/logs", get(logs::search))
         .route("/logs/facets", get(logs::facets))
         .route("/logs/{id}", get(logs::detail))

@@ -8,7 +8,6 @@ use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 
 use axum::Json;
 use axum::extract::State;
-use axum_extra::extract::cookie::CookieJar;
 use owlee_platform::{AppKey, Database, TimestampMillis};
 use sqlx::Row;
 
@@ -731,9 +730,9 @@ async fn storage_view(state: &AppState) -> Result<Json<StorageView>, AppError> {
 
 async fn view(
     State(state): State<AppState>,
-    jar: CookieJar,
+    caller: crate::routes::Caller,
 ) -> Result<Json<StorageView>, AppError> {
-    crate::routes::require_root(&state, &jar).await?;
+    crate::routes::require_root(&state, caller).await?;
     storage_view(&state).await
 }
 
@@ -756,10 +755,10 @@ struct BucketBody {
 /// Saves the bucket after a probe that puts, gets, and deletes one object.
 async fn save_bucket(
     State(state): State<AppState>,
-    jar: CookieJar,
+    caller: crate::routes::Caller,
     Json(body): Json<BucketBody>,
 ) -> Result<Json<StorageView>, AppError> {
-    let actor = crate::routes::require_root(&state, &jar).await?;
+    let actor = crate::routes::require_root(&state, caller).await?;
     let saved = load_settings(&state.db, &state.config.app_key).await?;
     let secret = match body.secret_access_key.trim() {
         "" => saved
@@ -825,9 +824,9 @@ async fn save_bucket(
 
 async fn remove_bucket(
     State(state): State<AppState>,
-    jar: CookieJar,
+    caller: crate::routes::Caller,
 ) -> Result<Json<StorageView>, AppError> {
-    let actor = crate::routes::require_root(&state, &jar).await?;
+    let actor = crate::routes::require_root(&state, caller).await?;
     let saved = load_settings(&state.db, &state.config.app_key).await?;
     if saved.blobs_in_s3 || counts(&state.db).await?.in_bucket > 0 {
         return Err(AppError::Conflict(
@@ -847,10 +846,10 @@ struct SwitchBody {
 
 async fn set_switch(
     State(state): State<AppState>,
-    jar: CookieJar,
+    caller: crate::routes::Caller,
     Json(body): Json<SwitchBody>,
 ) -> Result<Json<StorageView>, AppError> {
-    let actor = crate::routes::require_root(&state, &jar).await?;
+    let actor = crate::routes::require_root(&state, caller).await?;
     let saved = load_settings(&state.db, &state.config.app_key).await?;
     if body.blobs_in_s3 && saved.bucket.is_none() {
         return Err(AppError::Conflict("Save a bucket first.".into()));

@@ -4,7 +4,7 @@
 
 use std::ops::DerefMut;
 
-use axum::extract::{FromRequestParts, Path, State};
+use axum::extract::{FromRequestParts, Path, Query, State};
 use axum::http::StatusCode;
 use axum::http::request::Parts;
 use axum::routing::{get, put};
@@ -14,9 +14,10 @@ use owlee_platform::{Backend, Database, Id, TimestampMillis};
 use serde::{Deserialize, Serialize};
 use sqlx::{Any, Row, Transaction};
 
-use crate::api_tokens::{Access, ApiProduct, ResourceLimit, Scope};
+use crate::api_tokens::ResourceLimit;
 use crate::error::AppError;
-use crate::repo::{User, millis, parse_id};
+use crate::paging::{Cursor, Key, PageParams, Paged};
+use crate::repo::{AuditEvent, User, millis, parse_id};
 use crate::routes::require_user;
 use crate::state::AppState;
 
@@ -67,6 +68,9 @@ pub struct Member {
     pub role: Role,
     /// `None` for a cookie session and for a token without a resource limit.
     pub limit: Option<ResourceLimit>,
+    /// The caller sent a personal API token. Token callers never see secrets
+    /// a cookie session of the same role sees, such as monitor URL query strings.
+    pub via_token: bool,
 }
 
 impl Member {
@@ -123,6 +127,7 @@ impl FromRequestParts<AppState> for Member {
             workspace_id,
             role: Role::from_row(&row)?,
             limit: None,
+            via_token: false,
         })
     }
 }
@@ -131,12 +136,7 @@ impl Member {
     /// The token names the workspace. A workspace header must name the same
     /// one. The route's product and the request method give the scope it needs.
     async fn from_token(parts: &Parts, state: &AppState, token: &str) -> Result<Self, AppError> {
-        let owner = crate::api_tokens::authenticate(state, token, TimestampMillis::now()).await?;
-        let product = parts
-            .extensions
-            .get::<ApiProduct>()
-            .copied()
-            .ok_or(AppError::TokenNotAllowed)?;
+        let owner = crate::api_tokens::authorize(parts, state, token).await?;
         if let Some(header) = parts.headers.get(WORKSPACE_HEADER) {
             let named = header
                 .to_str()
@@ -146,15 +146,12 @@ impl Member {
                 return Err(AppError::WorkspaceNotFound);
             }
         }
-        let needed = Scope::new(product, Access::for_method(&parts.method));
-        if !owner.scopes.contains(&needed) {
-            return Err(AppError::MissingScope(needed));
-        }
         Ok(Self {
             user: owner.user,
             workspace_id: owner.workspace_id,
             role: owner.role,
             limit: owner.limit,
+            via_token: true,
         })
     }
 }
@@ -175,6 +172,99 @@ pub async fn require_project(
         .ok_or(AppError::NotFound)
 }
 
+/// The projects a list covers: the `?project=` filter intersected with the
+/// token's resource limit.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub enum Projects {
+    /// Every project of the workspace.
+    #[default]
+    All,
+    /// These projects only. Empty matches nothing.
+    Only(Vec<Id>),
+}
+
+type AnyQuery<'q> = sqlx::query::Query<'q, Any, sqlx::any::AnyArguments<'q>>;
+
+impl Projects {
+    /// `" AND column IN ($first, …)"`, empty for `All`. Bind the ids with `bind`.
+    #[must_use]
+    pub fn sql(&self, column: &str, first: usize) -> String {
+        match self {
+            Self::All => String::new(),
+            Self::Only(ids) if ids.is_empty() => " AND 1 = 0".to_owned(),
+            Self::Only(ids) => {
+                let params: Vec<String> = (first..first + ids.len())
+                    .map(|n| format!("${n}"))
+                    .collect();
+                format!(" AND {column} IN ({})", params.join(", "))
+            }
+        }
+    }
+
+    /// How many parameters `sql` takes.
+    #[must_use]
+    pub fn params(&self) -> usize {
+        match self {
+            Self::All => 0,
+            Self::Only(ids) => ids.len(),
+        }
+    }
+
+    pub fn bind<'q>(&self, mut query: AnyQuery<'q>) -> AnyQuery<'q> {
+        if let Self::Only(ids) = self {
+            for id in ids {
+                query = query.bind(id.to_string());
+            }
+        }
+        query
+    }
+}
+
+impl Member {
+    fn limited_projects(&self) -> Option<&[Id]> {
+        self.limit.as_ref().map(|limit| limit.projects.as_slice())
+    }
+
+    /// The projects the member sees: all of them, or the token's limit.
+    #[must_use]
+    pub fn visible_projects(&self) -> Projects {
+        self.limited_projects()
+            .map_or(Projects::All, |projects| Projects::Only(projects.to_vec()))
+    }
+
+    /// For a lookup by id: 404 when the token's limit hides the project, the
+    /// same as a project in another workspace.
+    pub fn require_visible(&self, project_id: Id) -> Result<(), AppError> {
+        match self.limited_projects() {
+            Some(projects) if !projects.contains(&project_id) => Err(AppError::NotFound),
+            _ => Ok(()),
+        }
+    }
+
+    /// For the `project_id` of a create body: 404 unless the project is in the
+    /// workspace, 403 `resource_not_allowed` when the token's limit leaves it out.
+    pub async fn require_project_for_create(
+        &self,
+        db: &Database,
+        project_id: Id,
+    ) -> Result<(), AppError> {
+        require_project(db, self.workspace_id, project_id).await?;
+        match self.limited_projects() {
+            Some(projects) if !projects.contains(&project_id) => Err(AppError::ResourceNotAllowed),
+            _ => Ok(()),
+        }
+    }
+
+    /// For workspace-wide routes: 403 `resource_not_allowed` for a token with any limit.
+    pub fn require_unlimited(&self) -> Result<(), AppError> {
+        if self.limit.is_some() {
+            Err(AppError::ResourceNotAllowed)
+        } else {
+            Ok(())
+        }
+    }
+}
+
 /// The optional `?project=<id>` of a list route. Take it as
 /// `Query<ProjectFilter>` next to the route's own query struct.
 #[derive(Debug, Default, Deserialize)]
@@ -183,8 +273,21 @@ pub struct ProjectFilter {
 }
 
 impl ProjectFilter {
-    /// `None` lists the whole workspace. A malformed, unknown, or foreign id is 404.
-    pub async fn resolve(&self, db: &Database, workspace_id: Id) -> Result<Option<Id>, AppError> {
+    /// The filter within the member's limit. A malformed, unknown, foreign, or
+    /// hidden id is 404.
+    pub async fn resolve(&self, db: &Database, member: &Member) -> Result<Projects, AppError> {
+        match self.requested(db, member.workspace_id).await? {
+            Some(project_id) => {
+                member.require_visible(project_id)?;
+                Ok(Projects::Only(vec![project_id]))
+            }
+            None => Ok(member.visible_projects()),
+        }
+    }
+
+    /// The filter alone, without the token's limit, for Errors, whose limit
+    /// also names apps (see `Visible`). `None` lists the whole workspace.
+    pub async fn requested(&self, db: &Database, workspace_id: Id) -> Result<Option<Id>, AppError> {
         let Some(raw) = &self.project else {
             return Ok(None);
         };
@@ -225,15 +328,36 @@ pub struct CreatedWorkspace {
     pub project_id: Id,
 }
 
+/// Cookie only: the workspace list and create span workspaces, and a token
+/// belongs to one.
 pub fn routes() -> Router<AppState> {
+    Router::new().route(
+        "/workspaces",
+        get(list_workspaces).post(create_workspace_route),
+    )
+}
+
+pub(crate) fn workspace_routes() -> Router<AppState> {
+    Router::new().route(
+        "/workspace",
+        get(get_workspace)
+            .put(rename_workspace)
+            .delete(delete_workspace),
+    )
+}
+
+pub(crate) fn audit_routes() -> Router<AppState> {
+    Router::new().route("/audit", get(list_audit))
+}
+
+pub(crate) fn member_routes() -> Router<AppState> {
     Router::new()
-        .route(
-            "/workspaces",
-            get(list_workspaces).post(create_workspace_route),
-        )
-        .route("/workspace", put(rename_workspace).delete(delete_workspace))
         .route("/members", get(list_members))
         .route("/members/{id}", put(update_member).delete(remove_member))
+}
+
+pub(crate) fn project_routes() -> Router<AppState> {
+    Router::new()
         .route("/projects", get(list_projects).post(create_project))
         .route("/projects/{id}", put(update_project).delete(delete_project))
 }
@@ -346,7 +470,7 @@ pub async fn audit(
     member: &Member,
     action: &str,
     resource_type: &str,
-    resource_id: Option<Id>,
+    resource_id: Option<impl std::fmt::Display>,
     now: TimestampMillis,
 ) {
     let result = sqlx::query(
@@ -417,11 +541,54 @@ async fn create_workspace_route(
     ))
 }
 
+const AUDIT_PAGE: i64 = 50;
+
+/// Editors only, and only for a token without a resource limit: the log spans every project.
+async fn list_audit(
+    State(state): State<AppState>,
+    member: Member,
+    Query(page): Query<PageParams>,
+) -> Result<Json<Paged<AuditEvent>>, AppError> {
+    member.require_unlimited()?;
+    member.require_editor_to_read()?;
+    let paging = page.parse(AUDIT_PAGE)?;
+    let events = crate::repo::audit_page(
+        &state.db,
+        member.workspace_id,
+        paging.int_after()?,
+        paging.fetch(),
+    )
+    .await?;
+    Ok(Json(paging.finish(events, |event| {
+        Cursor::new(
+            Key::Int(event.occurred_at.as_millis()),
+            event.id.to_string(),
+        )
+    })))
+}
+
+async fn get_workspace(
+    State(state): State<AppState>,
+    member: Member,
+) -> Result<Json<WorkspaceAccess>, AppError> {
+    let row = sqlx::query("SELECT name, created_at FROM workspaces WHERE id = $1")
+        .bind(member.workspace_id.to_string())
+        .fetch_one(state.db.pool())
+        .await?;
+    Ok(Json(WorkspaceAccess {
+        id: member.workspace_id,
+        name: row.try_get("name")?,
+        role: member.role,
+        created_at: millis(&row, "created_at")?,
+    }))
+}
+
 async fn rename_workspace(
     State(state): State<AppState>,
     member: Member,
     Json(body): Json<NameBody>,
 ) -> Result<Json<WorkspaceAccess>, AppError> {
+    member.require_unlimited()?;
     member.require_editor()?;
     let name = name_field(&body.name)?;
     let now = TimestampMillis::now();
@@ -459,6 +626,7 @@ async fn delete_workspace(
             "Only the workspace owner can delete it.",
         ));
     }
+    member.require_unlimited()?;
     sqlx::query("DELETE FROM workspaces WHERE id = $1")
         .bind(member.workspace_id.to_string())
         .execute(state.db.pool())
@@ -479,6 +647,7 @@ async fn list_members(
     State(state): State<AppState>,
     member: Member,
 ) -> Result<Json<Vec<MemberRow>>, AppError> {
+    member.require_unlimited()?;
     let rows = sqlx::query(
         "SELECT m.id, m.user_id, m.role, m.created_at, u.email, u.display_name FROM memberships m \
          JOIN users u ON u.id = m.user_id \
@@ -534,6 +703,7 @@ async fn update_member(
     Json(body): Json<RoleBody>,
 ) -> Result<Json<MemberRow>, AppError> {
     member.require_editor()?;
+    member.require_unlimited()?;
     if body.role == Role::Owner {
         return Err(AppError::field("role", "Choose admin or member."));
     }
@@ -568,6 +738,7 @@ async fn remove_member(
     member: Member,
     Path(id): Path<Id>,
 ) -> Result<StatusCode, AppError> {
+    member.require_unlimited()?;
     let mut tx = state.db.begin_immediate().await?;
     let target = membership(&mut tx, member.workspace_id, id).await?;
     if target.user_id != member.user.id {
@@ -608,7 +779,9 @@ async fn list_projects(
     State(state): State<AppState>,
     member: Member,
 ) -> Result<Json<Vec<Project>>, AppError> {
-    Ok(Json(projects_in(&state.db, member.workspace_id).await?))
+    let mut projects = projects_in(&state.db, member.workspace_id).await?;
+    projects.retain(|project| member.require_visible(project.id).is_ok());
+    Ok(Json(projects))
 }
 
 pub async fn projects_in(db: &Database, workspace_id: Id) -> Result<Vec<Project>, sqlx::Error> {
@@ -641,6 +814,7 @@ async fn create_project(
     member: Member,
     Json(body): Json<ProjectBody>,
 ) -> Result<(StatusCode, Json<Project>), AppError> {
+    member.require_unlimited()?;
     member.require_editor()?;
     let name = name_field(&body.name)?;
     let color = color_field(body.color.as_deref())?;
@@ -677,6 +851,7 @@ async fn update_project(
     Path(id): Path<Id>,
     Json(body): Json<ProjectBody>,
 ) -> Result<Json<Project>, AppError> {
+    member.require_visible(id)?;
     member.require_editor()?;
     let name = name_field(&body.name)?;
     let color = color_field(body.color.as_deref())?;
@@ -719,6 +894,7 @@ async fn delete_project(
     member: Member,
     Path(id): Path<Id>,
 ) -> Result<StatusCode, AppError> {
+    member.require_visible(id)?;
     member.require_editor()?;
     let mut tx = state.db.begin_immediate().await?;
     lock_workspace(&mut tx, &state.db, member.workspace_id).await?;

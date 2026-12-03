@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { InfoCircle } from "reicon-react";
 import { Segmented } from "@/components/ui";
-import { type ApiScope, type ErrorApp, type Project, SCOPE_ACCESSES, type ScopeAccess, type ScopeProduct, type TokenResources } from "@/lib/api";
+import { type ApiScope, type ErrorApp, type Project, SCOPE_ACCESSES, type ScopeAccess, type ScopeGroup, type ScopeProduct, type TokenResources } from "@/lib/api";
 
 export type AccessLevel = "none" | ScopeAccess;
 
@@ -35,36 +35,77 @@ function InfoTip({ text }: { text: string }) {
   );
 }
 
-export type AccessRow = { product: ScopeProduct; label: string; hint: string; accesses: readonly ScopeAccess[] };
+export type AccessRow = {
+  product: ScopeProduct;
+  group: ScopeGroup;
+  label: string;
+  hint: string;
+  accesses: readonly ScopeAccess[];
+  editorOnly?: boolean;
+  workspaceWide?: readonly ScopeAccess[];
+  ownerOnly?: readonly ScopeAccess[];
+};
 
-/** One row per product with a No access / Read / Write / Delete choice. `readOnly` limits every row to Read. */
-export function AccessPicker({ rows, scopes, onChange, readOnly }: { rows: AccessRow[]; scopes: ApiScope[]; onChange: (scopes: ApiScope[]) => void; readOnly?: boolean }) {
+/**
+ * Who the token is for: `member` without write, delete, or editor-only products; `owner` with the owner-only accesses;
+ * `limited` without workspace-wide accesses.
+ */
+export type AccessHolder = { member: boolean; owner: boolean; limited: boolean };
+
+/** Why the holder cannot choose this access, or `undefined` when it can. The server rejects the same choices. */
+export function lockedReason(row: AccessRow, access: ScopeAccess, holder: AccessHolder): string | undefined {
+  if (holder.member && row.editorOnly) return "Only workspace owners and admins can see this.";
+  if (holder.member && access !== "read") return "Only workspace owners and admins can grant write or delete.";
+  if (!holder.owner && row.ownerOnly?.includes(access)) return "Only the workspace owner can grant this.";
+  if (holder.limited && row.workspaceWide?.includes(access)) return "This covers the whole workspace. Choose all projects and apps to grant it.";
+  return undefined;
+}
+
+/** The scopes without the ones the holder cannot use, for when the role or the resource limit changes. */
+export function usableScopes(scopes: readonly ApiScope[], rows: readonly AccessRow[], holder: AccessHolder): ApiScope[] {
+  return scopes.filter((scope) => {
+    const [product, access] = scope.split(":") as [ScopeProduct, ScopeAccess];
+    const row = rows.find((candidate) => candidate.product === product);
+    return row !== undefined && lockedReason(row, access, holder) === undefined;
+  });
+}
+
+/** One row per product with a No access / Read / Write / Delete choice, under a heading per group. Accesses the holder cannot use are disabled. */
+export function AccessPicker({ rows, scopes, onChange, holder }: { rows: AccessRow[]; scopes: ApiScope[]; onChange: (scopes: ApiScope[]) => void; holder: AccessHolder }) {
+  const groups = [...new Set(rows.map((row) => row.group))];
+  return (
+    <div className="flex flex-col gap-4">
+      {groups.map((group) => (
+        <div key={group} role="group" aria-label={group} className="flex flex-col gap-3">
+          <span className="border-b border-[var(--ui-divider)] pb-1 text-[0.75rem] font-medium text-[var(--ui-fg-dim)]">{group}</span>
+          {rows.filter((row) => row.group === group).map((row) => <AccessRowPicker key={row.product} row={row} scopes={scopes} onChange={onChange} holder={holder} />)}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function AccessRowPicker({ row, scopes, onChange, holder }: { row: AccessRow; scopes: ApiScope[]; onChange: (scopes: ApiScope[]) => void; holder: AccessHolder }) {
+  const level = accessLevel(scopes, row.product);
   return (
     <div className="flex flex-col gap-3">
-      {rows.map((row) => {
-        const level = accessLevel(scopes, row.product);
-        return (
-          <div key={row.product} className="flex flex-col gap-3">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <span className="inline-flex items-center gap-1 text-[0.8125rem] font-medium text-[var(--ui-fg)]">
-                {row.label}
-                <InfoTip text={row.hint} />
-              </span>
-              <Segmented
-                aria-label={`${row.label} access`}
-                value={level}
-                onChange={(next) => onChange(withAccessLevel(scopes, row, next))}
-                options={(["none", ...row.accesses] as const).map((option) => {
-                  const locked = readOnly === true && (option === "write" || option === "delete");
-                  const included = option !== "none" && level !== "none" && SCOPE_ACCESSES.indexOf(option) < SCOPE_ACCESSES.indexOf(level);
-                  return { value: option, label: LEVEL_LABELS[option], disabled: locked, included, title: locked ? "Only workspace owners and admins can grant write or delete." : undefined };
-                })}
-              />
-            </div>
-            <p className="-mt-2 text-right text-[0.75rem] text-[var(--ui-fg-faint)]">{levelSummary(row, level)}</p>
-          </div>
-        );
-      })}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <span className="inline-flex items-center gap-1 text-[0.8125rem] font-medium text-[var(--ui-fg)]">
+          {row.label}
+          <InfoTip text={row.hint} />
+        </span>
+        <Segmented
+          aria-label={`${row.label} access`}
+          value={level}
+          onChange={(next) => onChange(withAccessLevel(scopes, row, next))}
+          options={(["none", ...row.accesses] as const).map((option) => {
+            const locked = option === "none" ? undefined : lockedReason(row, option, holder);
+            const included = option !== "none" && level !== "none" && SCOPE_ACCESSES.indexOf(option) < SCOPE_ACCESSES.indexOf(level);
+            return { value: option, label: LEVEL_LABELS[option], disabled: locked !== undefined, included, title: locked };
+          })}
+        />
+      </div>
+      <p className="-mt-2 text-right text-[0.75rem] text-[var(--ui-fg-faint)]">{levelSummary(row, level)}</p>
     </div>
   );
 }

@@ -347,7 +347,8 @@ async fn exercise(config: Config) {
     trace_list_filters(config.clone()).await;
     trace_detail_with_logs_and_errors(config.clone()).await;
     span_quota_gives_partial_success_then_429(config.clone()).await;
-    span_retention_keeps_rollups(config).await;
+    span_retention_keeps_rollups(config.clone()).await;
+    limited_tokens_see_their_project_only(config).await;
 }
 
 async fn stores_protobuf_json_and_gzip(config: Config) {
@@ -1949,4 +1950,143 @@ async fn span_retention_keeps_rollups(config: Config) {
         .await,
         0
     );
+}
+
+impl Harness {
+    async fn bearer(&self, token: &str, method: &str, uri: &str, body: Option<Value>) -> Hit {
+        let body = body
+            .map(|body| body.to_string().into_bytes())
+            .unwrap_or_default();
+        let headers = [
+            ("authorization", format!("Bearer {token}")),
+            ("content-type", JSON.to_owned()),
+        ];
+        self.send(method, uri, body, &headers).await
+    }
+
+    async fn token(&self, scopes: &[&str], resources: Value) -> String {
+        let created = self
+            .editor(
+                "POST",
+                "/api/api-tokens",
+                Some(json!({ "name": "CI", "scopes": scopes, "expires_in_days": null, "resources": resources })),
+            )
+            .await;
+        assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.json());
+        created.json()["token"].as_str().unwrap().to_owned()
+    }
+}
+
+/// D13/D14: a token limited to one project sees nothing of another.
+async fn limited_tokens_see_their_project_only(config: Config) {
+    let h = Harness::new(config).await;
+    let shop = h.source("shop").await;
+    let billing_project = h
+        .editor("POST", "/api/projects", Some(json!({ "name": "Billing" })))
+        .await
+        .json()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let created = h
+        .editor(
+            "POST",
+            "/api/telemetry-sources",
+            Some(json!({ "project_id": billing_project, "name": "billing" })),
+        )
+        .await
+        .json();
+    let billing = Source {
+        id: created["id"].as_str().unwrap().to_owned(),
+        token: created["token"].as_str().unwrap().to_owned(),
+    };
+    let trace = hex_of(0xb1, 16);
+    let mut shop_log = Record::new(9, "shop log");
+    shop_log.trace_id = vec![0xb1; 16];
+    for (source, record) in [(&shop, shop_log), (&billing, Record::new(9, "billing log"))] {
+        let hit = h
+            .otlp(
+                "logs",
+                &source.token,
+                PROTOBUF,
+                protobuf_logs("api", vec![record]),
+            )
+            .await;
+        assert_eq!(hit.status, StatusCode::OK);
+    }
+    h.spans(&shop, "api", vec![TestSpan::server(0xb1, 1, "GET /")])
+        .await;
+    let billing_app = h
+        .editor(
+            "POST",
+            "/api/error-apps",
+            Some(json!({ "name": "Billing", "platform": "node", "project_id": billing_project })),
+        )
+        .await
+        .json();
+    h.error_event(&billing_app, Some(&trace)).await;
+    let billing_log = h
+        .editor("GET", &format!("/api/logs?project={billing_project}"), None)
+        .await
+        .json()["items"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let token = h
+        .token(
+            &["telemetry:read", "sources:read", "sources:write"],
+            json!({ "projects": [h.editor.project_id], "error_apps": [] }),
+        )
+        .await;
+    let logs = h.bearer(&token, "GET", "/api/logs", None).await;
+    assert_eq!(logs.status, StatusCode::OK, "{:?}", logs.json());
+    let bodies: Vec<Value> = logs.json()["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["body"].clone())
+        .collect();
+    assert_eq!(bodies, [json!("shop log")]);
+    let hidden_log = h
+        .bearer(&token, "GET", &format!("/api/logs/{billing_log}"), None)
+        .await;
+    assert_eq!(hidden_log.status, StatusCode::NOT_FOUND);
+    let patched = h
+        .bearer(
+            &token,
+            "PATCH",
+            &format!("/api/telemetry-sources/{}", billing.id),
+            Some(json!({ "name": "mine" })),
+        )
+        .await;
+    assert_eq!(patched.status, StatusCode::NOT_FOUND);
+    let created = h
+        .bearer(
+            &token,
+            "POST",
+            "/api/telemetry-sources",
+            Some(json!({ "project_id": billing_project, "name": "mine" })),
+        )
+        .await;
+    assert_eq!(created.status, StatusCode::FORBIDDEN);
+    assert_eq!(created.json()["code"], "resource_not_allowed");
+
+    // The trace page shows the shop's spans and log, not the billing app's error event.
+    let detail = h
+        .bearer(&token, "GET", &format!("/api/traces/{trace}"), None)
+        .await;
+    assert_eq!(detail.status, StatusCode::OK, "{:?}", detail.json());
+    assert_eq!(detail.json()["spans"].as_array().unwrap().len(), 1);
+    assert_eq!(detail.json()["logs"][0]["body"], "shop log");
+    assert_eq!(detail.json()["errors"], json!([]));
+    let unlimited = h.editor("GET", &format!("/api/traces/{trace}"), None).await;
+    assert_eq!(unlimited.json()["errors"].as_array().unwrap().len(), 1);
+
+    let reader = h.token(&["telemetry:read"], Value::Null).await;
+    let sources = h
+        .bearer(&reader, "GET", "/api/telemetry-sources", None)
+        .await;
+    assert_eq!(sources.status, StatusCode::FORBIDDEN);
+    assert_eq!(sources.json()["code"], "missing_scope");
 }

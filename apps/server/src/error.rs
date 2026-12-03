@@ -66,7 +66,7 @@ impl std::fmt::Display for AppError {
             Self::CrossOrigin { .. } => formatter.write_str("forbidden: cross-origin request"),
             Self::NotFound => formatter.write_str("not found"),
             Self::TokenNotAllowed => formatter.write_str("forbidden: token not allowed"),
-            Self::MissingScope(scope) => write!(formatter, "forbidden: needs {}", scope.as_str()),
+            Self::MissingScope(scope) => write!(formatter, "forbidden: needs {scope}"),
             Self::ResourceNotAllowed => formatter.write_str("forbidden: resource not allowed"),
             Self::WorkspaceNotFound => formatter.write_str("workspace not found"),
             Self::Busy => formatter.write_str("check already running"),
@@ -146,7 +146,7 @@ impl IntoResponse for AppError {
                 title: "Missing scope".to_owned(),
                 status: 403,
                 code: "missing_scope".to_owned(),
-                detail: format!("This token needs the {} scope.", scope.as_str()),
+                detail: format!("This token needs the {scope} scope."),
                 fields: None,
             },
             Self::ResourceNotAllowed => Problem {

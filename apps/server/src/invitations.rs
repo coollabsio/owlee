@@ -7,7 +7,7 @@ use std::ops::DerefMut;
 
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use axum_extra::extract::cookie::CookieJar;
 use owlee_platform::{Id, TimestampMillis, generate_token, hash_token, normalize_email};
@@ -43,19 +43,27 @@ struct Invitation {
     url: Option<String>,
 }
 
+/// Cookie only: the invited person previews and accepts with the link token.
 pub fn routes() -> Router<AppState> {
     Router::new()
-        .route("/invitations", get(list).post(create))
-        // `id` is an invitation id for DELETE and the link token for GET.
-        .route("/invitations/{id}", get(preview).delete(revoke))
+        // The link token, not an invitation id.
+        .route("/invitations/{id}", get(preview))
         .route("/invitations/{id}/accept", post(accept))
         .route("/invitations/{id}/register", post(register))
+}
+
+/// `Members` routes for tokens. `id` is an invitation id.
+pub(crate) fn member_routes() -> Router<AppState> {
+    Router::new()
+        .route("/invitations", get(list).post(create))
+        .route("/invitations/{id}", delete(revoke))
 }
 
 async fn list(
     State(state): State<AppState>,
     member: Member,
 ) -> Result<Json<Vec<Invitation>>, AppError> {
+    member.require_unlimited()?;
     member.require_editor_to_read()?;
     let rows = sqlx::query(&format!(
         "SELECT id, email, role, expires_at, created_at FROM workspace_invitations \
@@ -94,6 +102,7 @@ async fn create(
     Json(body): Json<CreateBody>,
 ) -> Result<(StatusCode, Json<Invitation>), AppError> {
     member.require_editor()?;
+    member.require_unlimited()?;
     if body.role == Role::Owner {
         return Err(AppError::field("role", "Choose admin or member."));
     }
@@ -200,6 +209,7 @@ async fn revoke(
     member: Member,
     Path(id): Path<Id>,
 ) -> Result<StatusCode, AppError> {
+    member.require_unlimited()?;
     member.require_editor()?;
     let now = TimestampMillis::now();
     let revoked = sqlx::query(&format!(

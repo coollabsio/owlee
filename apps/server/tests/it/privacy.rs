@@ -377,3 +377,50 @@ async fn privacy_requests_stay_inside_the_workspace() {
     assert_eq!(body["events"][0]["id"], in_first.as_str(), "{body}");
     assert_eq!(body["events"].as_array().unwrap().len(), 1);
 }
+
+#[tokio::test]
+async fn a_token_without_a_resource_limit_serves_privacy_requests() {
+    let state = boot(config()).await.unwrap();
+    let app = router(state.clone());
+    let editor = editor_session(&state).await.unwrap();
+    let (app_id, key) = create_app(&app, &editor, "Shop").await;
+    let event = "f".repeat(32);
+    store_event(
+        &app,
+        &app_id,
+        &key,
+        failure(&event, json!({"email": "ada@example.com"})),
+    )
+    .await;
+    let token = |resources: Value| {
+        send(
+            &app,
+            "POST",
+            "/api/api-tokens",
+            json!({
+                "name": "DSR",
+                "scopes": ["privacy:read", "privacy:delete"],
+                "expires_in_days": null,
+                "resources": resources,
+            }),
+            Some(&editor),
+            &[],
+        )
+    };
+    // Privacy requests cover the whole workspace, so a resource limit cannot hold them.
+    let (status, problem) =
+        token(json!({ "projects": [editor.project_id], "error_apps": [] })).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{problem}");
+    let (status, created) = token(Value::Null).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let unlimited = format!("Bearer {}", created["token"].as_str().unwrap());
+
+    let export = "/api/privacy/errors?user=ada%40example.com";
+    let bearer: &[(&str, &str)] = &[("authorization", &unlimited)];
+    let (status, body) = send(&app, "GET", export, Value::Null, None, bearer).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["events"][0]["id"], event.as_str(), "{body}");
+    let (status, body) = send(&app, "DELETE", export, Value::Null, None, bearer).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, json!({"deleted": 1}));
+}

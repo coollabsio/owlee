@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 
 use crate::state::AppState;
 
-static V1: LazyLock<Value> = LazyLock::new(|| {
+pub(crate) static V1: LazyLock<Value> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../openapi/v1.json")).expect("openapi/v1.json is valid JSON")
 });
 

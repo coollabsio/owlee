@@ -19,7 +19,7 @@ use super::logs::{LOG_COLUMNS, LogView, log_from_row};
 use crate::error::AppError;
 use crate::paging::{Cursor, Key, PageParams};
 use crate::state::AppState;
-use crate::workspaces::{Member, ProjectFilter};
+use crate::workspaces::{Member, ProjectFilter, Projects};
 
 const DAY_MS: i64 = 86_400_000;
 const TRACE_RANGE_MS: i64 = 15 * 60 * 1000;
@@ -528,8 +528,9 @@ pub async fn detail(
     if trace_id.len() != 32 || !trace_id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return Err(AppError::NotFound);
     }
-    let project_id = project.resolve(&state.db, member.workspace_id).await?;
+    // 404 for a `?project=` the member cannot see.
     let sources = visible_sources(&state, &member, &project).await?;
+    let requested = project.requested(&state.db, member.workspace_id).await?;
     let (mut spans, mut logs) = (Vec::new(), Vec::new());
     if !sources.is_empty() {
         let mut filter = Filter::default();
@@ -560,7 +561,7 @@ pub async fn detail(
             .map(|row| log_from_row(row, &sources))
             .collect::<Result<_, _>>()?;
     }
-    let errors = trace_errors(&state.db, member.workspace_id, project_id, &trace_id).await?;
+    let errors = trace_errors(&state.db, &member, requested, &trace_id).await?;
     if spans.is_empty() && logs.is_empty() && errors.is_empty() {
         return Err(AppError::NotFound);
     }
@@ -627,24 +628,44 @@ pub async fn detail(
     }))
 }
 
-/// Error events of the trace in the workspace's apps, optionally of one project.
+/// Error events of the trace in the apps the member can see, in `project` when given.
+/// A token's limit reaches an app through its project or by id, as `errors::store::Visible`.
 async fn trace_errors(
     db: &Database,
-    workspace_id: Id,
-    project_id: Option<Id>,
+    member: &Member,
+    project: Option<Id>,
     trace_id: &str,
 ) -> Result<Vec<TraceError>, sqlx::Error> {
-    let rows = sqlx::query(&format!(
+    let mut filter = Filter::default();
+    let id = filter.text(trace_id);
+    let workspace = filter.text(&member.workspace_id.to_string());
+    filter.sql.push(format!(
+        "e.trace_id = {id} AND p.workspace_id = {workspace}"
+    ));
+    if let Some(project) = project {
+        let project = filter.text(&project.to_string());
+        filter.sql.push(format!("a.project_id = {project}"));
+    }
+    if let Some(limit) = &member.limit {
+        let mut reach = vec!["1 = 0".to_owned()];
+        for project in &limit.projects {
+            reach.push(format!(
+                "a.project_id = {}",
+                filter.text(&project.to_string())
+            ));
+        }
+        for app in &limit.error_apps {
+            reach.push(format!("a.id = {}", filter.text(app)));
+        }
+        filter.sql.push(format!("({})", reach.join(" OR ")));
+    }
+    let sql = format!(
         "SELECT e.id, e.issue_id, e.title, e.level, e.timestamp, e.app_id FROM events e \
          JOIN error_apps a ON a.id = e.app_id JOIN projects p ON p.id = a.project_id \
-         WHERE e.trace_id = $1 AND p.workspace_id = $2 AND ($3 = '' OR a.project_id = $3) \
-         ORDER BY e.timestamp, e.id LIMIT {TRACE_ERRORS}"
-    ))
-    .bind(trace_id)
-    .bind(workspace_id.to_string())
-    .bind(project_id.map(|id| id.to_string()).unwrap_or_default())
-    .fetch_all(db.pool())
-    .await?;
+         WHERE {} ORDER BY e.timestamp, e.id LIMIT {TRACE_ERRORS}",
+        filter.clause()
+    );
+    let rows = filter.query(&sql).fetch_all(db.pool()).await?;
     rows.iter()
         .map(|row| {
             Ok(TraceError {
@@ -659,20 +680,23 @@ async fn trace_errors(
         .collect()
 }
 
-/// Whether a live source of the workspace has spans of the trace, for `traceSpans` on events.
+/// Whether a live source in `projects` of the workspace has spans of the trace,
+/// for `traceSpans` on events.
 pub async fn trace_has_spans(
     db: &Database,
     workspace_id: Id,
+    projects: &Projects,
     trace_id: &str,
 ) -> Result<bool, sqlx::Error> {
-    let row = sqlx::query(
+    let sql = format!(
         "SELECT 1 AS found FROM spans s JOIN telemetry_sources t ON t.id = s.source_id \
          JOIN projects p ON p.id = t.project_id \
-         WHERE s.trace_id = $1 AND p.workspace_id = $2 AND t.deleted_at IS NULL LIMIT 1",
-    )
-    .bind(trace_id)
-    .bind(workspace_id.to_string())
-    .fetch_optional(db.pool())
-    .await?;
+         WHERE s.trace_id = $1 AND p.workspace_id = $2 AND t.deleted_at IS NULL{} LIMIT 1",
+        projects.sql("p.id", 3)
+    );
+    let query = sqlx::query(&sql)
+        .bind(trace_id)
+        .bind(workspace_id.to_string());
+    let row = projects.bind(query).fetch_optional(db.pool()).await?;
     Ok(row.is_some())
 }

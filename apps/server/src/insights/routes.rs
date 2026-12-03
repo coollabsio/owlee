@@ -25,7 +25,7 @@ use crate::intake::{BodyRefusal, DropReason, read_body};
 use crate::peer::Client;
 use crate::quota;
 use crate::state::AppState;
-use crate::workspaces::{Member, ProjectFilter, require_project};
+use crate::workspaces::{Member, ProjectFilter, Projects};
 
 const SCRIPT: &str = include_str!("tracker.js");
 
@@ -38,9 +38,9 @@ pub fn api_routes() -> Router<AppState> {
                 .put(update_site)
                 .delete(delete_site),
         )
+        .route("/sites/{id}/analytics", axum::routing::delete(reset_site))
         .route("/sites/{id}/quota", axum::routing::put(set_site_quota))
         .route("/sites/{id}/origin", axum::routing::put(set_site_origin))
-        .route("/sites/{id}/analytics", axum::routing::delete(reset_site))
         .route("/sites/{id}/public", axum::routing::put(update_site_public))
         .route("/sites/{id}/overview", axum::routing::get(site_overview))
         .route(
@@ -59,12 +59,6 @@ pub fn api_routes() -> Router<AppState> {
             "/sites/{id}/visitors/{visitor_id}",
             axum::routing::get(visitor_detail),
         )
-        .route(
-            "/domains",
-            axum::routing::get(list_domains).post(create_domain),
-        )
-        .route("/domains/{id}", axum::routing::delete(delete_domain))
-        .route("/domains/{id}/verify", axum::routing::post(verify_domain))
         .route(
             "/link-hosts",
             axum::routing::get(list_link_hosts).post(create_link_host),
@@ -86,6 +80,22 @@ pub fn api_routes() -> Router<AppState> {
             "/links/{id}/breakdown/{dimension}",
             axum::routing::get(link_breakdown),
         )
+}
+
+/// Verified domains, which gate ingest for the whole workspace.
+pub fn domain_routes() -> Router<AppState> {
+    Router::new()
+        .route(
+            "/domains",
+            axum::routing::get(list_domains).post(create_domain),
+        )
+        .route("/domains/{id}", axum::routing::delete(delete_domain))
+        .route("/domains/{id}/verify", axum::routing::post(verify_domain))
+}
+
+/// Shared stats pages. No auth.
+pub fn public_api_routes() -> Router<AppState> {
+    Router::new()
         .route(
             "/public/sites/{slug}/overview",
             axum::routing::get(public_site_overview),
@@ -619,23 +629,16 @@ async fn list_sites(
     member: Member,
     Query(filter): Query<ProjectFilter>,
 ) -> Result<Json<Value>, AppError> {
-    let project = filter.resolve(&state.db, member.workspace_id).await?;
+    let projects = filter.resolve(&state.db, &member).await?;
     let sql = format!(
         "SELECT {SITE_COLUMNS} FROM insight_sites s JOIN projects p ON p.id = s.project_id \
          WHERE p.workspace_id = $2{} ORDER BY s.created_at",
-        if project.is_some() {
-            " AND s.project_id = $3"
-        } else {
-            ""
-        },
+        projects.sql("s.project_id", 3),
     );
-    let mut query = sqlx::query(&sql)
+    let query = sqlx::query(&sql)
         .bind(now_secs() - 86_400)
         .bind(member.workspace_id.to_string());
-    if let Some(project) = project {
-        query = query.bind(project.to_string());
-    }
-    let rows = query.fetch_all(state.db.pool()).await?;
+    let rows = projects.bind(query).fetch_all(state.db.pool()).await?;
     let mut sites = Vec::with_capacity(rows.len());
     for row in &rows {
         sites.push(site_json(&state, row).await?);
@@ -678,7 +681,10 @@ async fn create_site(
     .await
     .map_err(map_db)?;
     crate::verify::ensure_domain(&state.db, &member.workspace_id.to_string(), &domain).await?;
-    Ok((StatusCode::CREATED, Json(fetch_site(&state, &id).await?)))
+    Ok((
+        StatusCode::CREATED,
+        Json(fetch_site(&state, member.workspace_id, &id).await?),
+    ))
 }
 
 async fn get_site(
@@ -686,8 +692,8 @@ async fn get_site(
     member: Member,
     Path(id): Path<String>,
 ) -> Result<Json<Value>, AppError> {
-    require_site(&state.db, member.workspace_id, &id).await?;
-    Ok(Json(fetch_site(&state, &id).await?))
+    require_site(&state.db, &member, &id).await?;
+    Ok(Json(fetch_site(&state, member.workspace_id, &id).await?))
 }
 
 async fn update_site(
@@ -697,7 +703,7 @@ async fn update_site(
     Json(body): Json<SiteBody>,
 ) -> Result<Json<Value>, AppError> {
     member.require_editor()?;
-    require_site(&state.db, member.workspace_id, &id).await?;
+    require_site(&state.db, &member, &id).await?;
     let name = field("name", clean_name(&body.name))?;
     let domain = field("domain", clean_host(&body.domain))?;
     let color = match body.color {
@@ -718,7 +724,7 @@ async fn update_site(
         return Err(AppError::NotFound);
     }
     crate::verify::ensure_domain(&state.db, &member.workspace_id.to_string(), &domain).await?;
-    Ok(Json(fetch_site(&state, &id).await?))
+    Ok(Json(fetch_site(&state, member.workspace_id, &id).await?))
 }
 
 async fn delete_site(
@@ -727,7 +733,7 @@ async fn delete_site(
     Path(id): Path<String>,
 ) -> Result<StatusCode, AppError> {
     member.require_editor()?;
-    require_site(&state.db, member.workspace_id, &id).await?;
+    require_site(&state.db, &member, &id).await?;
     let changed = sqlx::query("DELETE FROM insight_sites WHERE id = $1")
         .bind(id)
         .execute(state.db.pool())
@@ -745,7 +751,7 @@ async fn reset_site(
     Path(id): Path<String>,
 ) -> Result<StatusCode, AppError> {
     member.require_editor()?;
-    require_site(&state.db, member.workspace_id, &id).await?;
+    require_site(&state.db, &member, &id).await?;
     for sql in [
         "DELETE FROM insight_events WHERE site_id = $1",
         "DELETE FROM insight_visits WHERE site_id = $1",
@@ -765,7 +771,7 @@ async fn update_site_public(
     Json(body): Json<PublicBody>,
 ) -> Result<Json<Value>, AppError> {
     member.require_editor()?;
-    require_site(&state.db, member.workspace_id, &id).await?;
+    require_site(&state.db, &member, &id).await?;
     save_public(
         &state.db,
         "UPDATE insight_sites SET public_enabled = $1, public_slug = $2, public_threshold = $3, public_sections = $4 WHERE id = $5",
@@ -774,7 +780,7 @@ async fn update_site_public(
         SITE_SECTIONS,
     )
     .await?;
-    Ok(Json(fetch_site(&state, &id).await?))
+    Ok(Json(fetch_site(&state, member.workspace_id, &id).await?))
 }
 
 async fn site_overview(
@@ -783,7 +789,7 @@ async fn site_overview(
     Path(id): Path<String>,
     Query(range): Query<RangeQuery>,
 ) -> Result<Json<Value>, AppError> {
-    require_site(&state.db, member.workspace_id, &id).await?;
+    require_site(&state.db, &member, &id).await?;
     Ok(Json(site_totals(&state.db, &id, range).await?))
 }
 
@@ -793,7 +799,7 @@ async fn site_breakdown(
     Path((id, dimension)): Path<(String, String)>,
     Query(range): Query<RangeQuery>,
 ) -> Result<Json<Value>, AppError> {
-    require_site(&state.db, member.workspace_id, &id).await?;
+    require_site(&state.db, &member, &id).await?;
     Ok(Json(
         json!({ "rows": breakdown(&state.db, "site_id", &id, &dimension, range, "pageview").await? }),
     ))
@@ -804,7 +810,7 @@ async fn site_realtime(
     member: Member,
     Path(id): Path<String>,
 ) -> Result<Json<Value>, AppError> {
-    require_site(&state.db, member.workspace_id, &id).await?;
+    require_site(&state.db, &member, &id).await?;
     let now = now_secs();
     let current: i64 = scalar(
         &state.db,
@@ -862,7 +868,7 @@ async fn site_vitals(
     Path(id): Path<String>,
     Query(range): Query<RangeQuery>,
 ) -> Result<Json<Value>, AppError> {
-    require_site(&state.db, member.workspace_id, &id).await?;
+    require_site(&state.db, &member, &id).await?;
     let bounds = Bounds::resolve(range.from, range.to, now_secs());
     let rows = sqlx::query(
         "SELECT device, lcp, inp, cls, fcp, ttfb FROM insight_events \
@@ -909,7 +915,7 @@ async fn site_events(
     Path(id): Path<String>,
     Query(range): Query<RangeQuery>,
 ) -> Result<Json<Value>, AppError> {
-    require_site(&state.db, member.workspace_id, &id).await?;
+    require_site(&state.db, &member, &id).await?;
     let bounds = Bounds::resolve(range.from, range.to, now_secs());
     let rows = sqlx::query(
         "SELECT event_type AS name, CAST(COUNT(*) AS BIGINT) AS count, \
@@ -944,7 +950,7 @@ async fn event_properties(
     Path((id, name)): Path<(String, String)>,
     Query(range): Query<RangeQuery>,
 ) -> Result<Json<Value>, AppError> {
-    require_site(&state.db, member.workspace_id, &id).await?;
+    require_site(&state.db, &member, &id).await?;
     let bounds = Bounds::resolve(range.from, range.to, now_secs());
     let rows = sqlx::query(
         "SELECT key, string_value, CAST(COUNT(*) AS BIGINT) AS count FROM insight_event_data \
@@ -981,7 +987,7 @@ async fn site_visitors(
     Path(id): Path<String>,
     Query(range): Query<RangeQuery>,
 ) -> Result<Json<Value>, AppError> {
-    require_site(&state.db, member.workspace_id, &id).await?;
+    require_site(&state.db, &member, &id).await?;
     let bounds = Bounds::resolve(range.from, range.to, now_secs());
     let rows = sqlx::query(
         "SELECT session_id AS id, CAST(MIN(timestamp) AS BIGINT) AS first_seen, CAST(MAX(timestamp) AS BIGINT) AS last_seen, \
@@ -1013,7 +1019,7 @@ async fn visitor_detail(
     member: Member,
     Path((id, visitor_id)): Path<(String, String)>,
 ) -> Result<Json<Value>, AppError> {
-    require_site(&state.db, member.workspace_id, &id).await?;
+    require_site(&state.db, &member, &id).await?;
     let rows = sqlx::query(
         "SELECT timestamp, event_type, pathname, title, metadata, country, region, city, browser, os, device, screen, language \
          FROM insight_events WHERE site_id = $1 AND session_id = $2 ORDER BY timestamp",
@@ -1060,6 +1066,7 @@ async fn list_domains(
     State(state): State<AppState>,
     member: Member,
 ) -> Result<Json<Value>, AppError> {
+    member.require_unlimited()?;
     Ok(Json(Value::Array(
         domains_json(&state.db, member.workspace_id, None).await?,
     )))
@@ -1071,6 +1078,7 @@ async fn create_domain(
     Json(body): Json<DomainBody>,
 ) -> Result<(StatusCode, Json<Value>), AppError> {
     member.require_editor()?;
+    member.require_unlimited()?;
     let domain = field("domain", clean_host(&body.domain))?;
     let id = Id::new().to_string();
     sqlx::query(
@@ -1097,6 +1105,7 @@ async fn verify_domain(
     Path(id): Path<String>,
 ) -> Result<Json<Value>, AppError> {
     member.require_editor()?;
+    member.require_unlimited()?;
     require_domain(&state.db, member.workspace_id, &id).await?;
     if crate::verify::verify(&state, &id).await? {
         Ok(Json(
@@ -1115,6 +1124,7 @@ async fn delete_domain(
     Path(id): Path<String>,
 ) -> Result<StatusCode, AppError> {
     member.require_editor()?;
+    member.require_unlimited()?;
     let changed = sqlx::query("DELETE FROM domains WHERE id = $1 AND workspace_id = $2")
         .bind(id)
         .bind(member.workspace_id.to_string())
@@ -1209,12 +1219,21 @@ async fn list_link_hosts(
     State(state): State<AppState>,
     member: Member,
 ) -> Result<Json<Value>, AppError> {
-    let rows = sqlx::query(&format!(
-        "SELECT {LINK_HOST_COLUMNS} FROM insight_link_hosts WHERE workspace_id = $1 ORDER BY hostname"
-    ))
-    .bind(member.workspace_id.to_string())
-    .fetch_all(state.db.pool())
-    .await?;
+    // A token with a limit sees the hosts of the sites it sees, and no host
+    // without a site.
+    let projects = ProjectFilter::default().resolve(&state.db, &member).await?;
+    let visible = match projects {
+        Projects::All => String::new(),
+        Projects::Only(_) => format!(
+            " AND site_id IN (SELECT id FROM insight_sites WHERE 1 = 1{})",
+            projects.sql("project_id", 2)
+        ),
+    };
+    let sql = format!(
+        "SELECT {LINK_HOST_COLUMNS} FROM insight_link_hosts WHERE workspace_id = $1{visible} ORDER BY hostname"
+    );
+    let query = sqlx::query(&sql).bind(member.workspace_id.to_string());
+    let rows = projects.bind(query).fetch_all(state.db.pool()).await?;
     let mut output = Vec::new();
     for row in &rows {
         output.push(link_host_json(&state, row).await?);
@@ -1234,9 +1253,7 @@ async fn create_link_host(
     if note.chars().count() > 200 {
         return Err(AppError::field("note", "Use at most 200 characters."));
     }
-    if let Some(site_id) = &body.site_id {
-        require_site(&state.db, member.workspace_id, site_id).await?;
-    }
+    require_host_site(&state.db, &member, body.site_id.as_deref()).await?;
     sqlx::query(
         "INSERT INTO insight_link_hosts (id, workspace_id, site_id, hostname, note, enabled, created_at) \
          VALUES ($1, $2, $3, $4, $5, $6, $7)",
@@ -1265,19 +1282,19 @@ async fn update_link_host(
     Json(body): Json<LinkHostBody>,
 ) -> Result<Json<Value>, AppError> {
     member.require_editor()?;
-    require_link_host(&state.db, member.workspace_id, &id).await?;
+    require_link_host(&state.db, &member, &id).await?;
     let hostname = link_hostname(&state, &body.hostname)?;
-    if let Some(site_id) = &body.site_id {
-        require_site(&state.db, member.workspace_id, site_id).await?;
-    }
+    require_host_site(&state.db, &member, body.site_id.as_deref()).await?;
     let changed = sqlx::query(
-        "UPDATE insight_link_hosts SET hostname = $1, note = $2, enabled = $3, site_id = $4 WHERE id = $5",
+        "UPDATE insight_link_hosts SET hostname = $1, note = $2, enabled = $3, site_id = $4 \
+         WHERE id = $5 AND workspace_id = $6",
     )
     .bind(&hostname)
     .bind(body.note.unwrap_or_default())
     .bind(i64::from(body.enabled.unwrap_or(true)))
     .bind(&body.site_id)
     .bind(&id)
+    .bind(member.workspace_id.to_string())
     .execute(state.db.pool())
     .await
     .map_err(map_db)?
@@ -1307,9 +1324,10 @@ async fn delete_link_host(
     Path(id): Path<String>,
 ) -> Result<StatusCode, AppError> {
     member.require_editor()?;
-    require_link_host(&state.db, member.workspace_id, &id).await?;
-    let changed = sqlx::query("DELETE FROM insight_link_hosts WHERE id = $1")
+    require_link_host(&state.db, &member, &id).await?;
+    let changed = sqlx::query("DELETE FROM insight_link_hosts WHERE id = $1 AND workspace_id = $2")
         .bind(id)
+        .bind(member.workspace_id.to_string())
         .execute(state.db.pool())
         .await?
         .rows_affected();
@@ -1324,21 +1342,14 @@ async fn list_links(
     member: Member,
     Query(filter): Query<ProjectFilter>,
 ) -> Result<Json<Value>, AppError> {
-    let project = filter.resolve(&state.db, member.workspace_id).await?;
+    let projects = filter.resolve(&state.db, &member).await?;
     let sql = format!(
         "{LINK_SELECT} JOIN projects p ON p.id = l.project_id \
          WHERE p.workspace_id = $1{} GROUP BY l.id, d.hostname ORDER BY l.created_at DESC",
-        if project.is_some() {
-            " AND l.project_id = $2"
-        } else {
-            ""
-        },
+        projects.sql("l.project_id", 2),
     );
-    let mut query = sqlx::query(&sql).bind(member.workspace_id.to_string());
-    if let Some(project) = project {
-        query = query.bind(project.to_string());
-    }
-    let rows = query.fetch_all(state.db.pool()).await?;
+    let query = sqlx::query(&sql).bind(member.workspace_id.to_string());
+    let rows = projects.bind(query).fetch_all(state.db.pool()).await?;
     Ok(Json(Value::Array(
         rows.iter().map(link_json).collect::<Result<_, _>>()?,
     )))
@@ -1351,9 +1362,13 @@ async fn create_link(
 ) -> Result<(StatusCode, Json<Value>), AppError> {
     member.require_editor()?;
     let project_id = owning_project(&state.db, &member, &project_id).await?;
+    require_link_host(&state.db, &member, &body.host_id).await?;
     require_covered_host(&state.db, member.workspace_id, &body.host_id).await?;
     let id = insert_link(&state.db, project_id, &body).await?;
-    Ok((StatusCode::CREATED, Json(fetch_link(&state.db, &id).await?)))
+    Ok((
+        StatusCode::CREATED,
+        Json(fetch_link(&state.db, member.workspace_id, &id).await?),
+    ))
 }
 
 async fn get_link(
@@ -1361,8 +1376,8 @@ async fn get_link(
     member: Member,
     Path(id): Path<String>,
 ) -> Result<Json<Value>, AppError> {
-    require_link(&state.db, member.workspace_id, &id).await?;
-    Ok(Json(fetch_link(&state.db, &id).await?))
+    require_link(&state.db, &member, &id).await?;
+    Ok(Json(fetch_link(&state.db, member.workspace_id, &id).await?))
 }
 
 async fn update_link(
@@ -1372,7 +1387,7 @@ async fn update_link(
     Json(body): Json<LinkBody>,
 ) -> Result<Json<Value>, AppError> {
     member.require_editor()?;
-    require_link(&state.db, member.workspace_id, &id).await?;
+    require_link(&state.db, &member, &id).await?;
     let slug = field("slug", clean_link_slug(&body.slug))?;
     let destination = field("destination", clean_destination(&body.destination))?;
     let redirect_type = redirect_type(body.redirect_type.as_deref())?;
@@ -1381,6 +1396,7 @@ async fn update_link(
         .fetch_one(state.db.pool())
         .await?;
     if current != body.host_id {
+        require_link_host(&state.db, &member, &body.host_id).await?;
         require_covered_host(&state.db, member.workspace_id, &body.host_id).await?;
     }
     let changed = sqlx::query(
@@ -1399,7 +1415,7 @@ async fn update_link(
     if changed == 0 {
         return Err(AppError::NotFound);
     }
-    Ok(Json(fetch_link(&state.db, &id).await?))
+    Ok(Json(fetch_link(&state.db, member.workspace_id, &id).await?))
 }
 
 async fn delete_link(
@@ -1408,7 +1424,7 @@ async fn delete_link(
     Path(id): Path<String>,
 ) -> Result<StatusCode, AppError> {
     member.require_editor()?;
-    require_link(&state.db, member.workspace_id, &id).await?;
+    require_link(&state.db, &member, &id).await?;
     let changed = sqlx::query("DELETE FROM insight_links WHERE id = $1")
         .bind(id)
         .execute(state.db.pool())
@@ -1427,7 +1443,7 @@ async fn update_link_public(
     Json(body): Json<PublicBody>,
 ) -> Result<Json<Value>, AppError> {
     member.require_editor()?;
-    require_link(&state.db, member.workspace_id, &id).await?;
+    require_link(&state.db, &member, &id).await?;
     save_public(
         &state.db,
         "UPDATE insight_links SET public_enabled = $1, public_slug = $2, public_threshold = $3, public_sections = $4 WHERE id = $5",
@@ -1436,7 +1452,7 @@ async fn update_link_public(
         LINK_SECTIONS,
     )
     .await?;
-    Ok(Json(fetch_link(&state.db, &id).await?))
+    Ok(Json(fetch_link(&state.db, member.workspace_id, &id).await?))
 }
 
 async fn link_overview(
@@ -1445,7 +1461,7 @@ async fn link_overview(
     Path(id): Path<String>,
     Query(range): Query<RangeQuery>,
 ) -> Result<Json<Value>, AppError> {
-    require_link(&state.db, member.workspace_id, &id).await?;
+    require_link(&state.db, &member, &id).await?;
     Ok(Json(link_totals(&state.db, &id, range, true).await?))
 }
 
@@ -1455,7 +1471,7 @@ async fn link_breakdown(
     Path((id, dimension)): Path<(String, String)>,
     Query(range): Query<RangeQuery>,
 ) -> Result<Json<Value>, AppError> {
-    require_link(&state.db, member.workspace_id, &id).await?;
+    require_link(&state.db, &member, &id).await?;
     Ok(Json(
         json!({ "rows": breakdown(&state.db, "link_id", &id, &dimension, range, "click").await? }),
     ))
@@ -1951,12 +1967,14 @@ const SITE_COLUMNS: &str = "s.id, s.project_id, s.public_id, s.name, s.domain, s
      (SELECT CAST(COUNT(*) AS BIGINT) FROM insight_events e \
       WHERE e.site_id = s.id AND e.timestamp >= $1 AND e.event_type = 'pageview') AS pageviews_24h";
 
-async fn fetch_site(state: &AppState, id: &str) -> Result<Value, AppError> {
+async fn fetch_site(state: &AppState, workspace_id: Id, id: &str) -> Result<Value, AppError> {
     let row = sqlx::query(&format!(
-        "SELECT {SITE_COLUMNS} FROM insight_sites s WHERE s.id = $2"
+        "SELECT {SITE_COLUMNS} FROM insight_sites s WHERE s.id = $2 \
+         AND s.project_id IN (SELECT id FROM projects WHERE workspace_id = $3)"
     ))
     .bind(now_secs() - 86_400)
     .bind(id)
+    .bind(workspace_id.to_string())
     .fetch_optional(state.db.pool())
     .await?
     .ok_or(AppError::NotFound)?;
@@ -2014,7 +2032,7 @@ async fn set_site_quota(
     Json(body): Json<QuotaBody>,
 ) -> Result<Json<Value>, AppError> {
     member.require_editor()?;
-    require_site(&state.db, member.workspace_id, &id).await?;
+    require_site(&state.db, &member, &id).await?;
     if let Some(quota) = body.daily_quota {
         if !(1..=100_000_000).contains(&quota) {
             return Err(AppError::field(
@@ -2023,16 +2041,20 @@ async fn set_site_quota(
             ));
         }
     }
-    let changed = sqlx::query("UPDATE insight_sites SET daily_quota = $1 WHERE id = $2")
-        .bind(body.daily_quota)
-        .bind(&id)
-        .execute(state.db.pool())
-        .await?
-        .rows_affected();
+    let changed = sqlx::query(
+        "UPDATE insight_sites SET daily_quota = $1 WHERE id = $2 \
+         AND project_id IN (SELECT id FROM projects WHERE workspace_id = $3)",
+    )
+    .bind(body.daily_quota)
+    .bind(&id)
+    .bind(member.workspace_id.to_string())
+    .execute(state.db.pool())
+    .await?
+    .rows_affected();
     if changed == 0 {
         return Err(AppError::NotFound);
     }
-    Ok(Json(fetch_site(&state, &id).await?))
+    Ok(Json(fetch_site(&state, member.workspace_id, &id).await?))
 }
 
 #[derive(Deserialize)]
@@ -2047,17 +2069,21 @@ async fn set_site_origin(
     Json(body): Json<OriginBody>,
 ) -> Result<Json<Value>, AppError> {
     member.require_editor()?;
-    require_site(&state.db, member.workspace_id, &id).await?;
-    let changed = sqlx::query("UPDATE insight_sites SET accept_without_origin = $1 WHERE id = $2")
-        .bind(i64::from(body.accept_without_origin))
-        .bind(&id)
-        .execute(state.db.pool())
-        .await?
-        .rows_affected();
+    require_site(&state.db, &member, &id).await?;
+    let changed = sqlx::query(
+        "UPDATE insight_sites SET accept_without_origin = $1 WHERE id = $2 \
+         AND project_id IN (SELECT id FROM projects WHERE workspace_id = $3)",
+    )
+    .bind(i64::from(body.accept_without_origin))
+    .bind(&id)
+    .bind(member.workspace_id.to_string())
+    .execute(state.db.pool())
+    .await?
+    .rows_affected();
     if changed == 0 {
         return Err(AppError::NotFound);
     }
-    Ok(Json(fetch_site(&state, &id).await?))
+    Ok(Json(fetch_site(&state, member.workspace_id, &id).await?))
 }
 
 const LINK_HOST_COLUMNS: &str = "id, workspace_id, site_id, hostname, note, enabled, created_at";
@@ -2095,11 +2121,13 @@ const LINK_SELECT: &str = "SELECT l.id, l.project_id, l.host_id, d.hostname, l.s
      FROM insight_links l JOIN insight_link_hosts d ON d.id = l.host_id \
      LEFT JOIN insight_link_daily s ON s.link_id = l.id";
 
-async fn fetch_link(db: &Database, id: &str) -> Result<Value, AppError> {
+async fn fetch_link(db: &Database, workspace_id: Id, id: &str) -> Result<Value, AppError> {
     let row = sqlx::query(&format!(
-        "{LINK_SELECT} WHERE l.id = $1 GROUP BY l.id, d.hostname"
+        "{LINK_SELECT} WHERE l.id = $1 \
+         AND l.project_id IN (SELECT id FROM projects WHERE workspace_id = $2) GROUP BY l.id, d.hostname"
     ))
     .bind(id)
+    .bind(workspace_id.to_string())
     .fetch_optional(db.pool())
     .await?
     .ok_or(AppError::NotFound)?;
@@ -2152,42 +2180,79 @@ fn map_db(error: sqlx::Error) -> AppError {
     }
 }
 
-async fn require_site(db: &Database, workspace_id: Id, id: &str) -> Result<(), AppError> {
-    require_row(
+/// 404 unless the site is in the workspace and the token's limit shows its project.
+async fn require_site(db: &Database, member: &Member, id: &str) -> Result<(), AppError> {
+    let project_id = owner(
         db,
-        "SELECT s.id FROM insight_sites s JOIN projects p ON p.id = s.project_id \
+        "SELECT s.project_id FROM insight_sites s JOIN projects p ON p.id = s.project_id \
          WHERE s.id = $1 AND p.workspace_id = $2",
-        workspace_id,
+        member,
         id,
     )
-    .await
+    .await?;
+    member.require_visible(project_id)
 }
 
-async fn require_link(db: &Database, workspace_id: Id, id: &str) -> Result<(), AppError> {
-    require_row(
+/// 404 unless the link is in the workspace and the token's limit shows its project.
+async fn require_link(db: &Database, member: &Member, id: &str) -> Result<(), AppError> {
+    let project_id = owner(
         db,
-        "SELECT l.id FROM insight_links l JOIN projects p ON p.id = l.project_id \
+        "SELECT l.project_id FROM insight_links l JOIN projects p ON p.id = l.project_id \
          WHERE l.id = $1 AND p.workspace_id = $2",
-        workspace_id,
+        member,
         id,
     )
-    .await
+    .await?;
+    member.require_visible(project_id)
+}
+
+/// The project id `sql` returns for `id` in the member's workspace, else 404.
+async fn owner(db: &Database, sql: &str, member: &Member, id: &str) -> Result<Id, AppError> {
+    let project_id: String = sqlx::query_scalar(sql)
+        .bind(id)
+        .bind(member.workspace_id.to_string())
+        .fetch_optional(db.pool())
+        .await?
+        .ok_or(AppError::NotFound)?;
+    project_id.parse().map_err(|_| AppError::Internal)
+}
+
+/// A host belongs to its site's project. A host without a site is
+/// workspace-wide: a token with a limit gets 403 on it.
+async fn require_link_host(db: &Database, member: &Member, id: &str) -> Result<(), AppError> {
+    let site_project: Option<String> = sqlx::query_scalar(
+        "SELECT s.project_id FROM insight_link_hosts h LEFT JOIN insight_sites s ON s.id = h.site_id \
+         WHERE h.id = $1 AND h.workspace_id = $2",
+    )
+    .bind(id)
+    .bind(member.workspace_id.to_string())
+    .fetch_optional(db.pool())
+    .await?
+    .ok_or(AppError::NotFound)?;
+    match site_project {
+        Some(project_id) => {
+            member.require_visible(project_id.parse().map_err(|_| AppError::Internal)?)
+        }
+        None => member.require_unlimited(),
+    }
+}
+
+/// The `site_id` a link host is created or updated with.
+async fn require_host_site(
+    db: &Database,
+    member: &Member,
+    site_id: Option<&str>,
+) -> Result<(), AppError> {
+    match site_id {
+        Some(site_id) => require_site(db, member, site_id).await,
+        None => member.require_unlimited(),
+    }
 }
 
 async fn require_domain(db: &Database, workspace_id: Id, id: &str) -> Result<(), AppError> {
     require_row(
         db,
         "SELECT id FROM domains WHERE id = $1 AND workspace_id = $2",
-        workspace_id,
-        id,
-    )
-    .await
-}
-
-async fn require_link_host(db: &Database, workspace_id: Id, id: &str) -> Result<(), AppError> {
-    require_row(
-        db,
-        "SELECT id FROM insight_link_hosts WHERE id = $1 AND workspace_id = $2",
         workspace_id,
         id,
     )
@@ -2224,10 +2289,11 @@ async fn require_row(db: &Database, sql: &str, workspace_id: Id, id: &str) -> Re
         .ok_or(AppError::NotFound)
 }
 
-/// The `project_id` of a create body, which must name a project in the workspace.
+/// The `project_id` of a create body, which must name a project in the
+/// workspace that the token's limit lists.
 async fn owning_project(db: &Database, member: &Member, raw: &str) -> Result<Id, AppError> {
     let project_id = raw.parse::<Id>().map_err(|_| AppError::NotFound)?;
-    require_project(db, member.workspace_id, project_id).await?;
+    member.require_project_for_create(db, project_id).await?;
     Ok(project_id)
 }
 

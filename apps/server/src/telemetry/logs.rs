@@ -334,14 +334,14 @@ pub async fn facets(
     }))
 }
 
-/// Another workspace's log, or a deleted source's, is 404.
+/// Another workspace's log, a deleted source's, or one of a project the token's limit hides is 404.
 pub async fn detail(
     State(state): State<AppState>,
     member: Member,
     Path(id): Path<String>,
 ) -> Result<Json<LogDetail>, AppError> {
     let row = sqlx::query(&format!(
-        "SELECT {LOG_COLUMNS}, l.attributes_json, l.resource_json, s.name AS source_name \
+        "SELECT {LOG_COLUMNS}, l.attributes_json, l.resource_json, s.name AS source_name, s.project_id \
          FROM logs l JOIN telemetry_sources s ON s.id = l.source_id JOIN projects p ON p.id = s.project_id \
          WHERE l.id = $1 AND p.workspace_id = $2 AND s.deleted_at IS NULL"
     ))
@@ -350,6 +350,8 @@ pub async fn detail(
     .fetch_optional(state.db.pool())
     .await?
     .ok_or(AppError::NotFound)?;
+    let project_id: String = row.try_get("project_id")?;
+    member.require_visible(project_id.parse().map_err(|_| AppError::NotFound)?)?;
     let source_id: String = row.try_get("source_id")?;
     let sources = HashMap::from([(source_id, row.try_get::<String, _>("source_name")?)]);
     let json = |column: &str| -> Result<Value, sqlx::Error> {

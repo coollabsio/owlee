@@ -256,16 +256,9 @@ pub async fn create_app(
     name: &str,
     platform: &str,
 ) -> Result<App, AppError> {
-    let name = name.trim();
-    if name.is_empty() || name.len() > 120 {
-        return Err(AppError::BadRequest(
-            "App name must be between 1 and 120 characters".into(),
-        ));
-    }
+    let name = app_name(name)?;
     let platform = normalize_platform(platform);
-    let mut key_bytes = [0u8; 16];
-    rand::thread_rng().fill_bytes(&mut key_bytes);
-    let public_key = hex::encode(key_bytes);
+    let public_key = new_public_key();
     let created_at = now();
     let mut retries = 0;
     let (id, slug) = loop {
@@ -310,6 +303,58 @@ pub async fn create_app(
         replay_daily_bytes: 512 * 1024 * 1024,
         replay_hourly_limit: 1000,
     })
+}
+
+fn app_name(name: &str) -> Result<&str, AppError> {
+    let name = name.trim();
+    if name.is_empty() || name.len() > 120 {
+        return Err(AppError::BadRequest(
+            "App name must be between 1 and 120 characters".into(),
+        ));
+    }
+    Ok(name)
+}
+
+fn new_public_key() -> String {
+    let mut key_bytes = [0u8; 16];
+    rand::thread_rng().fill_bytes(&mut key_bytes);
+    hex::encode(key_bytes)
+}
+
+/// The slug stays, so issue short ids and links keep working. `None` keeps the platform.
+pub async fn update_app(
+    db: &Database,
+    workspace_id: Id,
+    id: &str,
+    name: &str,
+    platform: Option<&str>,
+) -> Result<App, AppError> {
+    let name = app_name(name)?;
+    let app = get_app(db, workspace_id, id).await?;
+    let platform = platform.map_or(app.platform, normalize_platform);
+    let sql = statement(
+        db,
+        "UPDATE error_apps SET name = ?, platform = ? WHERE id = ?",
+    );
+    sqlx::query(&sql)
+        .bind(name)
+        .bind(&platform)
+        .bind(&app.id)
+        .execute(db.pool())
+        .await?;
+    get_app(db, workspace_id, &app.id).await
+}
+
+/// Ingest compares the key on every request, so the old DSN stops working at once.
+pub async fn rotate_public_key(db: &Database, workspace_id: Id, id: &str) -> Result<App, AppError> {
+    let app = get_app(db, workspace_id, id).await?;
+    let sql = statement(db, "UPDATE error_apps SET public_key = ? WHERE id = ?");
+    sqlx::query(&sql)
+        .bind(new_public_key())
+        .bind(&app.id)
+        .execute(db.pool())
+        .await?;
+    get_app(db, workspace_id, &app.id).await
 }
 
 /// Returns the new app's id.

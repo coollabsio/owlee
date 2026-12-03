@@ -1,34 +1,54 @@
 //! Remote MCP server over Streamable HTTP. Every reply is one JSON body, with
 //! no sessions and no SSE. A tool call is a request to `product_routes` with
-//! the caller's token, so MCP can never do more than the REST API allows.
+//! the caller's token, so MCP can never do more than the REST API allows. Each
+//! operation of the OpenAPI document is a tool.
 
-use axum::Json;
+use std::sync::LazyLock;
+
 use axum::body::{Body, Bytes};
 use axum::extract::State;
-use axum::http::header::{AUTHORIZATION, CONTENT_TYPE, ORIGIN};
+use axum::http::header::{AUTHORIZATION, CONTENT_ENCODING, CONTENT_TYPE, ORIGIN};
 use axum::http::{HeaderMap, Method, Request, StatusCode};
 use axum::response::{IntoResponse, Response};
+use axum::{Json, Router};
 use http_body_util::BodyExt;
+use owlee_errors::decode_body;
 use owlee_platform::TimestampMillis;
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use serde_json::{Map, Value, json};
 use tower::ServiceExt;
 
-use crate::api_tokens::{self, Access, ApiProduct, Scope};
+use crate::api_tokens::{self, Scope};
 use crate::error::AppError;
+use crate::openapi::V1;
 use crate::state::AppState;
 
 /// Newest first. An unknown requested version gets the newest.
 const PROTOCOL_VERSIONS: [&str; 3] = ["2025-11-25", "2025-06-18", "2025-03-26"];
-const INSTRUCTIONS: &str = "Owlee error tracking. List apps and issues, read issues and their events, \
-     and resolve or ignore issues. Issue ids also accept short ids such as APP-12. \
-     The same token works with the REST API, described by the OpenAPI document at /api/v1/openapi.json.";
+const INSTRUCTIONS: &str = "Owlee: error tracking, uptime monitors and status pages, product analytics, \
+     logs and traces, and workspace settings. tools/list holds only the tools the token's scopes \
+     allow, so a client with a tool limit takes a token with fewer scopes. \
+     Common setups: create_project first, since most things belong to a project. \
+     Error tracking: create_error_app, whose answer holds the DSN for the SDK. \
+     Analytics: create_site adds its domain to the workspace unverified; list_domains shows the \
+     TXT record (verify_name, verify_value) to publish, then verify_domain checks it. get_site \
+     shows the tracker values and whether a verified domain covers the site. \
+     Uptime: test_monitor tries a check without saving it, then create_monitor, \
+     create_notification_channel with the monitor ids, \
+     test_notification_channel, then create_status_page with the monitor ids. \
+     Logs and traces: create_telemetry_source answers with the ingest token once. \
+     Issue ids also accept short ids such as APP-12. The same token works with the REST API, \
+     described by the OpenAPI document at /api/v1/openapi.json, where each tool is the operation \
+     with the same operationId.";
 
 const PARSE_ERROR: i64 = -32700;
 const INVALID_REQUEST: i64 = -32600;
 const METHOD_NOT_FOUND: i64 = -32601;
 const INVALID_PARAMS: i64 = -32602;
 const INTERNAL_ERROR: i64 = -32603;
+
+static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| tools(&V1));
+static ROUTES: LazyLock<Router<AppState>> = LazyLock::new(api_tokens::product_routes);
 
 #[derive(Clone, Copy)]
 enum In {
@@ -37,206 +57,193 @@ enum In {
     Body,
 }
 
-struct Param {
-    name: &'static str,
-    description: &'static str,
-    at: In,
-    required: bool,
-    values: &'static [&'static str],
-}
-
 struct Tool {
-    name: &'static str,
-    description: &'static str,
-    product: ApiProduct,
+    name: String,
     method: Method,
-    /// `{name}` segments take the path params.
-    path: &'static str,
-    params: &'static [Param],
+    /// `{name}` segments take the path arguments.
+    path: String,
+    scope: Scope,
+    /// Every argument the tool takes, and where the request carries it.
+    arguments: Vec<(String, In)>,
+    required: Vec<String>,
+    body_required: bool,
+    /// The tool's entry in `tools/list`.
+    listing: Value,
 }
 
-impl Tool {
-    fn scope(&self) -> Scope {
-        Scope::new(self.product, Access::for_method(&self.method))
+/// Every operation of the document, sorted by name. A document that does not
+/// make valid tools is a build bug, so it panics.
+fn tools(document: &Value) -> Vec<Tool> {
+    let paths = document["paths"]
+        .as_object()
+        .expect("the document has paths");
+    let mut tools: Vec<Tool> = paths
+        .iter()
+        .flat_map(|(path, item)| {
+            let operations = item.as_object().expect("a path item is an object");
+            operations
+                .iter()
+                .filter(|(key, _)| {
+                    matches!(key.as_str(), "get" | "put" | "post" | "patch" | "delete")
+                })
+                .map(move |(method, operation)| tool(document, path, item, method, operation))
+        })
+        .collect();
+    tools.sort_by(|a, b| a.name.cmp(&b.name));
+    tools
+}
+
+/// The input schema has one property per path and query parameter, plus one
+/// per property of the JSON body. The body must be an object whose property
+/// names differ from the parameters'. Every `$ref` is inlined, so the schema
+/// stands alone for MCP clients.
+fn tool(document: &Value, path: &str, item: &Value, method: &str, operation: &Value) -> Tool {
+    let name = operation["operationId"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{method} {path} has no operationId"))
+        .to_owned();
+    let scope = operation["x-required-scope"]
+        .as_str()
+        .and_then(Scope::parse)
+        .unwrap_or_else(|| panic!("{name} has no valid x-required-scope"));
+    let method = Method::from_bytes(method.to_uppercase().as_bytes())
+        .unwrap_or_else(|_| panic!("{name} has an invalid method"));
+
+    let mut arguments = Vec::new();
+    let mut properties = Map::new();
+    let mut required = Vec::new();
+    // Path item parameters first, so an operation parameter of the same name replaces them.
+    let parameters = [&item["parameters"], &operation["parameters"]];
+    for parameter in parameters.into_iter().filter_map(Value::as_array).flatten() {
+        let parameter = inline(document, parameter, &mut Vec::new());
+        let key = parameter["name"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{name} has a parameter without a name"))
+            .to_owned();
+        let at = match parameter["in"].as_str() {
+            Some("path") => In::Path,
+            Some("query") => In::Query,
+            other => panic!("{name}: parameter {key} is in {other:?}, not path or query"),
+        };
+        let mut schema = parameter
+            .get("schema")
+            .cloned()
+            .unwrap_or_else(|| json!({}));
+        if let Some(description) = parameter.get("description") {
+            schema["description"] = description.clone();
+        }
+        arguments.retain(|(existing, _)| *existing != key);
+        required.retain(|existing| *existing != key);
+        if parameter["required"] == json!(true) {
+            required.push(key.clone());
+        }
+        properties.insert(key.clone(), schema);
+        arguments.push((key, at));
+    }
+
+    let mut body_required = false;
+    if let Some(body) = operation.get("requestBody") {
+        let body = inline(document, body, &mut Vec::new());
+        let schema = &body["content"]["application/json"]["schema"];
+        let fields = schema["properties"]
+            .as_object()
+            .unwrap_or_else(|| panic!("{name}: the JSON body is not an object with properties"));
+        for (key, field) in fields {
+            assert!(
+                !properties.contains_key(key),
+                "{name}: body property {key} has the name of a parameter"
+            );
+            properties.insert(key.clone(), field.clone());
+            arguments.push((key.clone(), In::Body));
+        }
+        body_required = body["required"] == json!(true);
+        if body_required {
+            let fields = schema["required"].as_array().into_iter().flatten();
+            required.extend(fields.filter_map(Value::as_str).map(str::to_owned));
+        }
+    }
+
+    let summary = operation["summary"].as_str().unwrap_or_default();
+    let description = match operation["description"].as_str() {
+        Some(description) => format!("{summary}. {description}"),
+        None => summary.to_owned(),
+    };
+    let listing = json!({
+        "name": name,
+        "title": summary,
+        "description": description,
+        "inputSchema": {
+            "type": "object",
+            "properties": properties,
+            "required": required,
+            "additionalProperties": false,
+        },
+        "annotations": annotations(&method, summary),
+    });
+    Tool {
+        name,
+        method,
+        path: path.to_owned(),
+        scope,
+        arguments,
+        required,
+        body_required,
+        listing,
     }
 }
 
-const ISSUE_ID: Param = Param {
-    name: "id",
-    description: "Issue id, or a short id such as APP-12.",
-    at: In::Path,
-    required: true,
-    values: &[],
-};
+/// MCP tool annotations follow the HTTP method: GET reads, PUT and DELETE
+/// give the same state when repeated, and only DELETE destroys. The tools act
+/// on the workspace, not on an open world.
+fn annotations(method: &Method, title: &str) -> Value {
+    let read_only = *method == Method::GET;
+    let destructive = *method == Method::DELETE;
+    let idempotent = read_only || *method == Method::PUT || destructive;
+    json!({
+        "title": title,
+        "readOnlyHint": read_only,
+        "destructiveHint": destructive,
+        "idempotentHint": idempotent,
+        "openWorldHint": false,
+    })
+}
 
-static TOOLS: [Tool; 7] = [
-    Tool {
-        name: "list_error_apps",
-        description: "List the error tracking apps in the workspace, with issue and event counts.",
-        product: ApiProduct::Errors,
-        method: Method::GET,
-        path: "/error-apps",
-        params: &[],
-    },
-    Tool {
-        name: "list_issues",
-        description: "List error issues, 50 per page. Pass nextCursor from the result as cursor for the next page.",
-        product: ApiProduct::Errors,
-        method: Method::GET,
-        path: "/error-issues",
-        params: &[
-            Param {
-                name: "status",
-                description: "Filter by status. Default all.",
-                at: In::Query,
-                required: false,
-                values: &["unresolved", "resolved", "ignored", "all"],
-            },
-            Param {
-                name: "app_id",
-                description: "Only issues of this app, from list_error_apps.",
-                at: In::Query,
-                required: false,
-                values: &[],
-            },
-            Param {
-                name: "q",
-                description: "Search text.",
-                at: In::Query,
-                required: false,
-                values: &[],
-            },
-            Param {
-                name: "environment",
-                description: "Only events from this environment, such as production.",
-                at: In::Query,
-                required: false,
-                values: &[],
-            },
-            Param {
-                name: "sort",
-                description: "Sort order. Default last_seen.",
-                at: In::Query,
-                required: false,
-                values: &[
-                    "last_seen",
-                    "first_seen",
-                    "events",
-                    "users",
-                    "title",
-                    "priority",
-                ],
-            },
-            Param {
-                name: "cursor",
-                description: "nextCursor from the previous page.",
-                at: In::Query,
-                required: false,
-                values: &[],
-            },
-        ],
-    },
-    Tool {
-        name: "get_issue",
-        description: "Get one issue with its latest event, histogram, and tags.",
-        product: ApiProduct::Errors,
-        method: Method::GET,
-        path: "/error-issues/{id}",
-        params: &[ISSUE_ID],
-    },
-    Tool {
-        name: "list_issue_events",
-        description: "List the events of one issue, newest first.",
-        product: ApiProduct::Errors,
-        method: Method::GET,
-        path: "/error-issues/{id}/events",
-        params: &[ISSUE_ID],
-    },
-    Tool {
-        name: "get_event",
-        description: "Get one event with its stack trace, tags, and context.",
-        product: ApiProduct::Errors,
-        method: Method::GET,
-        path: "/error-events/{id}",
-        params: &[Param {
-            name: "id",
-            description: "Event id.",
-            at: In::Path,
-            required: true,
-            values: &[],
-        }],
-    },
-    Tool {
-        name: "list_replays",
-        description: "List session replays, newest first, 50 per page. Metadata only: \
-             app, pages, duration, browser, release, user label, and linked error count. \
-             Pass nextCursor from the result as cursor for the next page.",
-        product: ApiProduct::Errors,
-        method: Method::GET,
-        path: "/error-replays",
-        params: &[
-            Param {
-                name: "app_id",
-                description: "Only replays of this app, from list_error_apps.",
-                at: In::Query,
-                required: false,
-                values: &[],
-            },
-            Param {
-                name: "url",
-                description: "Only replays that visited a URL containing this text.",
-                at: In::Query,
-                required: false,
-                values: &[],
-            },
-            Param {
-                name: "release",
-                description: "Only replays of this release.",
-                at: In::Query,
-                required: false,
-                values: &[],
-            },
-            Param {
-                name: "environment",
-                description: "Only replays from this environment, such as production.",
-                at: In::Query,
-                required: false,
-                values: &[],
-            },
-            Param {
-                name: "hasErrors",
-                description: "true lists only replays with a linked error event.",
-                at: In::Query,
-                required: false,
-                values: &["true", "false"],
-            },
-            Param {
-                name: "cursor",
-                description: "nextCursor from the previous page.",
-                at: In::Query,
-                required: false,
-                values: &[],
-            },
-        ],
-    },
-    Tool {
-        name: "update_issue_status",
-        description: "Resolve, ignore, or reopen an issue.",
-        product: ApiProduct::Errors,
-        method: Method::PATCH,
-        path: "/error-issues/{id}",
-        params: &[
-            ISSUE_ID,
-            Param {
-                name: "status",
-                description: "The new status. unresolved reopens the issue.",
-                at: In::Body,
-                required: true,
-                values: &["unresolved", "resolved", "ignored"],
-            },
-        ],
-    },
-];
+/// `value` with every `$ref` replaced by its target. Keys next to a `$ref`,
+/// such as a `description`, override the target's.
+fn inline(document: &Value, value: &Value, seen: &mut Vec<String>) -> Value {
+    match value {
+        Value::Object(map) => {
+            let Some(Value::String(pointer)) = map.get("$ref") else {
+                return Value::Object(
+                    map.iter()
+                        .map(|(key, value)| (key.clone(), inline(document, value, seen)))
+                        .collect(),
+                );
+            };
+            assert!(!seen.contains(pointer), "{pointer} refers to itself");
+            let target = pointer
+                .strip_prefix('#')
+                .and_then(|pointer| document.pointer(pointer))
+                .unwrap_or_else(|| panic!("{pointer} is not in the document"));
+            seen.push(pointer.clone());
+            let mut inlined = inline(document, target, seen);
+            seen.pop();
+            if let Value::Object(inlined) = &mut inlined {
+                for (key, value) in map.iter().filter(|(key, _)| *key != "$ref") {
+                    inlined.insert(key.clone(), inline(document, value, seen));
+                }
+            }
+            inlined
+        }
+        Value::Array(items) => Value::Array(
+            items
+                .iter()
+                .map(|item| inline(document, item, seen))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
 
 struct RpcError {
     code: i64,
@@ -302,8 +309,8 @@ pub async fn handle(State(state): State<AppState>, headers: HeaderMap, body: Byt
         "tools/list" => Ok(json!({
             "tools": TOOLS
                 .iter()
-                .filter(|tool| owner.scopes.contains(&tool.scope()))
-                .map(describe)
+                .filter(|tool| owner.scopes.contains(&tool.scope))
+                .map(|tool| &tool.listing)
                 .collect::<Vec<_>>(),
         })),
         "tools/call" => call_tool(&state, &headers, &params).await,
@@ -358,34 +365,6 @@ fn discover() -> Value {
     })
 }
 
-fn describe(tool: &Tool) -> Value {
-    let mut properties = Map::new();
-    for param in tool.params {
-        let mut schema = json!({ "type": "string", "description": param.description });
-        if !param.values.is_empty() {
-            schema["enum"] = json!(param.values);
-        }
-        properties.insert(param.name.to_owned(), schema);
-    }
-    let required: Vec<&str> = tool
-        .params
-        .iter()
-        .filter(|param| param.required)
-        .map(|param| param.name)
-        .collect();
-    json!({
-        "name": tool.name,
-        "description": tool.description,
-        "inputSchema": {
-            "type": "object",
-            "properties": properties,
-            "required": required,
-            "additionalProperties": false,
-        },
-        "annotations": { "readOnlyHint": tool.scope().access == Access::Read },
-    })
-}
-
 async fn call_tool(
     state: &AppState,
     headers: &HeaderMap,
@@ -411,37 +390,71 @@ async fn call_tool(
         }
     };
     let request = build_request(tool, arguments, headers)?;
-    let response = api_tokens::product_routes()
+    let response = ROUTES
+        .clone()
         .with_state(state.clone())
         .oneshot(request)
         .await
         .map_err(|_| RpcError::new(INTERNAL_ERROR, "The tool failed."))?;
     let status = response.status();
+    let headers = response.headers().clone();
     let bytes = response
         .into_body()
         .collect()
         .await
         .map_err(|_| RpcError::new(INTERNAL_ERROR, "The tool failed."))?
         .to_bytes();
-    let body: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
-    if !status.is_success() {
-        let detail = body
-            .get("detail")
-            .and_then(Value::as_str)
-            .unwrap_or_else(|| status.canonical_reason().unwrap_or("The request failed."));
-        return Ok(json!({
-            "content": [{ "type": "text", "text": detail }],
-            "isError": true,
-        }));
-    }
-    let text = serde_json::to_string_pretty(&body).unwrap_or_default();
-    let mut result = json!({ "content": [{ "type": "text", "text": text }], "isError": false });
-    if body.is_object() {
-        result["structuredContent"] = body;
-    }
-    Ok(result)
+    Ok(tool_result(status, &headers, &bytes))
 }
 
+/// The most a compressed answer, such as a replay segment, inflates to.
+const MAX_INFLATED: usize = 16 * 1024 * 1024;
+
+/// A JSON answer is pretty text, and an object also `structuredContent`. An
+/// error keeps the problem JSON as its text. An empty answer, such as a 204,
+/// says "Done.", and bytes that are not UTF-8 are described, not sent.
+fn tool_result(status: StatusCode, headers: &HeaderMap, bytes: &[u8]) -> Value {
+    let is_error = !status.is_success();
+    let encoding = headers
+        .get(CONTENT_ENCODING)
+        .and_then(|value| value.to_str().ok());
+    let decoded = match encoding {
+        Some(encoding) => decode_body(Some(encoding), bytes, MAX_INFLATED).ok(),
+        None => Some(bytes.to_vec()),
+    };
+    let json = decoded
+        .as_deref()
+        .and_then(|bytes| serde_json::from_slice::<Value>(bytes).ok());
+    let text = match (&json, decoded.as_deref().map(std::str::from_utf8)) {
+        (Some(json), _) => serde_json::to_string_pretty(json).unwrap_or_default(),
+        (None, Some(Ok(""))) if is_error => status.to_string(),
+        (None, Some(Ok(""))) => "Done.".to_owned(),
+        (None, Some(Ok(text))) => text.to_owned(),
+        (None, _) => {
+            let content_type = headers
+                .get(CONTENT_TYPE)
+                .and_then(|value| value.to_str().ok())
+                .unwrap_or("application/octet-stream");
+            format!(
+                "The answer is {} bytes of {content_type}, which a tool result does not show. \
+                 Fetch it from the REST API.",
+                bytes.len()
+            )
+        }
+    };
+    let mut result = json!({
+        "content": [{ "type": "text", "text": text }],
+        "isError": is_error,
+    });
+    if !is_error && let Some(json) = json.filter(Value::is_object) {
+        result["structuredContent"] = json;
+    }
+    result
+}
+
+/// Path and query arguments become percent-encoded text, and a null one is
+/// left out. Body arguments keep their JSON types, null included, since a
+/// body null can mean "use the default".
 fn build_request(
     tool: &Tool,
     arguments: &Map<String, Value>,
@@ -449,39 +462,39 @@ fn build_request(
 ) -> Result<Request<Body>, RpcError> {
     if let Some(unknown) = arguments
         .keys()
-        .find(|key| tool.params.iter().all(|param| param.name != key.as_str()))
+        .find(|key| tool.arguments.iter().all(|(name, _)| name != *key))
     {
         return Err(RpcError::new(
             INVALID_PARAMS,
             format!("{} has no argument {unknown}.", tool.name),
         ));
     }
-    let mut path = tool.path.to_owned();
+    // A required body property may be null, such as a quota that inherits
+    // the instance cap.
+    if let Some((missing, _)) = tool.arguments.iter().find(|(name, at)| {
+        tool.required.contains(name)
+            && arguments
+                .get(name)
+                .is_none_or(|value| value.is_null() && !matches!(at, In::Body))
+    }) {
+        return Err(RpcError::new(
+            INVALID_PARAMS,
+            format!("{} needs {missing}.", tool.name),
+        ));
+    }
+    let mut path = tool.path.clone();
     let mut query = Vec::new();
     let mut body = Map::new();
-    for param in tool.params {
-        let value = match arguments.get(param.name) {
-            None | Some(Value::Null) if param.required => {
-                return Err(RpcError::new(
-                    INVALID_PARAMS,
-                    format!("{} needs {}.", tool.name, param.name),
-                ));
-            }
-            None | Some(Value::Null) => continue,
-            Some(Value::String(value)) => value,
-            Some(_) => {
-                return Err(RpcError::new(
-                    INVALID_PARAMS,
-                    format!("{} must be a string.", param.name),
-                ));
-            }
+    for (name, at) in &tool.arguments {
+        let Some(value) = arguments.get(name) else {
+            continue;
         };
-        let encoded = utf8_percent_encode(value, NON_ALPHANUMERIC).to_string();
-        match param.at {
-            In::Path => path = path.replace(&format!("{{{}}}", param.name), &encoded),
-            In::Query => query.push(format!("{}={encoded}", param.name)),
+        match at {
+            In::Path | In::Query if value.is_null() => {}
+            In::Path => path = path.replace(&format!("{{{name}}}"), &encode(name, value)?),
+            In::Query => query.push(format!("{name}={}", encode(name, value)?)),
             In::Body => {
-                body.insert(param.name.to_owned(), Value::String(value.clone()));
+                body.insert(name.clone(), value.clone());
             }
         }
     }
@@ -492,7 +505,7 @@ fn build_request(
     if let Some(authorization) = headers.get(AUTHORIZATION) {
         request = request.header(AUTHORIZATION, authorization);
     }
-    let body = if body.is_empty() {
+    let body = if body.is_empty() && !tool.body_required {
         Body::empty()
     } else {
         request = request.header(CONTENT_TYPE, "application/json");
@@ -501,4 +514,19 @@ fn build_request(
     request
         .body(body)
         .map_err(|_| RpcError::new(INVALID_PARAMS, "The arguments do not form a valid request."))
+}
+
+fn encode(name: &str, value: &Value) -> Result<String, RpcError> {
+    let text = match value {
+        Value::String(text) => text.clone(),
+        Value::Number(number) => number.to_string(),
+        Value::Bool(flag) => flag.to_string(),
+        _ => {
+            return Err(RpcError::new(
+                INVALID_PARAMS,
+                format!("{name} must be a string, number, or boolean."),
+            ));
+        }
+    };
+    Ok(utf8_percent_encode(&text, NON_ALPHANUMERIC).to_string())
 }

@@ -8,7 +8,6 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::routing::{get, put};
 use axum::{Json, Router};
-use axum_extra::extract::cookie::CookieJar;
 use owlee_platform::{Id, TimestampMillis};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -17,7 +16,9 @@ use sqlx::Row;
 use crate::error::AppError;
 use crate::instance_settings;
 use crate::repo::{self, Account, User};
-use crate::routes::{account_fields, password_field, require_installation_admin, require_root};
+use crate::routes::{
+    Caller, account_fields, password_field, require_installation_admin, require_root,
+};
 use crate::state::{self, AppState};
 
 pub fn routes() -> Router<AppState> {
@@ -29,8 +30,8 @@ pub fn routes() -> Router<AppState> {
         .route("/admin/users/{id}/password", put(set_password))
 }
 
-async fn list(State(state): State<AppState>, jar: CookieJar) -> Result<Json<Value>, AppError> {
-    require_installation_admin(&state, &jar).await?;
+async fn list(State(state): State<AppState>, caller: Caller) -> Result<Json<Value>, AppError> {
+    require_installation_admin(&state, caller).await?;
     let root_id = instance_settings::root_user_id(&state.db).await?;
     let accounts = repo::list_accounts(&state.db).await?;
     Ok(Json(json!(
@@ -51,10 +52,10 @@ struct CreateBody {
 /// New accounts are members, as with registration.
 async fn create(
     State(state): State<AppState>,
-    jar: CookieJar,
+    caller: Caller,
     Json(body): Json<CreateBody>,
 ) -> Result<(StatusCode, Json<Value>), AppError> {
-    let actor = require_installation_admin(&state, &jar).await?;
+    let actor = require_installation_admin(&state, caller).await?;
     let now = TimestampMillis::now();
     let user = create_account(&state, &body.email, body.display_name, body.password, now).await?;
     audit(&state, actor.id, "user.created", user.id, now).await;
@@ -68,11 +69,11 @@ struct AdminBody {
 
 async fn set_installation_admin(
     State(state): State<AppState>,
-    jar: CookieJar,
+    caller: Caller,
     Path(id): Path<Id>,
     Json(body): Json<AdminBody>,
 ) -> Result<Json<Value>, AppError> {
-    let actor = require_root(&state, &jar).await?;
+    let actor = require_root(&state, caller).await?;
     if instance_settings::root_user_id(&state.db).await? == Some(id) {
         return Err(AppError::Conflict(
             "The root user stays an installation admin.".into(),
@@ -98,11 +99,11 @@ struct DisabledBody {
 
 async fn set_disabled(
     State(state): State<AppState>,
-    jar: CookieJar,
+    caller: Caller,
     Path(id): Path<Id>,
     Json(body): Json<DisabledBody>,
 ) -> Result<Json<Value>, AppError> {
-    let actor = require_installation_admin(&state, &jar).await?;
+    let actor = require_installation_admin(&state, caller).await?;
     let target = managed_target(&state, &actor, id).await?;
     let now = TimestampMillis::now();
     disable_account(&state, target.id, body.disabled, now).await?;
@@ -122,11 +123,11 @@ struct PasswordBody {
 
 async fn set_password(
     State(state): State<AppState>,
-    jar: CookieJar,
+    caller: Caller,
     Path(id): Path<Id>,
     Json(body): Json<PasswordBody>,
 ) -> Result<StatusCode, AppError> {
-    let actor = require_installation_admin(&state, &jar).await?;
+    let actor = require_installation_admin(&state, caller).await?;
     let target = managed_target(&state, &actor, id).await?;
     let now = TimestampMillis::now();
     reset_password(&state, target.id, body.password, now).await?;
@@ -136,10 +137,10 @@ async fn set_password(
 
 async fn delete(
     State(state): State<AppState>,
-    jar: CookieJar,
+    caller: Caller,
     Path(id): Path<Id>,
 ) -> Result<StatusCode, AppError> {
-    let actor = require_installation_admin(&state, &jar).await?;
+    let actor = require_installation_admin(&state, caller).await?;
     let target = managed_target(&state, &actor, id).await?;
     let now = TimestampMillis::now();
     delete_account(&state, target.id, now).await?;

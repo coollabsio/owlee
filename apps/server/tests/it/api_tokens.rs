@@ -181,8 +181,7 @@ async fn tokens_follow_their_owner(app: &Router, state: &AppState) {
     );
 
     for (method, uri) in [
-        ("GET", "/api/monitors"),
-        ("GET", "/api/privacy/errors?user_id=9"),
+        ("GET", "/api/dashboard"),
         ("GET", "/api/api-tokens"),
         ("POST", "/api/api-tokens"),
         ("GET", "/api/auth/me"),
@@ -443,27 +442,41 @@ async fn mcp_calls_the_errors_api(app: &Router, state: &AppState) {
             .collect()
     };
     let list = json!({ "jsonrpc": "2.0", "id": 4, "method": "tools/list" });
+    let schema = |reply: &Value, name: &str| -> Value {
+        let tools = reply["result"]["tools"].as_array().unwrap();
+        let tool = tools.iter().find(|tool| tool["name"] == json!(name));
+        tool.unwrap()["inputSchema"].clone()
+    };
     let (_, reply) = rpc(app, &read, list.clone()).await;
     assert_eq!(
         names(&reply),
         [
-            "list_error_apps",
-            "list_issues",
-            "get_issue",
-            "list_issue_events",
+            "get_error_app",
             "get_event",
-            "list_replays"
+            "get_event_neighbors",
+            "get_issue",
+            "get_replay",
+            "list_error_apps",
+            "list_issue_events",
+            "list_issues",
+            "list_replays",
+            "list_sourcemap_bundles",
         ]
     );
+    let list_issues = schema(&reply, "list_issues");
     assert_eq!(
-        reply["result"]["tools"][1]["inputSchema"]["properties"]["status"]["enum"],
+        list_issues["properties"]["status"]["enum"],
         json!(["unresolved", "resolved", "ignored", "all"])
     );
+    assert_eq!(list_issues["properties"]["limit"]["type"], json!("integer"));
     let (_, reply) = rpc(app, &write, list).await;
     assert_eq!(names(&reply).last().unwrap(), "update_issue_status");
+    let update = schema(&reply, "update_issue_status");
+    assert_eq!(update["required"], json!(["id", "status"]));
     assert_eq!(
-        reply["result"]["tools"][6]["inputSchema"]["required"],
-        json!(["id", "status"])
+        update["properties"]["status"]["enum"],
+        json!(["unresolved", "resolved", "ignored"]),
+        "the body's $ref is inlined"
     );
 
     let result = tool(app, &read, "list_issues", json!({ "status": "unresolved" })).await;
@@ -483,13 +496,14 @@ async fn mcp_calls_the_errors_api(app: &Router, state: &AppState) {
         json!({ "id": issue["id"], "status": "resolved" }),
     )
     .await;
+    assert_eq!(result["isError"], json!(true), "{result}");
+    let problem: Value =
+        serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap();
     assert_eq!(
-        result,
-        json!({
-            "content": [{ "type": "text", "text": "This token needs the errors:write scope." }],
-            "isError": true,
-        })
+        problem["detail"],
+        json!("This token needs the errors:write scope.")
     );
+    assert_eq!(result.get("structuredContent"), None);
     let result = tool(
         app,
         &write,
@@ -500,6 +514,54 @@ async fn mcp_calls_the_errors_api(app: &Router, state: &AppState) {
     assert_eq!(result["structuredContent"]["status"], json!("ignored"));
     let result = tool(app, &read, "get_issue", json!({ "id": "../error-apps" })).await;
     assert_eq!(result["isError"], json!(true));
+
+    // A number argument reaches the query string with its value.
+    seed_issue(
+        app,
+        &editor,
+        &project,
+        "Billing",
+        "22222222222222222222222222222222",
+    )
+    .await;
+    let result = tool(app, &read, "list_issues", json!({ "limit": 1 })).await;
+    assert_eq!(result["isError"], json!(false), "{result}");
+    assert_eq!(
+        result["structuredContent"]["issues"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(
+        result["structuredContent"]["nextCursor"].is_string(),
+        "{result}"
+    );
+    let (_, reply) = rpc(
+        app,
+        &read,
+        json!({ "jsonrpc": "2.0", "id": 11, "method": "tools/call", "params": { "name": "list_issues", "arguments": { "limit": [1] } } }),
+    )
+    .await;
+    assert_eq!(reply["error"]["code"], json!(-32602));
+
+    // A 204 answer is a short text, not an error.
+    let projects = create_token(app, &editor, &["projects:write", "projects:delete"]).await;
+    let projects = projects["token"].as_str().unwrap().to_owned();
+    let created = tool(
+        app,
+        &projects,
+        "create_project",
+        json!({ "name": "Scratch" }),
+    )
+    .await;
+    assert_eq!(created["isError"], json!(false), "{created}");
+    let id = created["structuredContent"]["id"].clone();
+    let deleted = tool(app, &projects, "delete_project", json!({ "id": id })).await;
+    assert_eq!(
+        deleted,
+        json!({ "content": [{ "type": "text", "text": "Done." }], "isError": false })
+    );
 
     let (_, reply) = rpc(
         app,
@@ -814,13 +876,10 @@ async fn resource_limits_hide_other_resources(app: &Router, state: &AppState) {
         json!({ "id": billing_issue_id }),
     )
     .await;
-    assert_eq!(
-        result,
-        json!({
-            "content": [{ "type": "text", "text": "That resource does not exist." }],
-            "isError": true,
-        })
-    );
+    assert_eq!(result["isError"], json!(true), "{result}");
+    let problem: Value =
+        serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(problem["detail"], json!("That resource does not exist."));
 
     let other = editor_session(state).await.unwrap();
     let (foreign_app, _) = seed_issue(
@@ -1026,6 +1085,258 @@ async fn rotate_and_pause_keep_the_token(app: &Router, state: &AppState) {
     );
 }
 
+/// Every grantable scope, in canonical order. The names are the API contract.
+const ALL_SCOPES: &[&str] = &[
+    "errors:read",
+    "errors:write",
+    "errors:delete",
+    "replays:read",
+    "sourcemaps:write",
+    "projects:read",
+    "projects:write",
+    "projects:delete",
+    "status:read",
+    "status:write",
+    "status:delete",
+    "agents:read",
+    "agents:write",
+    "agents:delete",
+    "notifications:read",
+    "notifications:write",
+    "notifications:delete",
+    "insights:read",
+    "insights:write",
+    "insights:delete",
+    "domains:read",
+    "domains:write",
+    "domains:delete",
+    "telemetry:read",
+    "sources:read",
+    "sources:write",
+    "sources:delete",
+    "workspace:read",
+    "workspace:write",
+    "workspace:delete",
+    "members:read",
+    "members:write",
+    "members:delete",
+    "audit:read",
+    "privacy:read",
+    "privacy:delete",
+];
+
+async fn create_monitor(
+    app: &Router,
+    editor: &TestSession,
+    project_id: &str,
+    name: &str,
+) -> String {
+    let (status, monitor) = call(
+        app,
+        "POST",
+        "/api/monitors",
+        Some(json!({
+            "name": name,
+            "job_type": "http",
+            "url": "https://example.com/health",
+            "interval_seconds": 60,
+            "timeout_ms": 3000,
+            "failure_threshold": 1,
+            "project_id": project_id,
+        })),
+        &cookie(editor),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{monitor}");
+    monitor["id"].as_str().unwrap().to_owned()
+}
+
+async fn every_scope_round_trips(app: &Router, state: &AppState) {
+    let editor = editor_session(state).await.unwrap();
+    let mut reversed = ALL_SCOPES.to_vec();
+    reversed.reverse();
+    let created = create_token(app, &editor, &reversed).await;
+    assert_eq!(created["scopes"], json!(ALL_SCOPES));
+    let (_, list) = call(app, "GET", "/api/api-tokens", None, &cookie(&editor)).await;
+    assert_eq!(list[0]["scopes"], json!(ALL_SCOPES));
+    let (status, problem) = create_limited(app, &editor, &["telemetry:write"], Value::Null).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{problem}");
+}
+
+async fn status_tokens_reach_status_routes_only(app: &Router, state: &AppState) {
+    let editor = editor_session(state).await.unwrap();
+    let monitor = create_monitor(app, &editor, &editor.project_id.to_string(), "API").await;
+    let created = create_token(app, &editor, &["status:read"]).await;
+    let token = created["token"].as_str().unwrap();
+
+    let (status, monitors) = call(app, "GET", "/api/monitors", None, &bearer(token)).await;
+    assert_eq!(status, StatusCode::OK, "{monitors}");
+    assert_eq!(ids(&monitors), vec![monitor]);
+    let (status, problem) = call(
+        app,
+        "POST",
+        "/api/monitors",
+        Some(json!({})),
+        &bearer(token),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(
+        problem["detail"],
+        json!("This token needs the status:write scope.")
+    );
+    let (status, problem) = call(
+        app,
+        "POST",
+        "/api/monitors/test",
+        Some(json!({})),
+        &bearer(token),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{problem}");
+    assert_eq!(
+        problem["detail"],
+        json!("This token needs the status:write scope.")
+    );
+    let (status, problem) = call(app, "GET", "/api/dashboard", None, &bearer(token)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{problem}");
+    assert_eq!(problem["code"], json!("token_not_allowed"));
+}
+
+async fn project_limits_narrow_status_lists(app: &Router, state: &AppState) {
+    let editor = editor_session(state).await.unwrap();
+    let shop = editor.project_id.to_string();
+    let (status, billing) = call(
+        app,
+        "POST",
+        "/api/projects",
+        Some(json!({ "name": "Billing" })),
+        &cookie(&editor),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{billing}");
+    let billing = billing["id"].as_str().unwrap().to_owned();
+    create_monitor(app, &editor, &shop, "Shop").await;
+    let billing_monitor = create_monitor(app, &editor, &billing, "Billing").await;
+    let (status, created) = create_limited(
+        app,
+        &editor,
+        &["status:read"],
+        json!({ "projects": [billing], "error_apps": [] }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let token = created["token"].as_str().unwrap();
+
+    for uri in [
+        "/api/monitors".to_owned(),
+        format!("/api/monitors?project={billing}"),
+    ] {
+        let (status, monitors) = call(app, "GET", &uri, None, &bearer(token)).await;
+        assert_eq!(status, StatusCode::OK, "{uri}: {monitors}");
+        assert_eq!(ids(&monitors), vec![billing_monitor.clone()], "{uri}");
+    }
+    let (status, _) = call(
+        app,
+        "GET",
+        &format!("/api/monitors?project={shop}"),
+        None,
+        &bearer(token),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+/// A workspace member cannot choose a product whose routes answer 403 to
+/// members even for read.
+async fn members_cannot_choose_admin_only_products(app: &Router, state: &AppState) {
+    let editor = editor_session(state).await.unwrap();
+    let member = member_session(state, editor.workspace_id).await.unwrap();
+    for scope in ["notifications:read", "audit:read", "privacy:read"] {
+        let (status, problem) = create_limited(app, &member, &[scope], Value::Null).await;
+        assert_eq!(
+            status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{scope}: {problem}"
+        );
+        assert!(
+            problem["fields"]["scopes"].is_string(),
+            "{scope}: {problem}"
+        );
+        let (status, created) = create_limited(app, &editor, &[scope], Value::Null).await;
+        assert_eq!(status, StatusCode::CREATED, "{scope}: {created}");
+    }
+    let (status, created) = create_limited(
+        app,
+        &member,
+        &["members:read", "workspace:read"],
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+}
+
+/// A token limited to projects or apps cannot hold a scope on workspace-wide data.
+async fn limited_tokens_cannot_hold_workspace_wide_scopes(app: &Router, state: &AppState) {
+    let editor = editor_session(state).await.unwrap();
+    let limit = json!({ "projects": [editor.project_id], "error_apps": [] });
+    for scope in [
+        "notifications:read",
+        "domains:read",
+        "workspace:write",
+        "workspace:delete",
+        "members:read",
+        "members:write",
+        "audit:read",
+        "privacy:delete",
+    ] {
+        let (status, problem) =
+            create_limited(app, &editor, &["errors:read", scope], limit.clone()).await;
+        assert_eq!(
+            status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{scope}: {problem}"
+        );
+        assert!(
+            problem["fields"]["scopes"].is_string(),
+            "{scope}: {problem}"
+        );
+        let (status, created) = create_limited(app, &editor, &[scope], Value::Null).await;
+        assert_eq!(status, StatusCode::CREATED, "{scope}: {created}");
+    }
+    let (status, created) =
+        create_limited(app, &editor, &["errors:read", "workspace:read"], limit).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+}
+
+/// Only the workspace owner can delete the workspace, so only the owner can
+/// choose `workspace:delete`. A workspace admin gets 422 instead of a token
+/// that always answers 403.
+async fn only_the_owner_can_choose_workspace_delete(app: &Router, state: &AppState) {
+    let owner = editor_session(state).await.unwrap();
+    let admin = member_session(state, owner.workspace_id).await.unwrap();
+    sqlx::query("UPDATE memberships SET role = $1 WHERE workspace_id = $2 AND user_id = $3")
+        .bind("admin")
+        .bind(owner.workspace_id.to_string())
+        .bind(admin.user_id.to_string())
+        .execute(state.db.pool())
+        .await
+        .unwrap();
+    let (status, problem) = create_limited(app, &admin, &["workspace:delete"], Value::Null).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{problem}");
+    assert!(problem["fields"]["scopes"].is_string(), "{problem}");
+    let (status, created) = create_limited(
+        app,
+        &admin,
+        &["workspace:write", "members:write"],
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let (status, created) = create_limited(app, &owner, &["workspace:delete"], Value::Null).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+}
+
 async fn sqlite_app() -> (Router, AppState) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("owlee.sqlite");
@@ -1053,6 +1364,42 @@ async fn sqlite_resource_limits_hide_other_resources() {
 }
 
 #[tokio::test]
+async fn sqlite_every_scope_round_trips() {
+    let (app, state) = sqlite_app().await;
+    every_scope_round_trips(&app, &state).await;
+}
+
+#[tokio::test]
+async fn sqlite_status_tokens_reach_status_routes_only() {
+    let (app, state) = sqlite_app().await;
+    status_tokens_reach_status_routes_only(&app, &state).await;
+}
+
+#[tokio::test]
+async fn sqlite_project_limits_narrow_status_lists() {
+    let (app, state) = sqlite_app().await;
+    project_limits_narrow_status_lists(&app, &state).await;
+}
+
+#[tokio::test]
+async fn sqlite_members_cannot_choose_admin_only_products() {
+    let (app, state) = sqlite_app().await;
+    members_cannot_choose_admin_only_products(&app, &state).await;
+}
+
+#[tokio::test]
+async fn sqlite_limited_tokens_cannot_hold_workspace_wide_scopes() {
+    let (app, state) = sqlite_app().await;
+    limited_tokens_cannot_hold_workspace_wide_scopes(&app, &state).await;
+}
+
+#[tokio::test]
+async fn sqlite_only_the_owner_can_choose_workspace_delete() {
+    let (app, state) = sqlite_app().await;
+    only_the_owner_can_choose_workspace_delete(&app, &state).await;
+}
+
+#[tokio::test]
 async fn sqlite_rotate_and_pause_keep_the_token() {
     let (app, state) = sqlite_app().await;
     rotate_and_pause_keep_the_token(&app, &state).await;
@@ -1075,5 +1422,11 @@ async fn postgres_api_tokens_and_mcp() {
     tokens_follow_their_owner(&app, &state).await;
     mcp_calls_the_errors_api(&app, &state).await;
     resource_limits_hide_other_resources(&app, &state).await;
+    every_scope_round_trips(&app, &state).await;
+    status_tokens_reach_status_routes_only(&app, &state).await;
+    project_limits_narrow_status_lists(&app, &state).await;
     rotate_and_pause_keep_the_token(&app, &state).await;
+    members_cannot_choose_admin_only_products(&app, &state).await;
+    limited_tokens_cannot_hold_workspace_wide_scopes(&app, &state).await;
+    only_the_owner_can_choose_workspace_delete(&app, &state).await;
 }

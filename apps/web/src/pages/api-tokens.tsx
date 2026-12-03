@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { Key } from "reicon-react";
 import { useSearchParams } from "react-router";
-import { ALL_RESOURCES, AccessPicker, ResourcePicker, type ResourceSelection, isResourceSelectionEmpty, toTokenResources } from "@/components/scope-access";
+import { ALL_RESOURCES, AccessPicker, ResourcePicker, type ResourceSelection, isResourceSelectionEmpty, toTokenResources, usableScopes } from "@/components/scope-access";
 import { SettingsView } from "@/components/settings-view";
 import { CodeBlock } from "@/components/setup-guide";
 import { Button, ConfirmDialog, CopyInput, Dialog, ErrorText, Field, Input, LayerCard, RowActions, Select, Spinner, StatusBadge } from "@/components/ui";
@@ -21,7 +21,7 @@ import {
   type TokenExpiry,
   type TokenResources,
 } from "@/lib/api";
-import { useCanEdit } from "@/lib/me";
+import { useAccess } from "@/lib/me";
 import { timeAgo } from "@/lib/utils";
 import { useListScope, useWorkspace } from "@/lib/workspace";
 
@@ -109,12 +109,16 @@ function CreateTokenDialog({
   onIssued: (issued: Issued) => void;
 }) {
   const client = useQueryClient();
-  const canGrantAll = useCanEdit();
+  const access = useAccess();
+  const canGrantAll = access.editor;
+  // Only an installation admin can grant the instance products, so the others never see them.
+  const rows = API_PRODUCTS.filter((row) => access.admin || !row.installationAdminOnly);
   const resources = useWorkspaceResources();
   const [name, setName] = useState("");
   const [expiry, setExpiry] = useState("90");
-  const [scopes, setScopes] = useState<ApiScope[]>(defaultScopes);
+  const [scopes, setScopes] = useState<ApiScope[]>(() => usableScopes(defaultScopes, rows, { member: !canGrantAll, owner: access.owner, limited: false }));
   const [limit, setLimit] = useState<ResourceSelection>(ALL_RESOURCES);
+  const holder = { member: !canGrantAll, owner: access.owner, limited: !limit.all };
   const [fields, setFields] = useState<Record<string, string>>({});
   const save = useMutation({
     mutationFn: () =>
@@ -173,7 +177,7 @@ function CreateTokenDialog({
             <span>Access</span>
             {canGrantAll ? null : <span className="ml-auto text-[0.6875rem] font-normal">Only workspace owners and admins can grant write or delete.</span>}
           </div>
-          <AccessPicker readOnly={!canGrantAll} scopes={scopes} onChange={setScopes} rows={API_PRODUCTS} />
+          <AccessPicker holder={holder} scopes={scopes} onChange={setScopes} rows={rows} />
           {fields.scopes ? <p className="field-error">{fields.scopes}</p> : scopes.length === 0 ? <p className="field-error">Choose access for at least one product.</p> : null}
         </div>
         {/* The limit applies to every product the token reaches, source map uploads included. */}
@@ -182,7 +186,17 @@ function CreateTokenDialog({
             <div className="field-label">
               <span>Projects and apps</span>
             </div>
-            <ResourcePicker projects={resources.projects} apps={resources.apps} loading={resources.loading} value={limit} onChange={setLimit} />
+            <ResourcePicker
+              projects={resources.projects}
+              apps={resources.apps}
+              loading={resources.loading}
+              value={limit}
+              onChange={(next) => {
+                // A limited token cannot hold workspace-wide accesses, so the picker drops them and disables their levels.
+                setLimit(next);
+                setScopes(usableScopes(scopes, rows, { ...holder, limited: !next.all }));
+              }}
+            />
             {fields.resources ? <p className="field-error">{fields.resources}</p> : noResources ? <p className="text-[0.75rem] text-[var(--ui-fg-faint)]">Choose at least one project or app.</p> : null}
           </div>
         ) : null}
