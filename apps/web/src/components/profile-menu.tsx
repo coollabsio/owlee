@@ -18,6 +18,15 @@ function userColor(userId: string) {
   return `hsl(${hue} 55% 48%)`;
 }
 
+/** The initials on the user's tint, as in the account menu. For lists of people. */
+export function UserAvatar({ id, name }: { id: string; name: string }) {
+  return (
+    <span className="profile-avatar is-tinted is-row" style={{ "--avatar-color": userColor(id) } as CSSProperties} aria-hidden="true">
+      {initials(name)}
+    </span>
+  );
+}
+
 export function ProfileMenu({
   user,
   onLogout,

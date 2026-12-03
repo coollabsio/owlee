@@ -1167,6 +1167,11 @@ html.dark:not([data-nav-items="flat"]) .menu-item.menu-item-active:hover .menu-i
   background: color-mix(in oklch, var(--avatar-color) 26%, oklch(26.9% 0 0));
 }
 
+.profile-avatar.is-row {
+  width: 1.75rem;
+  height: 1.75rem;
+}
+
 /* Dark account button in the sidebar: the brand tint (Orbit, Coolify). */
 .dark :is(.app-sidebar, .app-drawer) .button.profile-trigger:not(:disabled) {
   --button-depth-color: color-mix(in oklab, var(--ui-accent) 35%, transparent);

@@ -322,11 +322,15 @@ pub struct Account {
     pub display_name: String,
     pub installation_admin: bool,
     pub disabled: bool,
+    pub workspace_count: i64,
+    pub last_active_at: Option<TimestampMillis>,
 }
 
 pub async fn list_accounts(db: &Database) -> Result<Vec<Account>, sqlx::Error> {
     let rows = sqlx::query(
-        "SELECT id, email, display_name, installation_admin, disabled_at FROM users ORDER BY created_at, id",
+        "SELECT id, email, display_name, installation_admin, disabled_at, last_active_at, \
+         (SELECT COUNT(*) FROM memberships m WHERE m.user_id = users.id) AS workspace_count \
+         FROM users ORDER BY created_at, id",
     )
     .fetch_all(db.pool())
     .await?;
@@ -338,6 +342,8 @@ pub async fn list_accounts(db: &Database) -> Result<Vec<Account>, sqlx::Error> {
                 display_name: row.try_get("display_name")?,
                 installation_admin: row.try_get::<i64, _>("installation_admin")? != 0,
                 disabled: row.try_get::<Option<i64>, _>("disabled_at")?.is_some(),
+                workspace_count: row.try_get("workspace_count")?,
+                last_active_at: optional_millis(row, "last_active_at")?,
             })
         })
         .collect()
@@ -404,6 +410,16 @@ pub async fn insert_session(
     .bind(absolute_expires.as_millis())
     .execute(db.pool())
     .await?;
+    touch_user(db, &user_id.to_string(), now).await
+}
+
+/// Admin → Users shows it; sessions do not keep it, as they are deleted at sign-out.
+async fn touch_user(db: &Database, user_id: &str, now: TimestampMillis) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE users SET last_active_at = $1 WHERE id = $2")
+        .bind(now.as_millis())
+        .bind(user_id)
+        .execute(db.pool())
+        .await?;
     Ok(())
 }
 
@@ -440,6 +456,7 @@ pub async fn authenticate(
         .bind(token_hash)
         .execute(db.pool())
         .await?;
+        touch_user(db, &user_id, now).await?;
     }
     let user = sqlx::query(
         "SELECT id, email, display_name, installation_admin, password_hash, disabled_at, created_at FROM users WHERE id = $1",

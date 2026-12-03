@@ -311,5 +311,7 @@ fn account_body(account: &Account, root_id: Option<Id>) -> Value {
         "root": root,
         "installation_admin": root || account.installation_admin,
         "disabled": account.disabled,
+        "workspace_count": account.workspace_count,
+        "last_active_at": account.last_active_at,
     })
 }

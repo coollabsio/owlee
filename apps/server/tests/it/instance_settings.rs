@@ -285,6 +285,15 @@ async fn root_opens_registration_only_after_smtp_and_members_cannot() {
             .iter()
             .any(|user| user["root"] == true && user["email"] == "owner@coollabs.io")
     );
+    // Signed in, so active; registered without a workspace.
+    let listed = users
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|user| user["id"] == member["id"])
+        .unwrap();
+    assert_eq!(listed["workspace_count"], 0, "{listed}");
+    assert!(listed["last_active_at"].is_string(), "{listed}");
 
     let (status, problem, _) = call(
         &app,

@@ -386,6 +386,9 @@ export type AdminUser = {
   root: boolean;
   installation_admin: boolean;
   disabled: boolean;
+  workspace_count: number;
+  /** The last browser session activity; null when the account never signed in. */
+  last_active_at: string | null;
 };
 
 export type Audit = {

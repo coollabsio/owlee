@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
-import { useNavigate } from "react-router";
+import { Link, useNavigate } from "react-router";
+import { UserAvatar } from "@/components/profile-menu";
 import { ProjectDot } from "@/components/project";
 import { SettingsView } from "@/components/settings-view";
 import { Button, ConfirmDialog, CopyInput, Dialog, ErrorText, Field, Input, LayerCard, Select, Spinner, StatusBadge } from "@/components/ui";
@@ -36,6 +37,7 @@ export function WorkspaceGeneralPage() {
   return (
     <SettingsView title="General">
       <NameCard key={workspace.name} />
+      <LeaveCard />
       {version ? <p className="text-center text-xs text-[var(--ui-fg-faint)] tabular-nums">Owlee v{version}</p> : null}
     </SettingsView>
   );
@@ -214,7 +216,6 @@ function ProjectDialog({ project, onClose }: { project?: Project; onClose: () =>
 
 function MembersCard() {
   const client = useQueryClient();
-  const navigate = useNavigate();
   const me = useMe();
   const canEdit = useCanEdit();
   const members = useQuery({ queryKey: ["members"], queryFn: () => api<Member[]>("/api/members") });
@@ -225,11 +226,7 @@ function MembersCard() {
   });
   const remove = useMutation({
     mutationFn: (member: Member) => api(`/api/members/${member.id}`, { method: "DELETE" }),
-    onSuccess: (_, member) => {
-      if (member.user_id !== me.data?.id) return client.invalidateQueries({ queryKey: ["members"] });
-      navigate("/", { replace: true });
-      resetWorkspace();
-    },
+    onSuccess: () => client.invalidateQueries({ queryKey: ["members"] }),
   });
   return (
     <LayerCard title="Members" description="Owners and admins can change anything. Members can view everything and change nothing." flush>
@@ -242,6 +239,7 @@ function MembersCard() {
           const grantable = member.role === "owner" ? null : member.role;
           return (
             <li key={member.id} className="flex flex-wrap items-center gap-3 px-4 py-2.5">
+              <UserAvatar id={member.user_id} name={member.display_name || member.email} />
               <div className="min-w-0 flex-1">
                 <div className="truncate text-[13px] text-[var(--ui-fg)]">
                   {member.display_name || member.email}
@@ -262,9 +260,9 @@ function MembersCard() {
               ) : (
                 <StatusBadge tone={owner ? "info" : "neutral"}>{workspaceRoleLabel[member.role]}</StatusBadge>
               )}
-              {!owner && (canEdit || self) ? (
+              {!owner && canEdit && !self ? (
                 <Button size="sm" variant="danger" disabled={remove.isPending} onClick={() => remove.mutate(member)}>
-                  {self ? "Leave" : "Remove"}
+                  Remove
                 </Button>
               ) : null}
             </li>
@@ -354,6 +352,52 @@ function InviteLink({ invitation }: { invitation: CreatedInvitation }) {
       <CopyInput value={url} label="Copy invite link" className="text-[12px]" />
       <p className="mt-1 text-xs text-[var(--ui-fg-faint)]">Owlee shows this link once. Send it to them directly if mail is not set up.</p>
     </div>
+  );
+}
+
+/** Any member but the owner may leave. Leaving opens the next workspace, or onboarding when there is none. */
+function LeaveCard() {
+  const navigate = useNavigate();
+  const me = useMe();
+  const { workspace } = useWorkspace();
+  const [confirming, setConfirming] = useState(false);
+  const members = useQuery({ queryKey: ["members"], queryFn: () => api<Member[]>("/api/members") });
+  const membership = members.data?.find((member) => member.user_id === me.data?.id);
+  const leave = useMutation({
+    mutationFn: (id: string) => api(`/api/members/${id}`, { method: "DELETE" }),
+    onSuccess: () => {
+      navigate("/", { replace: true });
+      resetWorkspace();
+    },
+  });
+  if (workspace.role === "owner") {
+    return (
+      <LayerCard title="Leave workspace">
+        <p className="text-[0.8125rem] text-[var(--ui-fg-faint)]">
+          The owner cannot leave. To remove the workspace, delete it in{" "}
+          <Link to="/settings/danger-zone" className="text-[var(--ui-fg)] underline underline-offset-4">Danger zone</Link>.
+        </p>
+      </LayerCard>
+    );
+  }
+  return (
+    <LayerCard title="Leave workspace" description="You lose access to its projects and data. To come back, someone must invite you again.">
+      <Button variant="danger" disabled={!membership || leave.isPending} onClick={() => setConfirming(true)}>Leave workspace</Button>
+      <ErrorText error={members.error} />
+      <ConfirmDialog
+        open={confirming}
+        title={`Leave ${workspace.name}?`}
+        description="You lose access to its projects and data. To come back, someone must invite you again."
+        confirmLabel="Leave workspace"
+        pending={leave.isPending}
+        error={leave.error}
+        onConfirm={() => membership && leave.mutate(membership.id)}
+        onClose={() => {
+          setConfirming(false);
+          leave.reset();
+        }}
+      />
+    </LayerCard>
   );
 }
 

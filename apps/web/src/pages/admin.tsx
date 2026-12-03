@@ -9,7 +9,8 @@ import {
   type Meta,
 } from "@/lib/api";
 import { useAccess } from "@/lib/me";
-import { Item, SettingsView } from "@/components/settings-view";
+import { SettingsView } from "@/components/settings-view";
+import { UserAvatar } from "@/components/profile-menu";
 
 function useInstanceSettings(enabled: boolean) {
   return useQuery({
@@ -19,27 +20,15 @@ function useInstanceSettings(enabled: boolean) {
   });
 }
 
+/** The install's own settings. Only the root user changes registration; admins see its state. */
 export function AdminGeneralPage() {
   const { root } = useAccess();
   const meta = useQuery({ queryKey: ["meta"], queryFn: () => api<Meta>("/api/meta") });
   const settings = useInstanceSettings(root);
   return (
     <SettingsView title="General" requires="admin">
-      <LayerCard title="Overview">
-        <dl className="grid gap-4 sm:grid-cols-2">
-          <Item label="Version">{meta.data?.version ?? "…"}</Item>
-          <Item label="Database"><span className="capitalize">{meta.data?.database ?? "…"}</span></Item>
-          <Item label="Setup">{meta.data ? (meta.data.setup_complete ? "Initialized" : "Waiting for setup") : "…"}</Item>
-          <Item label="Registration">{meta.data ? (meta.data.signup_open ? "Open" : "Closed") : "…"}</Item>
-          {root ? (
-            <>
-              <Item label="Root user">{settings.data?.root_user?.display_name ?? "…"}</Item>
-              <Item label="Root email">{settings.data?.root_user?.email ?? "…"}</Item>
-            </>
-          ) : null}
-        </dl>
-        {root ? <RegistrationRow settings={settings.data} error={settings.error} /> : null}
-        {settings.error && root ? <ErrorText error={settings.error} /> : null}
+      <LayerCard title="Registration" description="Who can create an account on this Owlee.">
+        <RegistrationRow root={root} signupOpen={meta.data?.signup_open} settings={settings.data} error={settings.error} />
       </LayerCard>
     </SettingsView>
   );
@@ -74,8 +63,59 @@ export function AdminUsersPage() {
   });
   return (
     <SettingsView title="Users" requires="admin">
+      <SummaryCards users={users.data} />
       <UsersCard users={users.data} error={users.error} root={root} />
     </SettingsView>
+  );
+}
+
+const DAY = 24 * 60 * 60 * 1000;
+
+/** A row of labelled numbers; `–` until the value loads. */
+function StatGrid({ stats }: { stats: { label: string; value: number | undefined }[] }) {
+  return (
+    <dl className="grid auto-cols-fr grid-flow-col divide-x divide-[var(--ui-divider)]">
+      {stats.map((stat) => (
+        <div key={stat.label} className="flex flex-col gap-1 px-4 py-3">
+          <dt className="text-xs text-[var(--ui-fg-faint)]">{stat.label}</dt>
+          <dd className="text-xl font-semibold text-[var(--ui-fg)] tabular-nums">{stat.value ?? "–"}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+/** Counted from the account list: the number of accounts, then the daily, weekly and monthly active users. */
+function SummaryCards({ users }: { users?: AdminUser[] }) {
+  const [now] = useState(() => Date.now());
+  const count = (keep: (user: AdminUser) => boolean) => users?.filter(keep).length;
+  const activeWithin = (days: number) =>
+    count((user) => user.last_active_at !== null && now - Date.parse(user.last_active_at) <= days * DAY);
+  return (
+    <>
+      <LayerCard title="Overview" flush>
+        <StatGrid
+          stats={[
+            { label: "Users", value: users?.length },
+            { label: "Admins", value: count((user) => user.installation_admin) },
+            { label: "Disabled", value: count((user) => user.disabled) },
+          ]}
+        />
+      </LayerCard>
+      <LayerCard
+        title="Active users"
+        description="Accounts that used Owlee while signed in during the last 24 hours, 7 days and 30 days. API tokens do not count."
+        flush
+      >
+        <StatGrid
+          stats={[
+            { label: "Daily", value: activeWithin(1) },
+            { label: "Weekly", value: activeWithin(7) },
+            { label: "Monthly", value: activeWithin(30) },
+          ]}
+        />
+      </LayerCard>
+    </>
   );
 }
 
@@ -145,7 +185,18 @@ function QuotaForm({ settings }: { settings?: InstanceSettings }) {
   );
 }
 
-function RegistrationRow({ settings, error }: { settings?: InstanceSettings; error: unknown }) {
+function RegistrationRow({
+  root,
+  signupOpen,
+  settings,
+  error,
+}: {
+  root: boolean;
+  /** From `/api/meta`, for an admin who cannot read the instance settings. */
+  signupOpen?: boolean;
+  settings?: InstanceSettings;
+  error: unknown;
+}) {
   const client = useQueryClient();
   const mutation = useMutation({
     mutationFn: (open: boolean) =>
@@ -158,28 +209,24 @@ function RegistrationRow({ settings, error }: { settings?: InstanceSettings; err
       void client.invalidateQueries({ queryKey: ["meta"] });
     },
   });
-  const open = settings?.registration_open ?? false;
+  const open = root ? (settings?.registration_open ?? false) : (signupOpen ?? false);
   const ready = settings?.smtp_ready ?? false;
-  const disabled = mutation.isPending || !settings || (!ready && !open);
+  const disabled = !root || mutation.isPending || !settings || (!ready && !open);
+  const help = !root
+    ? "Only the root user can change this."
+    : error
+      ? "Instance settings could not be loaded."
+      : ready
+        ? "On: anyone can create an account. Off: people join only by invitation."
+        : "Set up a mail server in Email first. Registration stays closed until this instance can send mail.";
   return (
-    <div className="mt-4 flex items-center gap-4 border-t border-[var(--ui-well-border)] pt-4">
+    <div className="flex items-center gap-4">
       <div className="min-w-0 flex-1">
         <div className="text-[0.8125rem] font-medium text-[var(--ui-fg)]">Open registration</div>
-        <p className="mt-0.5 text-xs text-[var(--ui-fg-faint)]">
-          {error
-            ? "Instance settings could not be loaded."
-            : ready
-              ? "On: anyone can create an account. Off: public sign-up stays closed."
-              : "Save a mail server first. Registration stays closed until this instance can send mail."}
-        </p>
+        <p className="mt-0.5 text-xs text-[var(--ui-fg-faint)]">{help}</p>
         <ErrorText error={mutation.error} />
       </div>
-      <Switch
-        aria-label="Open registration"
-        checked={open}
-        disabled={disabled}
-        onCheckedChange={(checked) => mutation.mutate(checked)}
-      />
+      <Switch aria-label="Open registration" checked={open} disabled={disabled} onCheckedChange={(checked) => mutation.mutate(checked)} />
     </div>
   );
 }
@@ -306,6 +353,7 @@ function UsersCard({
 }) {
   const client = useQueryClient();
   const [creating, setCreating] = useState(false);
+  const [query, setQuery] = useState("");
   const [pending, setPending] = useState<UserAction | null>(null);
   const change = useMutation({
     mutationFn: ({ path, method, body }: { path: string; method: "PUT" | "DELETE"; body?: unknown }) =>
@@ -340,32 +388,59 @@ function UsersCard({
     return list.map((action) => ({ ...action, disabled: change.isPending }));
   }
 
+  const search = query.trim().toLowerCase();
+  const shown = (users ?? []).filter(
+    (user) => !search || user.display_name.toLowerCase().includes(search) || user.email.toLowerCase().includes(search),
+  );
+
   return (
     <LayerCard
       title="Accounts"
       description="The root user is created at setup and cannot be changed. Admins manage members. Only the root user can make, remove, or change an installation admin."
       actions={
-        <Button type="button" size="sm" variant="primary" onClick={() => setCreating(true)}>
-          Create user
-        </Button>
+        <span className="flex items-center gap-2">
+          <Input
+            type="search"
+            aria-label="Search users"
+            placeholder="Search by name or email…"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            className="w-56 max-sm:w-36"
+          />
+          <Button type="button" size="sm" variant="primary" onClick={() => setCreating(true)}>
+            Create user
+          </Button>
+        </span>
       }
+      flush
     >
-      <ErrorText error={error || (pending ? null : change.error)} />
-      <ul className="divide-y divide-[var(--ui-well-border)]">
-        {(users ?? []).map((user) => (
-          <li key={user.id} className="flex items-center gap-3 py-2.5">
+      {error || (!pending && change.error) ? (
+        <div className="px-4 pt-3"><ErrorText error={error || change.error} /></div>
+      ) : null}
+      {search && users && shown.length === 0 ? (
+        <p className="px-4 py-3 text-[0.8125rem] text-[var(--ui-fg-faint)]">No user matches "{query.trim()}".</p>
+      ) : null}
+      <ul className="divide-y divide-[var(--ui-divider)]">
+        {shown.map((user) => (
+          <li key={user.id} className="flex items-center gap-3 px-4 py-2.5">
+            <UserAvatar id={user.id} name={user.display_name || user.email} />
             <div className="min-w-0 flex-1">
-              <div className="truncate text-[0.8125rem] text-[var(--ui-fg)]">{user.display_name}</div>
+              <div className="flex min-w-0 items-center gap-2">
+                <span className="truncate text-[0.8125rem] font-medium text-[var(--ui-fg)]">{user.display_name}</span>
+                {user.root ? <StatusBadge tone="info">Root</StatusBadge> : user.installation_admin ? <StatusBadge>Admin</StatusBadge> : null}
+                {user.disabled ? <StatusBadge tone="warning">Disabled</StatusBadge> : null}
+              </div>
               <div className="truncate text-xs text-[var(--ui-fg-faint)]">{user.email}</div>
             </div>
-            <span className="flex shrink-0 items-center gap-1.5">
-              {user.disabled ? <StatusBadge tone="warning">Disabled</StatusBadge> : null}
-              {user.root ? <StatusBadge tone="info">Root</StatusBadge> : null}
-              {user.installation_admin && !user.root ? <StatusBadge>Admin</StatusBadge> : null}
+            <span className="shrink-0 text-xs text-[var(--ui-fg-faint)] tabular-nums max-[899px]:hidden">
+              {user.workspace_count} {user.workspace_count === 1 ? "workspace" : "workspaces"} ·{" "}
+              {user.last_active_at ? `Active ${new Date(user.last_active_at).toLocaleDateString()}` : "Never signed in"}
             </span>
-            {!user.root && (root || !user.installation_admin) ? (
-              <RowActions label={user.display_name} actions={actions(user)} />
-            ) : null}
+            <span className="flex w-8 shrink-0 justify-end">
+              {!user.root && (root || !user.installation_admin) ? (
+                <RowActions label={user.display_name} actions={actions(user)} />
+              ) : null}
+            </span>
           </li>
         ))}
       </ul>
