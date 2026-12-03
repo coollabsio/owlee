@@ -318,7 +318,8 @@ async fn exercise(config: Config) {
     errors_link_to_replays(config.clone()).await;
     list_filters_and_pages(config.clone()).await;
     settings_are_validated(config.clone()).await;
-    privacy_requests_find_replays(config).await;
+    privacy_requests_find_replays(config.clone()).await;
+    segments_move_to_the_bucket_and_back(config).await;
 }
 
 async fn stores_a_segment_once(config: Config) {
@@ -1096,4 +1097,129 @@ async fn postgres_replays() {
     let mut config = sqlite_config();
     config.database_url = Some(url);
     exercise(config).await;
+}
+
+async fn segment_rows(h: &Harness, replay_id: &str) -> Vec<(i64, String, usize)> {
+    sqlx::query(
+        "SELECT segment_id, location, data FROM replay_segments WHERE replay_id = $1 ORDER BY segment_id",
+    )
+    .bind(replay_id)
+    .fetch_all(h.state.db.pool())
+    .await
+    .unwrap()
+    .iter()
+    .map(|row| {
+        (
+            row.try_get("segment_id").unwrap(),
+            row.try_get("location").unwrap(),
+            row.try_get::<Vec<u8>, _>("data").unwrap().len(),
+        )
+    })
+    .collect()
+}
+
+async fn use_bucket(h: &Harness, bucket: Option<&owlee_server::s3::S3Config>, blobs_in_s3: bool) {
+    owlee_server::save_storage_settings(
+        &h.state.db,
+        &h.state.config.app_key,
+        &owlee_server::StorageSettings {
+            bucket: bucket.cloned(),
+            blobs_in_s3,
+        },
+        owlee_platform::TimestampMillis::now(),
+    )
+    .await
+    .unwrap();
+}
+
+async fn segments_move_to_the_bucket_and_back(config: Config) {
+    let h = Harness::new(config).await;
+    let (bucket, fake) = crate::fake_s3::start().await;
+    let app = h.error_app(true).await;
+    let id = replay_id();
+    for segment in 0..2 {
+        h.ingest(&app, envelope(&Segment::new(&id, segment), None))
+            .await;
+    }
+    let segment_path =
+        |segment: u64| format!("/api/error-apps/{}/replays/{id}/segments/{segment}", app.id);
+    let original = h.as_editor("GET", &segment_path(0), None).await.bytes;
+    let object = |segment: u64| format!("owlee/replays/{}/{id}/{segment}", app.id);
+
+    // A bucket alone moves nothing: the switch decides.
+    use_bucket(&h, Some(&bucket), false).await;
+    owlee_server::move_blobs(&h.state).await.unwrap();
+    assert!(segment_rows(&h, &id).await.iter().all(|row| row.1 == "db"));
+
+    use_bucket(&h, Some(&bucket), true).await;
+    owlee_server::move_blobs(&h.state).await.unwrap();
+    assert_eq!(
+        segment_rows(&h, &id).await,
+        [(0, "s3".into(), 0), (1, "s3".into(), 0)]
+    );
+    assert_eq!(fake.get(&object(0)).as_deref(), Some(original.as_ref()));
+    let read = h.as_editor("GET", &segment_path(0), None).await;
+    assert_eq!(read.status, StatusCode::OK);
+    assert_eq!(
+        read.bytes, original,
+        "a segment in the bucket reads the same bytes"
+    );
+
+    // New segments land in the database first; a failing bucket keeps them there.
+    h.ingest(&app, envelope(&Segment::new(&id, 2), None)).await;
+    assert_eq!(segment_rows(&h, &id).await[2].1, "db");
+    fake.fail(true);
+    assert!(owlee_server::move_blobs(&h.state).await.is_err());
+    assert_eq!(segment_rows(&h, &id).await[2].1, "db");
+    assert_eq!(
+        h.as_editor("GET", &segment_path(2), None).await.status,
+        StatusCode::OK
+    );
+    fake.fail(false);
+    owlee_server::move_blobs(&h.state).await.unwrap();
+    assert_eq!(segment_rows(&h, &id).await[2].1, "s3");
+
+    // The sweep keeps objects that rows need.
+    assert_eq!(
+        owlee_server::sweep_blobs(&h.state, i64::MAX).await.unwrap(),
+        0
+    );
+
+    // Off: every blob comes back and the objects go.
+    use_bucket(&h, Some(&bucket), false).await;
+    owlee_server::move_blobs(&h.state).await.unwrap();
+    let rows = segment_rows(&h, &id).await;
+    assert!(
+        rows.iter().all(|row| row.1 == "db" && row.2 > 0),
+        "{rows:?}"
+    );
+    assert!(fake.get(&object(0)).is_none());
+    assert_eq!(
+        h.as_editor("GET", &segment_path(0), None).await.bytes,
+        original
+    );
+
+    // Deleted replays leave objects that only the sweep sees.
+    use_bucket(&h, Some(&bucket), true).await;
+    owlee_server::move_blobs(&h.state).await.unwrap();
+    let deleted = h
+        .as_editor(
+            "DELETE",
+            &format!("/api/error-apps/{}/replays/{id}", app.id),
+            None,
+        )
+        .await;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT);
+    assert!(fake.get(&object(0)).is_some());
+    assert_eq!(
+        owlee_server::sweep_blobs(&h.state, 0).await.unwrap(),
+        0,
+        "young objects stay"
+    );
+    assert_eq!(
+        owlee_server::sweep_blobs(&h.state, i64::MAX).await.unwrap(),
+        3
+    );
+    assert!(fake.keys().iter().all(|key| !key.contains(&id)));
+    use_bucket(&h, None, false).await;
 }

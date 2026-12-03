@@ -38,6 +38,7 @@ import { AppearancePage } from "@/pages/appearance";
 import { InvitePage } from "@/pages/invite";
 import { OnboardingPage } from "@/pages/onboarding";
 import { AdminEmailPage, AdminGeneralPage, AdminQuotasPage, AdminUsersPage } from "@/pages/admin";
+import { AdminStoragePage } from "@/pages/admin-storage";
 import {
   WorkspaceDangerZonePage,
   WorkspaceGeneralPage,
@@ -146,6 +147,7 @@ export function App() {
           <Route path="admin/users" element={<AdminUsersPage />} />
           <Route path="admin/email" element={<AdminEmailPage />} />
           <Route path="admin/quotas" element={<AdminQuotasPage />} />
+          <Route path="admin/storage" element={<AdminStoragePage />} />
         </Route>
         </Route>
       </Route>

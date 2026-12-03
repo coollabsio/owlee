@@ -10,6 +10,8 @@ use sqlx::Row;
 use super::store::{Visible, hash_user_key};
 use crate::error::AppError;
 use crate::paging::{Cursor, Key, Paged, Paging};
+use crate::state::AppState;
+use crate::storage::{self, Blob};
 
 /// A replay with a segment received this recently may still grow.
 const LIVE_MS: i64 = 15 * 60 * 1000;
@@ -493,26 +495,39 @@ pub async fn detail(
     })
 }
 
+/// The bytes of a segment, from the row or from the bucket.
 pub async fn segment(
-    db: &Database,
+    state: &AppState,
     app_id: &str,
     replay_id: &str,
     segment_id: i64,
 ) -> Result<(RecordingEncoding, Vec<u8>), AppError> {
     let row = sqlx::query(
-        "SELECT encoding, data FROM replay_segments WHERE app_id = $1 AND replay_id = $2 AND segment_id = $3",
+        "SELECT encoding, data, location FROM replay_segments WHERE app_id = $1 AND replay_id = $2 AND segment_id = $3",
     )
     .bind(app_id)
     .bind(replay_id)
     .bind(segment_id)
-    .fetch_optional(db.pool())
+    .fetch_optional(state.db.pool())
     .await?
     .ok_or(AppError::NotFound)?;
     let encoding = match row.try_get::<String, _>("encoding")?.as_str() {
         "deflate" => RecordingEncoding::Deflate,
         _ => RecordingEncoding::Identity,
     };
-    Ok((encoding, row.try_get("data")?))
+    if row.try_get::<String, _>("location")? != "s3" {
+        return Ok((encoding, row.try_get("data")?));
+    }
+    let blob = Blob::Segment {
+        app_id: app_id.to_owned(),
+        replay_id: replay_id.to_owned(),
+        segment_id,
+    };
+    let max = state.config.ingest.replay_max_body_bytes as u64;
+    let data = storage::read(state, &blob, max)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    Ok((encoding, data))
 }
 
 /// Segments, URLs, and user hashes go by cascade.

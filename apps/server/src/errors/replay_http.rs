@@ -154,8 +154,7 @@ pub async fn segment(
 ) -> Result<Response, AppError> {
     let app = load_app(&state, &member, &id).await?;
     let segment_id: i64 = segment_id.parse().map_err(|_| AppError::NotFound)?;
-    let (encoding, data) =
-        replay_store::segment(&state.db, &app.id, &replay_id, segment_id).await?;
+    let (encoding, data) = replay_store::segment(&state, &app.id, &replay_id, segment_id).await?;
     let mut response = (StatusCode::OK, Body::from(data)).into_response();
     let headers = response.headers_mut();
     headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));

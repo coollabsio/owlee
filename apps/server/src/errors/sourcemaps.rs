@@ -436,8 +436,9 @@ async fn link_bundle(db: &Database, bundle_id: &str, apps: &[String]) -> Result<
         .execute(&mut *tx)
         .await?;
         sqlx::query(
-            "INSERT INTO sourcemap_files (app_id, debug_id, bundle_id, url, map_gz, minified_gz, size, last_used_at) \
-             SELECT $1, debug_id, bundle_id, url, map_gz, minified_gz, size, $3 FROM sourcemap_files WHERE bundle_id = $2 \
+            "INSERT INTO sourcemap_files (app_id, debug_id, bundle_id, url, map_gz, minified_gz, size, last_used_at, location) \
+             SELECT $1, debug_id, bundle_id, url, map_gz, minified_gz, size, $3, location FROM sourcemap_files \
+             WHERE bundle_id = $2 \
              ON CONFLICT (app_id, debug_id) DO NOTHING",
         )
         .bind(app)
@@ -502,7 +503,7 @@ async fn store_bundle(
                  VALUES ($1, $2, $3, $4, $5, $6, $7, $8) \
                  ON CONFLICT (app_id, debug_id) DO UPDATE SET bundle_id = excluded.bundle_id, url = excluded.url, \
                  map_gz = excluded.map_gz, minified_gz = excluded.minified_gz, size = excluded.size, \
-                 last_used_at = excluded.last_used_at",
+                 last_used_at = excluded.last_used_at, location = 'db'",
             )
             .bind(app)
             .bind(file.debug_id.to_string())

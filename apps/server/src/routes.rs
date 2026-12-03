@@ -68,6 +68,7 @@ pub fn router(state: AppState) -> Router {
         .merge(crate::accounts::routes())
         .merge(workspaces::routes())
         .merge(crate::invitations::routes())
+        .merge(crate::storage::routes())
         .route("/overview", get(overview))
         .route("/dashboard", get(crate::dashboard::show))
         .route("/monitors", get(list_monitors).post(create_monitor))

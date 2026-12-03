@@ -422,3 +422,122 @@ async fn only_an_admin_reads_the_update_status() {
     assert_eq!(update["latest_version"], Value::Null);
     assert_eq!(update["release_url"], Value::Null);
 }
+
+#[tokio::test]
+async fn root_saves_an_s3_bucket_after_a_probe() {
+    let (app, token, _) = started(false).await;
+    let root = root_session(&app, &token).await;
+    let (bucket, _fake) = crate::fake_s3::start().await;
+    // The fake checks the key id, not the signature.
+    const SECRET: &str = "Zq7-unique-secret-value";
+    let body = |endpoint: &str, secret: &str| {
+        serde_json::json!({
+            "endpoint": endpoint,
+            "region": "",
+            "bucket": bucket.bucket,
+            "prefix": bucket.prefix,
+            "access_key_id": bucket.access_key_id,
+            "secret_access_key": secret,
+            "path_style": true,
+        })
+    };
+
+    let (status, _, _) = call(&app, "GET", "/api/admin/storage", None, None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, view, _) = call(&app, "GET", "/api/admin/storage", None, Some(&root)).await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    assert!(view["bucket"].is_null());
+    assert_eq!(view["blobs_in_s3"], false);
+
+    let switch = |on: bool| Some(serde_json::json!({ "blobs_in_s3": on }));
+    let (status, _, _) = call(&app, "PUT", "/api/admin/storage", switch(true), Some(&root)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "no bucket yet");
+
+    // The probe fails on a closed port, and nothing is saved.
+    let (status, problem, _) = call(
+        &app,
+        "PUT",
+        "/api/admin/storage/bucket",
+        Some(body("http://127.0.0.1:9", SECRET)),
+        Some(&root),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{problem}");
+    assert!(
+        problem["fields"]["endpoint"]
+            .as_str()
+            .unwrap()
+            .starts_with("Owlee could not write to the bucket")
+    );
+    let (status, problem, _) = call(
+        &app,
+        "PUT",
+        "/api/admin/storage/bucket",
+        Some(body(&bucket.endpoint, "")),
+        Some(&root),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "no saved secret to keep: {problem}"
+    );
+
+    let (status, view, _) = call(
+        &app,
+        "PUT",
+        "/api/admin/storage/bucket",
+        Some(body(&bucket.endpoint, SECRET)),
+        Some(&root),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    assert_eq!(view["bucket"]["bucket"], bucket.bucket.as_str());
+    assert_eq!(view["bucket"]["has_secret"], true);
+    assert!(!view.to_string().contains(SECRET));
+
+    // An empty secret keeps the saved one, so the probe still passes.
+    let (status, view, _) = call(
+        &app,
+        "PUT",
+        "/api/admin/storage/bucket",
+        Some(body(&bucket.endpoint, "")),
+        Some(&root),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+
+    let (status, view, _) =
+        call(&app, "PUT", "/api/admin/storage", switch(true), Some(&root)).await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    assert_eq!(view["blobs_in_s3"], true);
+    let (status, _, _) = call(
+        &app,
+        "DELETE",
+        "/api/admin/storage/bucket",
+        None,
+        Some(&root),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "the switch is on");
+
+    let (status, _, _) = call(
+        &app,
+        "PUT",
+        "/api/admin/storage",
+        switch(false),
+        Some(&root),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, view, _) = call(
+        &app,
+        "DELETE",
+        "/api/admin/storage/bucket",
+        None,
+        Some(&root),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    assert!(view["bucket"].is_null());
+}

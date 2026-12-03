@@ -270,6 +270,16 @@ docker compose -f deploy/compose.yaml exec owlee /owlee db
 
 Every hour, Owlee deletes monitor check results older than `OWLEE_CHECK_RETENTION_DAYS` (14, at least 1), and error and analytics rows older than their own retention settings. After that pass, SQLite returns the freed pages to the file system with `PRAGMA incremental_vacuum`, so the file shrinks. This works on a database file that Owlee 0.1.0 or later created. An older file keeps its size and reuses the free pages for new rows. On Postgres, autovacuum makes the space of deleted rows reusable.
 
+### Object storage
+
+Replays and source maps are the largest data Owlee stores. By default they are blobs in the database. To keep them out of the database, the root user saves an S3-compatible bucket in **Admin > Storage** and turns on **Store in the bucket**. AWS S3, Cloudflare R2, Backblaze B2, and MinIO work. Turn on **Path-style URLs** for services that do not support bucket names in the hostname, such as MinIO.
+
+- Owlee tests the bucket before it saves it: it writes, reads, and deletes one object under `.owlee-probe/`. The secret access key is encrypted with `OWLEE_APP_KEY`, as the SMTP password is.
+- New replays and source maps go to the database first. A background task moves them to the bucket every 15 seconds, so the database holds only the newest ones. Turn the switch off to move every file back to the database. **Admin > Storage** shows how many files are left to move and the last error.
+- Objects are stored as `replays/<app>/<replay>/<segment>` and `sourcemaps/<bundle>/<debug id>/map` (and `.../minified`) under the prefix. Once a day, Owlee deletes the objects of replays and source maps that were deleted more than one day ago.
+- The bucket cannot be removed or changed while files are in it. Move them back to the database first.
+- `owlee backup` copies only the database. Back up the bucket too, for example with versioning or replication. A restored database can point to objects that are gone, and Owlee then shows those replay parts and source maps as missing.
+
 ## Upgrading
 
 When a newer release is out, installation admins see **Update to v<version>** in the sidebar. Owlee asks `https://cdn.coollabs.io/owlee/version.json` at most once a day and sends nothing about the installation except its version in the `User-Agent`. Set `OWLEE_UPDATE_CHECK=false` to turn the check off.

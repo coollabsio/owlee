@@ -393,7 +393,8 @@ async fn exercise(config: Config) {
     resolves_frames_at_ingest(config.clone()).await;
     lists_bundles_per_app(config.clone()).await;
     deletes_bundles_per_app(config.clone()).await;
-    unused_source_maps_are_pruned(config).await;
+    unused_source_maps_are_pruned(config.clone()).await;
+    source_maps_move_to_the_bucket_and_back(config).await;
 }
 
 async fn discovery_routes(config: Config) {
@@ -1186,4 +1187,89 @@ async fn postgres_sourcemaps() {
     let mut config = sqlite_config();
     config.database_url = Some(url);
     exercise(config).await;
+}
+
+async fn source_maps_move_to_the_bucket_and_back(config: Config) {
+    const URL_A: &str = "https://shop.example/assets/index-DG_4suBc.js";
+    let h = Harness::new(config).await;
+    let (bucket, fake) = crate::fake_s3::start().await;
+    let shop = h.app(&h.editor, "Shop").await;
+    let admin = h.app(&h.editor, "Admin").await;
+    let token = h.uploader(&h.editor).await;
+    h.upload_bundle(&token, BUILD_A, json!([shop.slug, admin.slug]))
+        .await;
+    let bundle_id = h.bundle_id(&h.editor, BUILD_A).await;
+    let use_bucket = |bucket: Option<owlee_server::s3::S3Config>, blobs_in_s3: bool| {
+        let state = h.state.clone();
+        async move {
+            owlee_server::save_storage_settings(
+                &state.db,
+                &state.config.app_key,
+                &owlee_server::StorageSettings {
+                    bucket,
+                    blobs_in_s3,
+                },
+                TimestampMillis::now(),
+            )
+            .await
+            .unwrap();
+        }
+    };
+    let locations = || async {
+        sqlx::query_scalar::<_, String>("SELECT location FROM sourcemap_files WHERE bundle_id = $1")
+            .bind(&bundle_id)
+            .fetch_all(h.state.db.pool())
+            .await
+            .unwrap()
+    };
+
+    use_bucket(Some(bucket.clone()), true).await;
+    owlee_server::move_blobs(&h.state).await.unwrap();
+    assert_eq!(locations().await, ["s3", "s3"]);
+    // Both apps' rows share the bundle's objects.
+    let map_key = format!("owlee/sourcemaps/{bundle_id}/{BUILD_A_DEBUG_ID}/map");
+    assert!(fake.get(&map_key).is_some());
+    let bundle_maps = |keys: Vec<String>| {
+        keys.into_iter()
+            .filter(|key| key.contains(&bundle_id) && key.ends_with("/map"))
+            .count()
+    };
+    assert_eq!(bundle_maps(fake.keys()), 1);
+
+    // The cache was never built, so this event reads the map from the bucket.
+    let event = h
+        .ingest(
+            &shop,
+            &browser_event(URL_A, BUILD_A_DEBUG_ID, &[(3, 846, "e")]),
+        )
+        .await;
+    assert_eq!(frames(&event)[0]["function"], "parseOrderTotal");
+
+    // One app deletes the bundle; the other still needs the objects.
+    assert_eq!(
+        h.delete_bundle(&h.editor, &shop, &bundle_id).await,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        owlee_server::sweep_blobs(&h.state, i64::MAX).await.unwrap(),
+        0
+    );
+
+    use_bucket(Some(bucket.clone()), false).await;
+    owlee_server::move_blobs(&h.state).await.unwrap();
+    assert_eq!(locations().await, ["db"]);
+    let size: i64 = sqlx::query_scalar(
+        "SELECT CAST(LENGTH(map_gz) AS BIGINT) FROM sourcemap_files WHERE app_id = $1",
+    )
+    .bind(&admin.id)
+    .fetch_one(h.state.db.pool())
+    .await
+    .unwrap();
+    assert!(size > 0);
+    assert!(
+        fake.keys().iter().all(|key| !key.contains("sourcemaps/")),
+        "{:?}",
+        fake.keys()
+    );
+    use_bucket(None, false).await;
 }

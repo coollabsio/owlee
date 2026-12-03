@@ -2062,6 +2062,7 @@ dependencies = [
  "flate2",
  "futures-util",
  "hex",
+ "hmac",
  "http-body-util",
  "include_dir",
  "isbot",

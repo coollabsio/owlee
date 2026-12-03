@@ -18,6 +18,7 @@ use uuid::Uuid;
 
 use crate::error::AppError;
 use crate::state::AppState;
+use crate::storage::{self, Blob};
 
 const DAY_MS: i64 = 86_400_000;
 
@@ -79,7 +80,7 @@ impl SourceMapCaches {
     /// the miss is used by the next event.
     async fn fetch(
         &self,
-        db: &Database,
+        state: &AppState,
         app_id: &str,
         ids: &[Uuid],
     ) -> Result<HashMap<Uuid, Arc<Built>>, AppError> {
@@ -88,11 +89,11 @@ impl SourceMapCaches {
             let key = (app_id.to_owned(), id);
             match self
                 .built
-                .get_or_insert_async(&key, load(db, app_id, id))
+                .get_or_insert_async(&key, load(state, app_id, id))
                 .await
             {
                 Ok(built) => {
-                    touch(db, app_id, id, &built).await;
+                    touch(&state.db, app_id, id, &built).await;
                     found.insert(id, built);
                 }
                 Err(Miss::NoFile) => {}
@@ -115,10 +116,7 @@ pub async fn resolve(
     if ids.is_empty() {
         return Ok(event);
     }
-    let caches = state
-        .sourcemap_caches
-        .fetch(&state.db, app_id, &ids)
-        .await?;
+    let caches = state.sourcemap_caches.fetch(state, app_id, &ids).await?;
     let mut raw = std::mem::take(&mut event.raw);
     let (raw, changed) = tokio::task::spawn_blocking(move || {
         let changed = resolve_js_frames(&mut raw, |id| {
@@ -135,16 +133,44 @@ pub async fn resolve(
     })
 }
 
-async fn load(db: &Database, app_id: &str, id: Uuid) -> Result<Arc<Built>, Miss> {
-    let (map_gz, minified_gz, used_at): (Vec<u8>, Option<Vec<u8>>, i64) = sqlx::query_as(
-        "SELECT map_gz, minified_gz, last_used_at FROM sourcemap_files WHERE app_id = $1 AND debug_id = $2",
+async fn load(state: &AppState, app_id: &str, id: Uuid) -> Result<Arc<Built>, Miss> {
+    let (mut map_gz, mut minified_gz, used_at, location, bundle_id): (
+        Vec<u8>,
+        Option<Vec<u8>>,
+        i64,
+        String,
+        String,
+    ) = sqlx::query_as(
+        "SELECT map_gz, minified_gz, last_used_at, location, bundle_id FROM sourcemap_files \
+         WHERE app_id = $1 AND debug_id = $2",
     )
     .bind(app_id)
     .bind(id.to_string())
-    .fetch_optional(db.pool())
+    .fetch_optional(state.db.pool())
     .await
     .map_err(|error| Miss::Failed(error.into()))?
     .ok_or(Miss::NoFile)?;
+    if location == "s3" {
+        let max = state.config.ingest.sourcemap_max_bundle_bytes as u64;
+        let debug_id = id.to_string();
+        let map = Blob::Map {
+            bundle_id: bundle_id.clone(),
+            debug_id: debug_id.clone(),
+        };
+        map_gz = storage::read(state, &map, max)
+            .await
+            .map_err(Miss::Failed)?
+            .ok_or(Miss::NoFile)?;
+        if minified_gz.is_some() {
+            let minified = Blob::Minified {
+                bundle_id,
+                debug_id,
+            };
+            minified_gz = storage::read(state, &minified, max)
+                .await
+                .map_err(Miss::Failed)?;
+        }
+    }
     let built = tokio::task::spawn_blocking(move || {
         let minified = minified_gz.as_deref().map(gunzip).transpose()?;
         build_cache(&minified.unwrap_or_default(), &gunzip(&map_gz)?)

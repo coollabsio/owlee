@@ -66,6 +66,7 @@ async fn tick(
             }
         });
     }
+    crate::storage::tick(state, now);
     if now - *last_pruned >= PRUNE_EVERY_MS {
         let retention_ms = state
             .config

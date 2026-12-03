@@ -3,6 +3,7 @@ import {
   Bell,
   Bug,
   Category,
+  Cloud,
   CalendarDays,
   ChartLine,
   CloudConnection,
@@ -209,6 +210,7 @@ export const admin: Product = {
       links: [
         { to: "/admin/email", label: "Email", icon: Sms, requires: "root" },
         { to: "/admin/quotas", label: "Ingest quotas", icon: Gauge, requires: "root" },
+        { to: "/admin/storage", label: "Storage", icon: Cloud, requires: "root" },
       ],
     },
   ],

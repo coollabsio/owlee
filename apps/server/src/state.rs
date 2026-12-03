@@ -33,6 +33,7 @@ pub struct AppState {
     pub analytics_ip_limit: Arc<TokenBucket>,
     pub error_intake: Arc<crate::intake::IntakeStats>,
     pub sourcemap_caches: Arc<crate::errors::SourceMapCaches>,
+    pub storage: Arc<crate::storage::Storage>,
     pub analytics_intake: Arc<crate::intake::IntakeStats>,
     /// Keyed by `{source_id}:{signal}`, as `abc:logs`.
     pub telemetry_intake: Arc<crate::intake::IntakeStats>,
@@ -152,6 +153,7 @@ pub async fn boot(config: Config) -> Result<AppState, BootError> {
         scheduler_id: owlee_platform::Id::new().to_string(),
         inflight: Inflight::default(),
         error_intake: Arc::default(),
+        storage: Arc::default(),
         sourcemap_caches: Arc::new(crate::errors::SourceMapCaches::new(
             ingest.sourcemap_cache_mb,
         )),
