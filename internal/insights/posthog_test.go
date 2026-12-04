@@ -76,11 +76,15 @@ func TestACustomEventKeepsOnlyItsOwnProperties(t *testing.T) {
 	}
 }
 
-func TestOtherDollarEventsAreDropped(t *testing.T) {
-	for _, name := range []string{"$autocapture", "$pageleave", "$set", "$identify", "$create_alias"} {
+func TestOtherDollarEventsAndAppOpensAreDropped(t *testing.T) {
+	for _, name := range []string{"$autocapture", "$pageleave", "$set", "$identify", "$create_alias", "Application Opened", "Application Backgrounded"} {
 		if _, _, ok := mapped(t, `{"event":"`+name+`","properties":{}}`); ok {
 			t.Errorf("%s is kept", name)
 		}
+	}
+	payload, _, ok := mapped(t, `{"event":"Application Installed","properties":{"version":"2.1","$lib":"posthog-ios"}}`)
+	if !ok || payload.kind != "Application_Installed" || serdeString(payload.data) != `{"version":"2.1"}` {
+		t.Fatalf("Application Installed = %+v", payload)
 	}
 }
 

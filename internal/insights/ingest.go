@@ -139,7 +139,9 @@ func (s *service) acceptEvent(ctx context.Context, headers http.Header, client a
 
 // sdkPlatform is the OS and device type that a native or server SDK reports.
 // They replace the ones from the user agent, which does not describe the device.
-type sdkPlatform struct{ os, device *string }
+// description, built from a native SDK's device properties, replaces the user
+// agent in the visitor hash.
+type sdkPlatform struct{ os, device, description *string }
 
 // intakeSite is the site that an event names with its public id.
 type intakeSite struct {
@@ -258,7 +260,11 @@ func (s *service) store(ctx context.Context, site *intakeSite, headers http.Head
 	}
 	where := locate(geoOf(s.a).reader, headers, client.Hops, client.IP, s.a.Config.Ingest.AnalyticsGeo)
 	browser, os, device := ParseUserAgent(ua)
-	session := sessionID(salt, siteID, client.IP, ua, now)
+	hashed := ua
+	if sdk.description != nil {
+		hashed = *sdk.description
+	}
+	session := sessionID(salt, siteID, client.IP, hashed, now)
 	event.timestamp, event.sessionID = at, &session
 	event.title = clippedNonEmpty(payload.title, strings.TrimSpace, 500)
 	event.hostname = clippedNonEmpty(payload.hostname, strings.ToLower, 100)
