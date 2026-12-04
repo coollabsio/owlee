@@ -42,6 +42,36 @@ func registerPosthog(r *app.Routes, s *service) {
 		r.Ingest("GET "+path, flags)
 		r.Ingest("OPTIONS "+path, preflight)
 	}
+	r.Ingest("GET /posthog/array/{token}/config", s.remoteConfig)
+	r.Ingest("OPTIONS /posthog/array/{token}/config", preflight)
+}
+
+// remoteConfig is the config that PostHog's SDKs fetch at start-up. Without it
+// posthog-js stops gzipping its batches. It describes what the intake keeps:
+// no feature flags, autocapture, recordings, surveys or heatmaps.
+// `autocapture_opt_out` must never be false, as false turns autocapture on.
+func (s *service) remoteConfig(w http.ResponseWriter, r *http.Request) error {
+	withCORS(w)
+	site, err := s.findIntakeSite(r.Context(), r.PathValue("token"))
+	if err != nil {
+		return err
+	}
+	if site == nil {
+		return app.NotFound()
+	}
+	w.Header().Set("Cache-Control", "public, max-age=300")
+	app.WriteJSON(w, http.StatusOK, obj{
+		"supportedCompression":  []string{"gzip", "gzip-js"},
+		"hasFeatureFlags":       false,
+		"autocapture_opt_out":   true,
+		"capturePerformance":    false,
+		"sessionRecording":      false,
+		"surveys":               false,
+		"heatmaps":              false,
+		"captureDeadClicks":     false,
+		"autocaptureExceptions": false,
+	})
+	return nil
 }
 
 // flags answers an empty set: Owlee has no feature flags, and an SDK that asks
