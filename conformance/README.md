@@ -1,6 +1,6 @@
 # Conformance suite
 
-Black-box tests for the `owlee` binary. Each test starts the binary named by `OWLEE_BIN` as a subprocess on a free port with its own database, then drives it over HTTP and the CLI. The suite was written against the Rust server, which was removed. It now judges the Go binary.
+Black-box tests for the `owlee` binary. Each test starts the binary named by `OWLEE_BIN` as a subprocess on a free port with its own database, then drives it over HTTP and the CLI.
 
 ## Run
 
@@ -28,6 +28,6 @@ The harness reads `/proc` to confirm that the started process owns its port, so 
 ## Layout
 
 - `harness/` starts the server (`harness.Start`) and creates callers. `Owner` completes setup with the token from the `Initial setup URL` line on stderr. `Editor` and `Member` are invited accounts. `Editor` owns its own workspace and `Member` reads someone else's.
-- One package per area (`auth/`, `flow/`, `errors/`, and so on). Each package ports one integration test file of the removed Rust server.
+- One package per area (`auth/`, `flow/`, `errors/`, and so on).
 
 Some behavior has no HTTP or CLI path, such as time passing or a scheduler tick. Those tests use environment variables, short real waits, or direct SQL on the test database. Each such place carries a `// hook:` comment, so `grep -rn '// hook:' conformance` lists them all.
