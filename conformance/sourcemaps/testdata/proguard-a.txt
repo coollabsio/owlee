@@ -1,0 +1,24 @@
+# compiler: R8
+# compiler_version: 8.5.35
+# min_api: 24
+# common_typos_disable
+# {"id":"com.android.tools.r8.mapping","version":"2.2"}
+# pg_map_id: 5b46fa2
+com.example.shop.CheckoutActivity -> com.example.shop.a:
+# {"id":"sourceFile","fileName":"CheckoutActivity.kt"}
+    android.widget.TextView total -> d
+    1:4:void <init>():12:15 -> <init>
+    1:1:void onCreate(android.os.Bundle):20:20 -> onCreate
+    2:3:java.lang.String com.example.shop.PriceKt.format(long):8:9 -> onCreate
+    2:3:void onCreate(android.os.Bundle):21 -> onCreate
+    4:6:void onCreate(android.os.Bundle):22:24 -> onCreate
+    1:1:long parseTotal(java.lang.String):30:30 -> a
+    2:2:long parseTotal(java.lang.String,int):40:40 -> a
+    void submit() -> b
+com.example.shop.CheckoutActivity$Listener -> com.example.shop.a$a:
+    1:1:void onClick(android.view.View):50:50 -> onClick
+com.example.shop.PriceKt -> com.example.shop.b:
+# {"id":"sourceFile","fileName":"Price.kt"}
+    1:1:java.lang.String format(long):8:8 -> a
+com.example.shop.OrderException -> com.example.shop.c:
+    1:1:void <init>(java.lang.String):5:5 -> <init>

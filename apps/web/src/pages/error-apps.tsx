@@ -447,6 +447,13 @@ function SourceMapsCard({ app }: { app: ErrorApp }) {
       cell: (row) => <span title={fullTime(row.createdAt)}>{timeAgo(row.createdAt)}</span>,
     },
     {
+      key: "kind",
+      header: "Type",
+      cellClassName: "whitespace-nowrap",
+      cell: (row) =>
+        row.kind === "proguard" ? <span title={row.debugId ? `UUID ${row.debugId}` : undefined}>ProGuard mapping</span> : "Source maps",
+    },
+    {
       key: "release",
       header: "Release",
       cellClassName: "break-all",
@@ -474,7 +481,7 @@ function SourceMapsCard({ app }: { app: ErrorApp }) {
   ];
   return (
     <div id="source-maps" className="scroll-mt-20">
-      <LayerCard title="Source maps" description="Bundles uploaded from builds. Owlee uses them to show original files and lines in JavaScript stack traces." flush>
+      <LayerCard title="Source maps" description="Source map bundles and ProGuard mappings uploaded from builds. Owlee uses them to show original files and lines in JavaScript and Android stack traces." flush>
         {list.isError ? (
           <div className="p-4"><ErrorText error={list.error} /></div>
         ) : !list.isLoading && rows.length === 0 ? (

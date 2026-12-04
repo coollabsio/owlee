@@ -74,9 +74,12 @@ type frameInfo struct {
 	Minified    *minifiedFrame `json:"minified"`
 }
 
-// minifiedFrame is where a frame pointed before a source map resolved it, from
-// the frame's `data`.
+// minifiedFrame is where a frame pointed before a source map or a ProGuard
+// mapping resolved it, from the frame's `data`.
 type minifiedFrame struct {
+	// `sourcemap` or `proguard`.
+	Kind string `json:"kind"`
+	// The minified file, or the obfuscated class.
 	URL      string  `json:"url"`
 	AbsPath  *string `json:"absPath"`
 	Function *string `json:"function"`
@@ -84,8 +87,9 @@ type minifiedFrame struct {
 	Colno    *uint32 `json:"colno"`
 }
 
-// processingError is a source map problem that ingest wrote to the event's
-// `errors` list.
+// processingError is a source map or ProGuard problem that ingest wrote to
+// the event's `errors` list. A ProGuard entry has no URL, and its debug ID is
+// the mapping's UUID.
 type processingError struct {
 	Type    string `json:"type"`
 	URL     string `json:"url"`
@@ -401,11 +405,22 @@ func parseFrame(value any) frameInfo {
 }
 
 func parseMinified(data any) *minifiedFrame {
+	if _, ok := getString(data, "proguard"); ok {
+		class, _ := getString(data, "orig_module")
+		return &minifiedFrame{
+			Kind:     "proguard",
+			URL:      class,
+			AbsPath:  optString(data, "orig_filename"),
+			Function: optString(data, "orig_function"),
+			Lineno:   u32Of(get(data, "orig_lineno")),
+		}
+	}
 	url, ok := getString(data, "sourcemap")
 	if !ok {
 		return nil
 	}
 	return &minifiedFrame{
+		Kind:     "sourcemap",
 		URL:      url,
 		AbsPath:  optString(data, "orig_abs_path"),
 		Function: optString(data, "orig_function"),
@@ -425,6 +440,10 @@ func parseProcessingErrors(event map[string]any) []processingError {
 		case "js_no_source", "js_invalid_source", "js_too_many_sources":
 			if hasURL && hasID {
 				found = append(found, processingError{kind, url, debugID})
+			}
+		case "proguard_missing_mapping":
+			if mappingUUID, ok := getString(item, "mapping_uuid"); ok {
+				found = append(found, processingError{kind, "", mappingUUID})
 			}
 		}
 	}

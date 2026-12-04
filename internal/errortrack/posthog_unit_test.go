@@ -47,6 +47,17 @@ func TestAChunkIDNamesTheSourceMapOfItsFile(t *testing.T) {
 	equal(t, len(sourcemapDebugIDs(raw)), 1)
 }
 
+func TestAMapIDThatIsAUUIDNamesAProguardMapping(t *testing.T) {
+	raw := mappedPosthog(t, `{"event":"$exception","properties":{"$exception_list":[{"type":"c","module":"a.b",
+		"stacktrace":{"frames":[
+			{"platform":"java","module":"a.b.d","function":"a","lineno":3,"map_id":"c1bb4b30-c7f3-567b-8570-7b842517b44c"},
+			{"platform":"java","module":"a.b.d","function":"b","lineno":4,"map_id":"c1bb4b30-c7f3-567b-8570-7b842517b44c"},
+			{"platform":"java","module":"a.b.e","function":"b","lineno":4,"map_id":"com.shop@1.0+1"}]}}]}}`)
+	ids := proguardImageIDs(raw)
+	equal(t, len(ids), 1)
+	equal(t, ids[0].String(), "c1bb4b30-c7f3-567b-8570-7b842517b44c")
+}
+
 func TestAnOldEventWithoutAListKeepsItsTypeAndMessage(t *testing.T) {
 	event := normalizeEvent(mappedPosthog(t, `{"event":"$exception","properties":{"$exception_type":"Error","$exception_message":"boom"}}`))
 	equal(t, event.Title, "Error: boom")

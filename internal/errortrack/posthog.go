@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/google/uuid"
+
 	"github.com/coollabsio/owlee/internal/app"
 )
 
@@ -144,8 +146,9 @@ func posthogToSentry(r *http.Request, event map[string]any, at int64) map[string
 // posthogExceptions maps `$exception_list`, which names the thrown error first
 // and its causes after it, to Sentry's `exception.values`, which names the
 // thrown error last. Frames are oldest first in both. It also returns the
-// platform of the first frame that names one, and a source map image for each
-// frame that carries the `chunk_id` of posthog-cli's injected debug id.
+// platform of the first frame that names one, a source map image for each
+// frame that carries the `chunk_id` of posthog-cli's injected debug id, and a
+// ProGuard image for each `map_id` that is a UUID.
 func posthogExceptions(props map[string]any) ([]any, string, []any) {
 	list, _ := props["$exception_list"].([]any)
 	values := make([]any, 0, len(list))
@@ -175,6 +178,11 @@ func posthogExceptions(props map[string]any) ([]any, string, []any) {
 			if chunk, ok := frame["chunk_id"].(string); ok && hasPath && !seen[path] {
 				seen[path] = true
 				images = append(images, map[string]any{"type": "sourcemap", "code_file": path, "debug_id": chunk})
+			}
+			// posthog-android's `releaseIdentifier`: a ProGuard mapping UUID when it is one.
+			if mapID, ok := frame["map_id"].(string); ok && validUUID(mapID) && !seen["proguard:"+mapID] {
+				seen["proguard:"+mapID] = true
+				images = append(images, map[string]any{"type": "proguard", "uuid": mapID})
 			}
 			out := pick(frame, "function", "filename", "abs_path", "module", "lineno", "colno",
 				"in_app", "context_line", "pre_context", "post_context", "instruction_addr", "image_addr", "symbol_addr", "package")
@@ -243,4 +251,9 @@ func pick(object map[string]any, keys ...string) map[string]any {
 		}
 	}
 	return out
+}
+
+func validUUID(text string) bool {
+	_, err := uuid.Parse(text)
+	return err == nil
 }

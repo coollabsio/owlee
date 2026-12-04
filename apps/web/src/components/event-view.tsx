@@ -24,7 +24,7 @@ export function StackFrames({ frames, inAppOnly }: { frames: Frame[]; inAppOnly:
               </div>
             </div>
             <div className="flex shrink-0 items-center gap-1.5">
-              {frame.minified ? <Badge title={minifiedLocation(frame.minified)}>Source map</Badge> : null}
+              {frame.minified ? <Badge title={minifiedLocation(frame.minified)}>{frame.minified.kind === "proguard" ? "ProGuard" : "Source map"}</Badge> : null}
               {frame.inApp ? <Badge tone="info">In app</Badge> : <Badge>Library</Badge>}
             </div>
           </div>
@@ -65,6 +65,9 @@ function Context({ frame }: { frame: Frame }) {
 }
 
 function minifiedLocation(minified: NonNullable<Frame["minified"]>) {
+  if (minified.kind === "proguard") {
+    return `Resolved with a ProGuard mapping. Obfuscated: ${minified.url}.${minified.function ?? "?"}${minified.lineno != null ? ` line ${minified.lineno}` : ""}`;
+  }
   const where = [minified.absPath ?? minified.url, minified.lineno, minified.colno].filter((part) => part != null).join(":");
   return `Resolved with a source map. Minified: ${minified.function ? `${minified.function} at ` : ""}${where}`;
 }
@@ -73,9 +76,10 @@ const PROCESSING_TEXT: Record<ProcessingError["type"], (error: ProcessingError) 
   js_no_source: (error) => `No source map for ${error.url} (debug ID ${error.debugId}).`,
   js_invalid_source: (error) => `The source map for ${error.url} has no mapping at the error position.`,
   js_too_many_sources: (error) => `This event names more than 10 source maps. Frames of ${error.url} were not resolved.`,
+  proguard_missing_mapping: (error) => `No ProGuard mapping with UUID ${error.debugId}. Java frames stay obfuscated.`,
 };
 
-/** Source map problems found at ingest, shown above the stack trace. */
+/** Source map and ProGuard problems found at ingest, shown above the stack trace. */
 export function ProcessingErrors({ errors, appId }: { errors: ProcessingError[]; appId: string }) {
   if (errors.length === 0) return null;
   return (
