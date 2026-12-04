@@ -49,13 +49,11 @@ jobs:
           retention-days: 7
 
   test:
-    name: build, vet, test, conformance
+    name: build, vet, unit tests
     runs-on: ubuntu-24.04
     env:
-      # internal/ tests share this database. The conformance suite makes and
-      # drops one database per test from the server URL instead.
+      # internal/ tests share this database.
       OWLEE_TEST_POSTGRES_URL: postgres://owlee:owlee@127.0.0.1:5432/owlee_unit?sslmode=disable
-      CONFORMANCE_POSTGRES_URL: postgres://owlee:owlee@127.0.0.1:5432/postgres?sslmode=disable
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -65,8 +63,6 @@ jobs:
             go.sum
             conformance/go.sum
       - uses: oven-sh/setup-bun@v2
-      # A service container cannot pass server flags, and the conformance suite
-      # opens one pool per parallel test, past the default 100 connections.
       - name: Start Postgres
         run: |
           docker run -d --name pg -p 127.0.0.1:5432:5432 \
@@ -89,9 +85,43 @@ jobs:
         run: OWLEE_ENV=development OWLEE_DATABASE_URL="$OWLEE_TEST_POSTGRES_URL" "$RUNNER_TEMP/owlee" migrate
       - name: Unit tests
         run: go test ./...
-      - name: Conformance on SQLite
+
+  # Pull requests and branch pushes run with -short, which skips the tests that
+  # wait out real timeouts. main and release tags (image.yml, release.yml) run
+  # the full suite before they publish.
+  conformance:
+    name: conformance (${{ matrix.database }})
+    strategy:
+      fail-fast: false
+      matrix:
+        database: [sqlite, postgres]
+    runs-on: ubuntu-24.04
+    env:
+      SHORT: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')) && '' || '-short' }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            conformance/go.sum
+      - uses: oven-sh/setup-bun@v2
+      # A service container cannot pass server flags, and the suite opens one
+      # pool per parallel test, past the default 100 connections. Each test makes
+      # and drops its own database from this server URL.
+      - name: Start Postgres
+        if: matrix.database == 'postgres'
+        run: |
+          docker run -d --name pg -p 127.0.0.1:5432:5432 \
+            -e POSTGRES_USER=owlee -e POSTGRES_PASSWORD=owlee \
+            postgres:16 -c max_connections=2000
+          for _ in $(seq 1 60); do docker exec pg pg_isready -U owlee && break; sleep 1; done
+          echo "OWLEE_TEST_POSTGRES_URL=postgres://owlee:owlee@127.0.0.1:5432/postgres?sslmode=disable" >> "$GITHUB_ENV"
+      - name: Frontend build
+        run: cd apps/web && bun install --frozen-lockfile && bun run build
+      - name: Build
+        run: CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/owlee" ./cmd/owlee
+      - name: Conformance
         working-directory: conformance
-        run: OWLEE_BIN="$RUNNER_TEMP/owlee" go test ./...
-      - name: Conformance on Postgres
-        working-directory: conformance
-        run: OWLEE_BIN="$RUNNER_TEMP/owlee" OWLEE_TEST_POSTGRES_URL="$CONFORMANCE_POSTGRES_URL" go test ./...
+        run: OWLEE_BIN="$RUNNER_TEMP/owlee" go test $SHORT ./...
