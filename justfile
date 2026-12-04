@@ -54,10 +54,6 @@ conformance bin="target/owlee":
     bin="$(realpath "{{bin}}")"
     cd conformance && OWLEE_BIN="$bin" go test ./...
 
-# The last Rust image, then the Go image, then Rust again on one volume, for sqlite, postgres, or all.
-rehearse-rollback backend="all":
-    conformance/rollback/rehearse.sh {{backend}}
-
 # Make a migration file with a UTC timestamp version, e.g. `just new-migration add_tags`.
 new-migration name:
     #!/usr/bin/env bash

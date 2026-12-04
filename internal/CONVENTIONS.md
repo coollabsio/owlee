@@ -3,9 +3,8 @@
 The contract is `docs/specs/2026-11-25-go-rewrite-design.md`. Read its route
 inventory for your package and all of section 5 (behavior traps) first. The Go
 binary replaced the Rust binary on the same database, and the Rust server was
-removed. The SQL text, the JSON, and the status codes stay as the Rust code had them, and
-the rollback rehearsal (`conformance/rollback`) still runs the last Rust image
-on the data Go writes. `README.md` in this directory says which Rust modules
+removed. The SQL text, the JSON, and the status codes stay as the Rust code had
+them. `README.md` in this directory says which Rust modules
 each package ported; read them in git history before the removal.
 
 ## Database

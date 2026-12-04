@@ -29,6 +29,5 @@ The harness reads `/proc` to confirm that the started process owns its port, so 
 
 - `harness/` starts the server (`harness.Start`) and creates callers. `Owner` completes setup with the token from the `Initial setup URL` line on stderr. `Editor` and `Member` are invited accounts. `Editor` owns its own workspace and `Member` reads someone else's.
 - One package per area (`auth/`, `flow/`, `errors/`, and so on). Each package ports one integration test file of the removed Rust server.
-- `rollback/rehearse.sh` is the upgrade and rollback rehearsal of the live deployment on one Docker volume: the Rust image creates data, the Go image takes over, then the Rust image reads what Go wrote. The Rust image is built from the last commit that had the Rust server (`RUST_REF` overrides it). Run `rollback/rehearse.sh sqlite`, `postgres`, or `all` (default). It needs Docker, curl, jq, and openssl.
 
 Some behavior has no HTTP or CLI path, such as time passing or a scheduler tick. Those tests use environment variables, short real waits, or direct SQL on the test database. Each such place carries a `// hook:` comment, so `grep -rn '// hook:' conformance` lists them all.
