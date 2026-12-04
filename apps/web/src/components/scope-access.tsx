@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import { InfoCircle } from "reicon-react";
 import { Segmented } from "@/components/ui";
 import { type ApiScope, type ErrorApp, type Project, SCOPE_ACCESSES, type ScopeAccess, type ScopeGroup, type ScopeProduct, type TokenResources } from "@/lib/api";
@@ -26,10 +26,10 @@ function withAccessLevel(scopes: readonly ApiScope[], row: AccessRow, level: Acc
   return [...scopes.filter((scope) => !scope.startsWith(`${row.product}:`)), ...granted.map((access): ApiScope => `${row.product}:${access}`)];
 }
 
-/** A hint icon. The global icon tooltip shows the aria-label on hover and focus. */
-function InfoTip({ text }: { text: string }) {
+/** A hint icon. The global icon tooltip shows the hint on hover; a tap or click opens it under the row, as touch screens have no hover. */
+function InfoTip({ text, open, onToggle }: { text: string; open: boolean; onToggle: () => void }) {
   return (
-    <button type="button" className="icon-button size-5!" aria-label={text}>
+    <button type="button" className="icon-button size-5!" aria-label={text} aria-expanded={open} onClick={onToggle}>
       <InfoCircle className="size-3.5" aria-hidden="true" />
     </button>
   );
@@ -87,24 +87,28 @@ export function AccessPicker({ rows, scopes, onChange, holder }: { rows: AccessR
 
 function AccessRowPicker({ row, scopes, onChange, holder }: { row: AccessRow; scopes: ApiScope[]; onChange: (scopes: ApiScope[]) => void; holder: AccessHolder }) {
   const level = accessLevel(scopes, row.product);
+  const [hintOpen, setHintOpen] = useState(false);
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <span className="inline-flex items-center gap-1 text-[0.8125rem] font-medium text-[var(--ui-fg)]">
           {row.label}
-          <InfoTip text={row.hint} />
+          <InfoTip text={row.hint} open={hintOpen} onToggle={() => setHintOpen(!hintOpen)} />
         </span>
-        <Segmented
-          aria-label={`${row.label} access`}
-          value={level}
-          onChange={(next) => onChange(withAccessLevel(scopes, row, next))}
-          options={(["none", ...row.accesses] as const).map((option) => {
-            const locked = option === "none" ? undefined : lockedReason(row, option, holder);
-            const included = option !== "none" && level !== "none" && SCOPE_ACCESSES.indexOf(option) < SCOPE_ACCESSES.indexOf(level);
-            return { value: option, label: LEVEL_LABELS[option], disabled: locked !== undefined, included, title: locked };
-          })}
-        />
+        <div className="ml-auto">
+          <Segmented
+            aria-label={`${row.label} access`}
+            value={level}
+            onChange={(next) => onChange(withAccessLevel(scopes, row, next))}
+            options={(["none", ...row.accesses] as const).map((option) => {
+              const locked = option === "none" ? undefined : lockedReason(row, option, holder);
+              const included = option !== "none" && level !== "none" && SCOPE_ACCESSES.indexOf(option) < SCOPE_ACCESSES.indexOf(level);
+              return { value: option, label: LEVEL_LABELS[option], disabled: locked !== undefined, included, title: locked };
+            })}
+          />
+        </div>
       </div>
+      {hintOpen ? <p className="-mt-1 text-[0.75rem] text-[var(--ui-fg-dim)]">{row.hint}</p> : null}
       <p className="-mt-2 text-right text-[0.75rem] text-[var(--ui-fg-faint)]">{levelSummary(row, level)}</p>
     </div>
   );
