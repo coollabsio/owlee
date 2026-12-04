@@ -1,6 +1,6 @@
 // Package jsonerrors checks the answers to request bodies that do not
 // deserialize: the status, and the text that names the error, the field path
-// and the position, as serde_json words them through axum's Json extractor.
+// and the position.
 package jsonerrors
 
 import (
@@ -10,7 +10,7 @@ import (
 	"github.com/coollabsio/owlee/conformance/harness"
 )
 
-// bodyCase is one request and the answer the Rust server gives at HEAD.
+// bodyCase is one request and its recorded answer.
 type bodyCase struct {
 	method, path string
 	body         string
@@ -32,8 +32,8 @@ func TestBodyErrors(t *testing.T) {
 	}
 }
 
-// TestOtherSpellings checks that the server takes the spellings serde_json
-// accepts besides the plain one: a struct as an array of its fields in
+// TestOtherSpellings checks that the server takes two spellings besides the
+// plain one: a struct as an array of its fields in
 // order, and a unit variant as a map from its name to null.
 func TestOtherSpellings(t *testing.T) {
 	s := harness.Start(t)

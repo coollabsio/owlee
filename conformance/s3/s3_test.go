@@ -1,6 +1,5 @@
-// Package s3 ports apps/server/tests/it/s3.rs: the S3 client against an
-// in-memory fake. The Rust tests call the client directly; here each one
-// drives the same client call through the binary: the probe of
+// Package s3 checks the S3 client against an in-memory fake. Each test drives
+// a client call through the binary: the probe of
 // PUT /api/admin/storage/bucket, the mover behind the storage switch, a
 // segment read from the bucket, and the daily sweep.
 package s3

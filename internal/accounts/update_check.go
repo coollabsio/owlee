@@ -19,7 +19,7 @@ import (
 
 // Asks the coolLabs CDN for the latest Owlee release, so installation admins
 // see "Update to v<version>" in the sidebar. OWLEE_UPDATE_CHECK=false turns it
-// off. (update_check.rs)
+// off.
 
 // versionURL is the latest release, `{"version": "0.5.0"}`, kept in the
 // coollabs-cdn repository at json/owlee/version.json.
@@ -153,7 +153,7 @@ func newerThanRunning(latest string) (string, bool) {
 	return latest, true
 }
 
-// semver is a version as the semver crate reads it: three numbers without
+// semver is a Semantic Versioning 2.0.0 version: three numbers without
 // leading zeros, then an optional `-pre.release` and `+build`.
 type semver struct {
 	core  [3]uint64
@@ -226,8 +226,8 @@ func isDigits(text string) bool {
 	return true
 }
 
-// compareSemver orders as the semver crate's Ord: a pre-release sorts before
-// its release, and build metadata after none.
+// compareSemver orders by SemVer precedence: a pre-release sorts before its
+// release. A version with build metadata sorts after the same version without.
 func compareSemver(a, b semver) int {
 	for i := range a.core {
 		if a.core[i] != b.core[i] {

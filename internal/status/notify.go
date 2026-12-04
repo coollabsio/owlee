@@ -116,9 +116,8 @@ func attempt(ctx context.Context, a *app.App, channel *Channel, payload *Notific
 	status, reason, next := "sent", (*string)(nil), (*platform.TimestampMillis)(nil)
 	skipped, failed := send(ctx, a, channel, payload)
 	if failed != nil && errors.Is(ctx.Err(), context.Canceled) {
-		// The caller's request ended during the send. As in the Rust server,
-		// whose handler was dropped there, the delivery stays pending and the
-		// retry takes it when its lease ends.
+		// The caller's request ended during the send. The delivery stays pending
+		// and the retry takes it when its lease ends.
 		return
 	}
 	switch {
@@ -156,7 +155,7 @@ func httpFailure(status int, what string) *failure {
 	}
 }
 
-// statusLine prints a status as Rust's http crate does, as `503 Service Unavailable`.
+// statusLine prints a status with its reason phrase, as `503 Service Unavailable`.
 func statusLine(status int) string {
 	reason := http.StatusText(status)
 	if reason == "" {

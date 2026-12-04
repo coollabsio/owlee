@@ -11,7 +11,7 @@ import (
 
 // ingestBurst lets one test send a dozen events at once.
 var ingestBurst = []harness.Option{
-	// hook: env the default ingest burst (20 per IP, 30 per project) is lower than the Rust tests' 1000
+	// hook: env the default ingest burst (20 per IP, 30 per project) is too low for a dozen events at once
 	harness.Env("OWLEE_ERROR_RATE_IP_BURST", "1000"),
 	harness.Env("OWLEE_ERROR_RATE_PROJECT_BURST", "1000"),
 }

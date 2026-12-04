@@ -274,8 +274,7 @@ func TestRemovingAnAdminRevokesTheirPendingInvitations(t *testing.T) {
 	s.Anon().Get("/api/invitations/" + tokenOf(t, s, invitation)).Expect(404)
 }
 
-// The Rust test runs only on Postgres; here it runs on the harness backend,
-// which is Postgres when OWLEE_TEST_POSTGRES_URL is set.
+// This runs on the harness backend, which is Postgres when OWLEE_TEST_POSTGRES_URL is set.
 func TestPostgresScopesAWorkspaceWhenConfigured(t *testing.T) {
 	t.Parallel()
 	s := harness.Start(t)

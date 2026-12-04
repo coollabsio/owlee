@@ -272,7 +272,8 @@ func inline(document, value any, seen []string) any {
 	return value
 }
 
-// resolvePointer is serde_json's Value::pointer of a `#/…` reference.
+// resolvePointer resolves a `#/…` reference as an RFC 6901 JSON pointer:
+// `~1` and `~0` unescape, and an array index has no leading zero.
 func resolvePointer(document any, reference string) (any, bool) {
 	pointer, ok := strings.CutPrefix(reference, "#")
 	if !ok || (pointer != "" && !strings.HasPrefix(pointer, "/")) {
@@ -309,7 +310,7 @@ type rpcError struct {
 	message string
 }
 
-// object is a JSON object as serde_json::Value prints it: keys sorted.
+// object is a JSON object. app.MarshalJSON prints its keys sorted.
 type object = map[string]any
 
 func serveMCP(a *app.App, routes *app.Routes, tools []tool) app.Handler {
@@ -571,8 +572,8 @@ func encodeArgument(name string, value any) (string, *rpcError) {
 	return "", &rpcError{rpcInvalidParams, fmt.Sprintf("%s must be a string, number, or boolean.", name)}
 }
 
-// sortedKeys is the key order of a serde_json Map, which the error for
-// several unknown arguments follows.
+// sortedKeys is the sorted key order that the error for several unknown
+// arguments follows.
 func sortedKeys(values map[string]any) []string {
 	keys := make([]string, 0, len(values))
 	for key := range values {
@@ -582,8 +583,8 @@ func sortedKeys(values map[string]any) []string {
 	return keys
 }
 
-// percentEncode escapes every byte except ASCII letters and digits, as the
-// percent_encoding crate's NON_ALPHANUMERIC set does.
+// percentEncode escapes every byte except ASCII letters and digits as %XX
+// with uppercase hex.
 func percentEncode(value string) string {
 	const hex = "0123456789ABCDEF"
 	var out strings.Builder
@@ -600,8 +601,8 @@ func percentEncode(value string) string {
 	return out.String()
 }
 
-// statusLine is the Display of the Rust http crate's StatusCode, whose
-// reason phrases differ from net/http for a few statuses.
+// statusLine is the status code and its reason phrase. A few reason phrases
+// differ from net/http.
 func statusLine(status int) string {
 	reason := http.StatusText(status)
 	switch status {

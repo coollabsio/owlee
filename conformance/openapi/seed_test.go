@@ -457,7 +457,7 @@ func seedErrors(t *testing.T, s *harness.Server, editor *harness.Client, out *se
 
 // seedBundle writes the rows an upload stores. The sourcemaps package covers the upload itself.
 func seedBundle(s *harness.Server, appID, workspaceID string) {
-	// hook: sql a source map upload needs sentry-cli's chunked protocol; Rust's seed_bundle inserts the same rows
+	// hook: sql a source map upload needs sentry-cli's chunked protocol, so this inserts the rows an upload stores
 	s.Exec(`INSERT INTO sourcemap_bundles (id, workspace_id, checksum, release, dist, file_count, skipped_count, created_at)
 		VALUES ($1, $2, $3, 'shop@1.4.0', NULL, 1, 0, 1700000000000)`, bundleID, workspaceID, strings.Repeat("0", 40))
 	// hook: sql see above

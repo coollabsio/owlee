@@ -7,12 +7,12 @@ import (
 	"unicode/utf8"
 )
 
-// This file holds the parts of the Rust standard library whose exact behavior
-// is observable through the cache: String::from_utf8_lossy, slice binary
-// search, and the float and string formatting of the error texts.
+// This file holds helpers whose exact behavior shows in the cache and in its
+// error texts: lossy UTF-8 decoding, a binary search, and string quoting.
 
-// fromUTF8Lossy is String::from_utf8_lossy: each maximal invalid subsequence
-// becomes one U+FFFD.
+// fromUTF8Lossy replaces each maximal invalid subsequence of b with one
+// U+FFFD. A range over the string gives one per invalid byte and
+// strings.ToValidUTF8 one per run, so neither fits.
 func fromUTF8Lossy(b []byte) string {
 	if utf8.Valid(b) {
 		return string(b)
@@ -37,8 +37,8 @@ func fromUTF8Lossy(b []byte) string {
 	return out.String()
 }
 
-// invalidPrefix is the length of the invalid sequence that starts b, as
-// core::str::Utf8Chunks cuts it.
+// invalidPrefix is the length of the maximal invalid subsequence that starts
+// b: the longest prefix that could still begin a valid sequence, or 1.
 func invalidPrefix(b []byte) int {
 	cont := func(i int) bool { return i < len(b) && b[i]&0xC0 == 0x80 }
 	in := func(i int, lo, hi byte) bool { return i < len(b) && b[i] >= lo && b[i] <= hi }
@@ -87,8 +87,9 @@ func invalidPrefix(b []byte) int {
 	return 1
 }
 
-// binarySearch is <[T]>::binary_search_by of Rust 1.99. cmp reports how the
-// element at i compares to the target. With equal elements the index it
+// binarySearch finds the target in n sorted elements and returns its index,
+// or the index to insert it at. cmp reports how the element at i compares to
+// the target. With equal elements the index it
 // finds depends on this exact loop, so it is not sort.Search.
 func binarySearch(n int, cmp func(i int) int) (int, bool) {
 	if n == 0 {
@@ -130,8 +131,9 @@ func cmpPos(aLine, aCol, bLine, bCol uint32) int {
 	return cmpU32(aCol, bCol)
 }
 
-// debugStr is the Debug of str: a quoted string with the escapes of
-// char::escape_debug.
+// debugStr quotes s. Tab, CR, LF, backslash, quote and NUL get a backslash
+// escape, and a grapheme extender or a character that is not printable becomes
+// `\u{hex}`.
 func debugStr(s string) string {
 	var b strings.Builder
 	b.WriteByte('"')
@@ -165,7 +167,7 @@ func graphemeExtend(r rune) bool {
 	return unicode.In(r, unicode.Mn, unicode.Me, unicode.Other_Grapheme_Extend)
 }
 
-// printable is core::unicode::printable: everything but the categories Cc,
+// printable is everything but the categories Cc,
 // Cf, Cs, Co, Cn, Zl, Zp, and Zs other than the space.
 func printable(r rune) bool {
 	if r == ' ' {

@@ -26,7 +26,7 @@ import (
 // and the bundler plugins. Only API tokens with `sourcemaps:write` reach these
 // routes, so a cookie gets 401 and the routes need no CSRF guard. `{org}` is
 // ignored, because the token names its workspace. The bundle list and delete
-// of an error app are dashboard routes. (errors/sourcemaps.rs)
+// of an error app are dashboard routes.
 
 const (
 	bundlePageSize   = 50
@@ -76,7 +76,7 @@ func containsScope(scopes []app.Scope, needed app.Scope) bool {
 	return false
 }
 
-// parseSHA1 is 40 hex digits, kept in lowercase. The error is serde's text.
+// parseSHA1 is 40 hex digits, kept in lowercase. The error quotes the text.
 func parseSHA1(text string) (string, error) {
 	if len(text) == 40 {
 		if _, err := hex.DecodeString(text); err == nil {
@@ -151,7 +151,8 @@ func (h *handlers) chunkOptions(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// multipartError is axum's `body_text` of a multipart error.
+// multipartError is the 400 of a multipart error: `Request payload is too
+// large` for a body past the limit, and the error's own text otherwise.
 func multipartError(err error) error {
 	var tooLarge *http.MaxBytesError
 	if errors.As(err, &tooLarge) {
@@ -264,8 +265,8 @@ func assembleError(detail string) assembleAnswer {
 	return assembleAnswer{State: "error", MissingChunks: []string{}, Detail: &detail}
 }
 
-// decodeAssemble reads the body as axum's Json extractor does, and makes every
-// rejection 400, as the Rust handler maps it.
+// decodeAssemble reads the JSON body. Every rejection is a 400, including the
+// plain ones that app.DecodeJSON gives another status.
 func decodeAssemble(r *http.Request) (*assembleRequest, error) {
 	var request assembleRequest
 	if err := app.DecodeJSON(r, &request); err != nil {

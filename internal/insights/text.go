@@ -24,7 +24,7 @@ func reserved(slug string) bool {
 
 // CleanHost is the lowercase host without its port and trailing dots, as a
 // site domain is stored, or the message of the 422 field error.
-// Lowercasing is full Unicode, as Rust's to_lowercase. (clean_host)
+// Lowercasing is full Unicode.
 func CleanHost(value string) (string, string) {
 	const message = "Enter a hostname without a scheme or path."
 	value = strings.TrimSpace(value)

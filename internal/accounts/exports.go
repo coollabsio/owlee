@@ -9,7 +9,7 @@ import (
 )
 
 // ErrNoSMTP is SendMail's error when neither a saved mail server nor
-// OWLEE_SMTP_* is configured. Its text is the reason Rust records on a
+// OWLEE_SMTP_* is configured. Its text is the reason recorded on a
 // "skipped" email delivery.
 var ErrNoSMTP = errors.New("SMTP is not configured. Save a mail server in Admin, or set OWLEE_SMTP_HOST and OWLEE_SMTP_FROM.")
 
@@ -26,13 +26,12 @@ func (e *MailError) Error() string { return e.Reason }
 
 // SendMail sends one text/plain mail through the effective mail server: the
 // one saved in instance settings, else OWLEE_SMTP_*. It returns ErrNoSMTP
-// when there is none (Rust records the delivery as "skipped"), and a
+// when there is none (the delivery is recorded as "skipped"), and a
 // *MailError otherwise on failure. The From header is the server's from
 // address. The connection uses implicit TLS on the configured port, with
 // PLAIN or LOGIN auth when a username and password are set, and a 60 second
-// network timeout, as Rust's lettre `relay` transport does. App.Outbox does
-// not capture these mails: Rust sends channel mail even in tests.
-// (notify::send for the "email" provider, notify::send_email)
+// network timeout. App.Outbox does not capture these mails: channel mail is
+// sent even in tests.
 func SendMail(ctx context.Context, a *app.App, to, subject, text string) error {
 	smtp, ok := effectiveSMTP(ctx, a)
 	if !ok {
@@ -69,7 +68,6 @@ type CreatedWorkspace struct {
 
 // CreateWorkspace inserts a workspace, the owner membership, and a first
 // project named projectName. Run it in a BeginImmediate transaction.
-// (workspaces::create_workspace)
 func CreateWorkspace(ctx context.Context, tx platform.Querier, ownerID platform.ID, name, projectName string, now platform.TimestampMillis) (CreatedWorkspace, error) {
 	return createWorkspace(ctx, tx, ownerID, name, projectName, now)
 }
@@ -85,19 +83,18 @@ func InsertProject(ctx context.Context, tx platform.Querier, id, workspaceID pla
 }
 
 // MarkInitialized finishes setup without a token, with rootUserID as the
-// root user. `owlee seed` uses it for the demo owner. (setup::mark_initialized)
+// root user. `owlee seed` uses it for the demo owner.
 func MarkInitialized(ctx context.Context, db *platform.Database, rootUserID platform.ID, now platform.TimestampMillis) error {
 	return markInitialized(ctx, db, rootUserID, now)
 }
 
-// SetupComplete reports whether setup has run. (setup::is_complete)
+// SetupComplete reports whether setup has run.
 func SetupComplete(ctx context.Context, db platform.Querier) (bool, error) {
 	return isComplete(ctx, db)
 }
 
 // PermitSignup saves a placeholder mail server and opens registration. Tests
 // on a reused Postgres database call it when setup already ran.
-// (instance_settings::permit_signup)
 func PermitSignup(ctx context.Context, db *platform.Database) error {
 	return permitSignup(ctx, db)
 }

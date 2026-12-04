@@ -76,8 +76,8 @@ type eventSummary struct {
 	User        *string `json:"user"`
 }
 
-// statement rewrites each `?` outside quotes to `$n`, as the Rust error store
-// does, so the SQL text stays the one both servers run.
+// statement rewrites each `?` outside quotes to `$n`, the placeholder that
+// both Postgres and SQLite accept.
 func statement(query string) string {
 	var rewritten strings.Builder
 	rewritten.Grow(len(query) + 16)
@@ -198,7 +198,7 @@ func scanApp(row rowScanner) (*errorApp, error) {
 	return &found, nil
 }
 
-// lines splits like Rust's str::lines: no empty last line, and a `\r` before
+// lines splits text at `\n`: no empty last line, and a `\r` before
 // the `\n` is dropped.
 func lines(text string) []string {
 	result := []string{}
@@ -394,7 +394,7 @@ func insertApp(ctx context.Context, db *platform.Database, projectID platform.ID
 	return id, tx.Commit()
 }
 
-// isUniqueViolation is sqlx's is_unique_violation: Postgres 23505, or SQLite
+// isUniqueViolation reports a unique violation: Postgres 23505, or SQLite
 // SQLITE_CONSTRAINT_UNIQUE or SQLITE_CONSTRAINT_PRIMARYKEY.
 func isUniqueViolation(err error) bool {
 	var pgError *pgconn.PgError
@@ -833,7 +833,7 @@ func identityHashes(appKey platform.AppKey, user any, fields ...string) []string
 
 // hashUserKey is keyed, so the stored value cannot be reversed with a list of
 // emails or addresses. Lowercased so `Ada@Example.com` and `ada@example.com`
-// match, with the full Unicode mapping that Rust's to_lowercase applies.
+// match, with the full Unicode mapping of lowercase.
 func hashUserKey(appKey platform.AppKey, value string) string {
 	digest := sha256.New()
 	digest.Write(appKey[:])

@@ -8,9 +8,9 @@ import (
 	"unicode/utf8"
 )
 
-// The source map JSON is read the way serde_json 1.0.154 (with
-// float_roundtrip) deserializes sourcemap::jsontypes::RawSourceMap, so that a
-// map Rust rejects is rejected here with the same text and position.
+// The source map JSON is read by a strict decoder of its own. A rejected map
+// gets a fixed error text with the line and column where reading stopped.
+// Floats are parsed with correct rounding.
 
 type jsonError struct {
 	msg       string
@@ -24,8 +24,8 @@ func (e *jsonError) Error() string {
 	return fmt.Sprintf("%s at line %d column %d", e.msg, e.line, e.col)
 }
 
-// customError is serde_json's make_error: a message that ends in a position
-// keeps it as its position.
+// customError is an error with msg. A message that ends in ` at line L column
+// C` keeps L and C as its position.
 func customError(msg string) *jsonError {
 	i := strings.LastIndex(msg, " at line ")
 	if i < 0 {
@@ -79,7 +79,8 @@ const (
 	errRecursionLimit = "recursion limit exceeded"
 )
 
-// unexpected is serde_json's JsonUnexpected text of a value.
+// unexpected names the value of the wrong type in an `invalid type` error,
+// such as integer `1` or string "a".
 type unexpected string
 
 func unexpectedNumber(n jsonNumber) unexpected {
@@ -741,7 +742,6 @@ func (d *jsonDecoder) colon() *jsonError {
 	return nil
 }
 
-// peekInvalidType is peek_invalid_type.
 func (d *jsonDecoder) peekInvalidType(exp string) *jsonError {
 	var err *jsonError
 	switch c := d.peekOrNull(); {
@@ -790,7 +790,7 @@ func (d *jsonDecoder) peekInvalidType(exp string) *jsonError {
 	return d.fix(err)
 }
 
-// content is the part of a serde Content value that is read later: a string,
+// content is the part of a value that is read later: a string,
 // a number, null, or something else.
 type content struct {
 	kind   byte // 's', 'n' (number), 'z' (null), 'o' (other)
@@ -810,7 +810,7 @@ func (c content) unexpected() unexpected {
 	return unexpected(c.str)
 }
 
-// anyValue is deserialize_any into a serde_json Value or a serde Content.
+// anyValue reads a JSON value of any type as content.
 func (d *jsonDecoder) anyValue() (content, *jsonError) {
 	c, ok := d.ws()
 	if !ok {
@@ -925,7 +925,6 @@ func (d *jsonDecoder) isNull() (bool, *jsonError) {
 	return false, nil
 }
 
-// str is deserialize_string.
 func (d *jsonDecoder) str() (string, *jsonError) {
 	c, ok := d.ws()
 	if !ok {
@@ -946,7 +945,6 @@ func (d *jsonDecoder) optStr() (*string, *jsonError) {
 	return &s, err
 }
 
-// u32 is deserialize_u32.
 func (d *jsonDecoder) u32() (uint32, *jsonError) {
 	c, ok := d.ws()
 	if !ok {
@@ -1011,9 +1009,9 @@ func (d *jsonDecoder) elements(elem func() *jsonError) *jsonError {
 	}
 }
 
-// structFields is a struct of serde derive without flatten: a map with the
-// named fields, or a sequence of all of them in order. field reads the value
-// of field i; required lists the fields that are not Option.
+// structFields reads a struct: a map with the named fields, or a sequence of
+// all of them in order. field reads the value of field i, and required lists
+// the fields that are not optional.
 func (d *jsonDecoder) structFields(name string, fields []string, required []bool, field func(i int) *jsonError) *jsonError {
 	c, ok := d.ws()
 	if !ok {
@@ -1137,7 +1135,8 @@ var rawSourceMapFields = []string{
 	"x_facebook_sources",
 }
 
-// parseRawSourceMap is serde_json::from_slice::<RawSourceMap>.
+// parseRawSourceMap decodes one source map document and refuses anything
+// after it.
 func parseRawSourceMap(b []byte) (*rawSourceMap, error) {
 	d := &jsonDecoder{b: b, depth: 128}
 	m, err := d.rawSourceMap()
@@ -1296,7 +1295,7 @@ func (d *jsonDecoder) rawSourceMapField(m *rawSourceMap, key string) *jsonError 
 	return err
 }
 
-// numberText is the Display of a serde_json Number.
+// numberText prints n: an integer as it is, a float as platform.FormatF64.
 func numberText(n jsonNumber) string {
 	switch n.kind {
 	case numU64:

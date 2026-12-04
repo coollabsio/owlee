@@ -15,8 +15,7 @@ import (
 	"github.com/coollabsio/owlee/conformance/harness"
 )
 
-// start boots a server whose error buckets fit the larger tests. The Rust
-// suite sets the same two bursts in `fast_ingest`.
+// start boots a server whose error buckets fit the larger tests.
 func start(t *testing.T) *harness.Server {
 	t.Helper()
 	// hook: env the feed test ingests 203 events from one address in one burst
@@ -25,8 +24,7 @@ func start(t *testing.T) *harness.Server {
 		harness.Env("OWLEE_ERROR_RATE_PROJECT_BURST", "1000"))
 }
 
-// hexID is a 32-character id that sorts by creation time, like the Rust
-// suite's UUIDv7 ids.
+// hexID is a 32-character id that sorts by creation time, like a UUIDv7.
 func hexID() string {
 	b := make([]byte, 10)
 	_, _ = rand.Read(b)
@@ -78,8 +76,7 @@ func mustJSON(t *testing.T, v any) string {
 	return string(b)
 }
 
-// envelope wraps an event the way `envelope` in errors.rs does: an empty
-// header, the event, then a session and a client report the server ignores.
+// envelope wraps an event in an envelope: an empty header, the event, then a session and a client report the server ignores.
 func envelope(eventJSON string) []byte {
 	var b bytes.Buffer
 	b.WriteString("{}\n")

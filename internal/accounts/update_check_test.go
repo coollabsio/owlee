@@ -51,7 +51,7 @@ func TestOnlyANewerReleaseIsAnUpdate(t *testing.T) {
 	}
 }
 
-func TestSemverReadsAsTheSemverCrate(t *testing.T) {
+func TestSemverParsesAndOrdersVersions(t *testing.T) {
 	for _, version := range []string{"1.2.3", "1.2.3-rc.1", "1.2.3-0.alpha-1", "1.2.3+build.007", "1.2.3-rc+b"} {
 		if _, ok := parseSemver(version); !ok {
 			t.Errorf("%s is semver", version)

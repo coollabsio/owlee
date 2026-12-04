@@ -221,7 +221,7 @@ func parseTime(value any) (time.Time, bool) {
 	return at, err == nil
 }
 
-// parseJSON reads a body as serde_json reads a Value.
+// parseJSON reads a body as one strict JSON value.
 func parseJSON(raw []byte) (any, bool) {
 	if _, err := serdejson.Parse(raw); err != nil {
 		return nil, false
@@ -253,7 +253,7 @@ func parsePosthogBody(raw []byte) (any, bool) {
 		}
 	}
 	encoded = strings.TrimSpace(encoded)
-	// Go's decoder skips line breaks, which the base64 crate refuses.
+	// Go's decoder skips line breaks, which must be refused.
 	if strings.ContainsAny(encoded, "\r\n") {
 		return nil, false
 	}
@@ -264,8 +264,8 @@ func parsePosthogBody(raw []byte) (any, bool) {
 	return parseJSON(decoded)
 }
 
-// percentDecodeBytes decodes each `%XX` and keeps any other `%` as it is, as
-// the percent-encoding crate does. `+` stays `+`.
+// percentDecodeBytes decodes each `%XX` and keeps any other `%` as it is.
+// `+` stays `+`.
 func percentDecodeBytes(text string) []byte {
 	out := make([]byte, 0, len(text))
 	for i := 0; i < len(text); i++ {
@@ -347,7 +347,7 @@ func propText(props map[string]any, key string) *string {
 	return nonEmpty(strings.TrimSpace(value))
 }
 
-// propFloat is a number property, as serde_json's as_f64.
+// propFloat is a number property as a float64.
 func propFloat(props map[string]any, key string) *float64 {
 	number, ok := props[key].(json.Number)
 	if !ok {

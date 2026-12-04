@@ -7,7 +7,6 @@ import (
 	"github.com/coollabsio/owlee/internal/app"
 )
 
-// The expected texts are what the Rust server's axum Query<T> answers.
 func TestQueryDecode(t *testing.T) {
 	type fields struct {
 		q      string

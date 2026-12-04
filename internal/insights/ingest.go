@@ -54,9 +54,8 @@ func writeTooLarge(w http.ResponseWriter) error {
 	return nil
 }
 
-// headerText is the first value of a header when it is visible ASCII, as HeaderValue::to_str.
-// HeaderText is the first value of a header when it is visible ASCII, as
-// axum's HeaderValue::to_str.
+// HeaderText is the first value of a header when it is visible ASCII or tab,
+// and nil otherwise.
 func HeaderText(headers http.Header, name string) *string {
 	values := headers.Values(name)
 	if len(values) == 0 || !visibleASCII(values[0]) {
@@ -351,7 +350,7 @@ func (s *service) hostRedirect(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
-// hostHeader is the Host header as axum's HeaderMap holds it. Go moves it to r.Host.
+// hostHeader is the Host header. Go moves it from r.Header to r.Host.
 func hostHeader(r *http.Request) string {
 	if !visibleASCII(r.Host) {
 		return ""

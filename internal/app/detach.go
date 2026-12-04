@@ -10,7 +10,7 @@ import (
 
 // Recover ends a panic in the calling goroutine and logs it with its stack.
 // Use it as `defer app.Recover(name)`. A panic that reaches the top of a
-// goroutine ends the whole process, where the Rust server lost one task.
+// goroutine ends the whole process.
 func Recover(name string) {
 	if value := recover(); value != nil {
 		slog.Error("background work panicked", "task", name, "panic", fmt.Sprint(value), "stack", string(debug.Stack()))
@@ -27,7 +27,7 @@ func Go(name string, fn func()) {
 }
 
 // DetachedQueries is the limit of detached work that only talks to the
-// database. The Rust server gave up on a connection after 10 s.
+// database.
 const DetachedQueries = time.Minute
 
 // Detached is a context for work that outlives its caller: it does not end

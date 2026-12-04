@@ -5,7 +5,6 @@ import (
 	"testing"
 )
 
-// The expected texts are serde_json 1.0.154's output for each value.
 func TestFormatF64MatchesSerdeJSON(t *testing.T) {
 	cases := []struct {
 		value float64

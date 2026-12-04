@@ -344,9 +344,9 @@ func TestSmtpPasswordIsSealedInTheDatabase(t *testing.T) {
 	owner.Get("/api/admin/settings").Expect(200).Eq("smtp.has_password", false)
 }
 
-// The Rust test also closes the hash permits to prove a wrong token never
-// reaches the hash, and that a failed hash leaves the link usable. Neither
-// is observable from outside; the exact error shape is.
+// A wrong token must never reach the password hash, and a failed hash must
+// leave the link usable. Neither is observable from outside; the exact error
+// shape is.
 func TestAWrongLinkTokenCostsNoPasswordHash(t *testing.T) {
 	t.Parallel()
 	s := harness.Start(t)

@@ -1,5 +1,4 @@
-// Package sourcemaps ports apps/server/tests/it/sourcemaps.rs: source map
-// uploads over the Sentry chunk-upload and assemble routes.
+// Package sourcemaps checks source map uploads over the Sentry chunk-upload and assemble routes.
 package sourcemaps
 
 import (

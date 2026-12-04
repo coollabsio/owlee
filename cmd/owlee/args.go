@@ -9,8 +9,8 @@ import (
 	"strings"
 )
 
-// The command line follows the Rust server's clap definition: the same
-// commands, help text, usage lines, errors, and exit codes.
+// The command line below defines the commands, help text, usage lines, and
+// error texts that users and scripts see.
 
 type option struct {
 	long string
@@ -19,7 +19,7 @@ type option struct {
 	help       string
 	required   bool
 	positional bool
-	// emptyOK allows an empty value. clap refuses one for a path.
+	// emptyOK allows an empty value. Without it an empty value is a usage error.
 	emptyOK bool
 	env     string
 	hideEnv bool
@@ -81,7 +81,8 @@ func (c *command) positional() (option, bool) {
 	return option{}, false
 }
 
-// longs are the long flags in clap's order, `help` and `version` included.
+// longs are the long flags in declaration order, then `help`, and `version`
+// on the root command.
 func (c *command) longs() []string {
 	var out []string
 	for _, o := range c.options {
@@ -193,8 +194,7 @@ func failure(e cliErrorText) *outcome {
 	return &outcome{text: b.String(), stderr: true}
 }
 
-// parseCLI reads the arguments as clap does for the Rust server. With no
-// command it chooses `serve`.
+// parseCLI reads the arguments. With no command it chooses `serve`.
 func parseCLI(args []string) (invocation, *outcome) {
 	in := invocation{command: cli, values: map[string]string{}, switches: map[string]bool{}}
 	current := cli
@@ -465,7 +465,7 @@ func helpCommand(c *command, names []string) *outcome {
 	return helpOutcome(c)
 }
 
-// similar is clap's did-you-mean: the candidates with a Jaro similarity above
+// similar is the did-you-mean list: the candidates with a Jaro similarity above
 // 0.7, least similar first.
 func similar(word string, candidates []string) []string {
 	type scored struct {
@@ -486,7 +486,7 @@ func similar(word string, candidates []string) []string {
 	return out
 }
 
-// jaro is strsim::jaro.
+// jaro is the Jaro similarity of a and b, from 0 to 1.
 func jaro(a, b string) float64 {
 	ar, br := []rune(a), []rune(b)
 	if len(ar) == 0 && len(br) == 0 {
@@ -574,7 +574,7 @@ func usageTail(c *command, used []string) string {
 	return b.String()
 }
 
-// groupUsage is how clap shows the argument group of a subcommand's flags.
+// groupUsage shows a subcommand's flags as one group, as `<--a|--b>`.
 func groupUsage(c *command) string {
 	parts := make([]string, 0, len(c.options))
 	for _, o := range c.options {

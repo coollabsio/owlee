@@ -1,8 +1,10 @@
 // Package sourcemap builds a lookup cache from a minified JavaScript file and
-// its source map, and resolves minified positions to original ones. It ports
-// what Owlee uses of the Rust crates symbolic-sourcemapcache 13.9.0
-// (SourceMapCacheWriter, SourceMapCache::lookup), sourcemap 9.3.2 (decoding),
-// and js-source-scopes 0.7.3 (scope names of the minified source).
+// its source map, and resolves minified positions to original ones and to
+// the name of the function each position is in. It follows the behavior of
+// the Rust libraries symbolic-sourcemapcache 13.9.0 (SourceMapCacheWriter,
+// SourceMapCache::lookup), sourcemap 9.3.2 (decoding), and js-source-scopes
+// 0.7.3 with swc_ecma_parser 27.0.7 (scope names of the minified source), so
+// the comments name their functions.
 package sourcemap
 
 import "errors"
@@ -45,8 +47,8 @@ type Cache struct {
 
 type position struct{ line, column uint32 }
 
-// mapping is raw::OriginalSourceLocation. Strings of the Rust string table
-// are compared by value, so name keeps the token name for the dedup of equal
+// mapping is the original location of a minified position. Strings of the
+// string table are compared by value, so name keeps the token name for the dedup of equal
 // consecutive mappings.
 type mapping struct {
 	file      uint32

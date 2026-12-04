@@ -395,7 +395,7 @@ func TestUserinfoIsFoundAndRemoved(t *testing.T) {
 	}
 }
 
-func TestRatioPrintsLikeSerde(t *testing.T) {
+func TestRatioKeepsThePointOfAWholeNumber(t *testing.T) {
 	cases := map[float64]string{1: "1.0", 0: "0.0", 0.5: "0.5", 10.0 / 12.0: "0.8333333333333334"}
 	for value, want := range cases {
 		got, _ := ratioJSON(value).MarshalJSON()
@@ -482,7 +482,7 @@ func closedPort(t *testing.T) string {
 	return address
 }
 
-func TestTCPProbeWordsARefusedConnectionLikeTheRustServer(t *testing.T) {
+func TestTCPProbeWordsARefusedConnectionWithItsOSError(t *testing.T) {
 	probe := tcpProbe(context.Background(), &job{JobType: JobTCP, URL: closedPort(t)}, 2*time.Second, time.Now())
 	if probe.TransportError == nil || *probe.TransportError != "Connection refused (os error 111)" {
 		t.Fatalf("transport error = %v", probe.TransportError)
@@ -670,7 +670,7 @@ func TestARateLimitedRegistrationIsRetried(t *testing.T) {
 	}
 }
 
-func TestHTTPProbeSendsTheHeadersReqwestSent(t *testing.T) {
+func TestHTTPProbeSendsOnlyAcceptAndUserAgent(t *testing.T) {
 	var got http.Header
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		got = r.Header.Clone()

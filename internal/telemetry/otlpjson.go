@@ -17,22 +17,22 @@ import (
 	"github.com/coollabsio/owlee/internal/serdejson"
 )
 
-// OTLP/JSON is read as the Rust server reads it: serde_json::from_slice into a
-// Value, invalid ids emptied, then serde_json::from_value into the serde
-// derives of opentelemetry-proto 0.33. This file mirrors those derives: field
-// names in camelCase only, integers as JSON numbers (u64 and i64 fields also as
-// decimal strings), no enum names, structs also as arrays of their fields, and
-// the first error in sorted key order.
+// OTLP/JSON is read in two steps: serdejson.Parse into a Value, with invalid
+// ids emptied, then decodeStruct into the proto message. The decoder takes
+// field names in camelCase only, integers as JSON numbers (u64 and i64 fields
+// also as decimal strings), no enum names, structs also as arrays of their
+// fields, and reports the first error in sorted key order.
 
-// Messages whose derive has no `#[serde(default)]`: a missing field that is
-// not an Option is an error.
+// Messages where a missing field is an error, unless optionalInSerde allows
+// it.
 var serdeRequired = map[protoreflect.Name]bool{
 	"AnyValue": true, "ArrayValue": true, "KeyValueList": true, "KeyValue": true, "EntityRef": true,
 }
 
-// Messages with a `#[serde(flatten)]` field: they read only from a JSON object,
-// and their oneof is chosen by the first variant key in sorted order. A
-// variant that does not deserialize leaves the oneof empty without an error.
+// Messages whose oneof is read from their own object keys: they read only
+// from a JSON object, and their oneof is chosen by the first variant key in
+// sorted order. A variant that does not decode leaves the oneof empty
+// without an error.
 var serdeFlattened = map[protoreflect.Name]bool{
 	"AnyValue": true, "Metric": true, "NumberDataPoint": true, "Exemplar": true,
 }
@@ -74,8 +74,9 @@ func validHexID(text string) bool {
 	return err == nil
 }
 
-// regularFields are the fields of the Rust struct in declaration order: all
-// but the members of a real oneof, which is one flattened field.
+// regularFields are the fields of md in declaration order: all but the
+// members of a real oneof, which counts as one flattened field. A message
+// given as an array lists them in this order.
 func regularFields(md protoreflect.MessageDescriptor) []protoreflect.FieldDescriptor {
 	var out []protoreflect.FieldDescriptor
 	fields := md.Fields()
@@ -98,7 +99,7 @@ func invalidValue(value serdejson.Value, expected string) error {
 	return serdeError("invalid value: %s, expected %s", unexpected(value), expected)
 }
 
-// unexpected is serde's Unexpected as serde_json prints it.
+// unexpected names the JSON value in an invalid type or value error.
 func unexpected(value serdejson.Value) string {
 	switch value.Kind {
 	case serdejson.Null:
@@ -112,15 +113,16 @@ func unexpected(value serdejson.Value) string {
 	case serdejson.F64:
 		return "floating point `" + platform.FormatF64(value.F64) + "`"
 	case serdejson.String:
-		return "string " + rustDebug(value.Str)
+		return "string " + debugQuote(value.Str)
 	case serdejson.Array:
 		return "sequence"
 	}
 	return "map"
 }
 
-// rustDebug quotes a string as Rust's `{:?}` does.
-func rustDebug(text string) string {
+// debugQuote quotes a string. It escapes NUL, tab, CR, LF, `\`, and `"`, and
+// writes any other rune that is not printable as \u{hex}.
+func debugQuote(text string) string {
 	var out strings.Builder
 	out.WriteByte('"')
 	for _, r := range text {
@@ -152,8 +154,7 @@ func rustDebug(text string) string {
 func structName(md protoreflect.MessageDescriptor) string { return "struct " + string(md.Name()) }
 
 // decodeStruct fills m from value. content is true below a flattened field,
-// where serde reads from its buffered Content and words a too-long array
-// differently.
+// where a too-long array gets a different error text.
 func decodeStruct(m protoreflect.Message, value serdejson.Value, content bool) error {
 	md := m.Descriptor()
 	switch {
@@ -201,8 +202,8 @@ func decodeObject(m protoreflect.Message, members []serdejson.Member, content bo
 	return nil
 }
 
-// optionalInSerde is a field that may be missing in a struct without
-// `#[serde(default)]`: an Option, or a field with its own default.
+// optionalInSerde is a field that may be missing in a serdeRequired message:
+// a singular message field, an explicitly optional field, or key_strindex.
 func optionalInSerde(fd protoreflect.FieldDescriptor) bool {
 	return (fd.Message() != nil && !fd.IsList()) || fd.HasOptionalKeyword() || fd.Name() == "key_strindex"
 }
@@ -239,8 +240,8 @@ func decodeSeq(m protoreflect.Message, items []serdejson.Value, content bool) er
 }
 
 // decodeFlattenedOneof sets the oneof of a Metric, NumberDataPoint, or
-// Exemplar from the first key that names a variant. serde reads a flattened
-// Option as None when the variant does not deserialize.
+// Exemplar from the first key that names a variant. A variant that does not
+// decode leaves the oneof empty.
 func decodeFlattenedOneof(m protoreflect.Message, rest []serdejson.Member) {
 	oneofs := m.Descriptor().Oneofs()
 	for i := 0; i < oneofs.Len(); i++ {
@@ -385,8 +386,7 @@ func serdeF64(value serdejson.Value) (float64, error) {
 	return 0, invalidType(value, "f64")
 }
 
-// serdeF64Special is deserialize_f64_special: a number, or a string with a
-// number, "NaN", "Infinity" or "-Infinity".
+// serdeF64Special reads a number, or a string with a number, "NaN", "Infinity" or "-Infinity".
 func serdeF64Special(value serdejson.Value) (float64, error) {
 	if value.Kind != serdejson.String {
 		if value.Kind == serdejson.U64 || value.Kind == serdejson.I64 || value.Kind == serdejson.F64 {
@@ -402,16 +402,16 @@ func serdeF64Special(value serdejson.Value) (float64, error) {
 	case "-Infinity":
 		return math.Inf(-1), nil
 	}
-	if f, ok := rustParseF64(value.Str); ok {
+	if f, ok := parseFloatText(value.Str); ok {
 		return f, nil
 	}
 	return 0, serdeError("invalid string for f64: expected a number, NaN, Infinity, or -Infinity but got '%s'", value.Str)
 }
 
-// rustParseF64 is Rust's f64::from_str: an optional sign, then inf,
-// infinity or nan in any case, or digits with an optional fraction and
-// exponent, at least one digit before the exponent.
-func rustParseF64(text string) (float64, bool) {
+// parseFloatText reads an optional sign, then inf, infinity or nan in any
+// case, or digits with an optional fraction and exponent, at least one digit
+// before the exponent. A number out of range is not an error.
+func parseFloatText(text string) (float64, bool) {
 	body := text
 	if body != "" && (body[0] == '+' || body[0] == '-') {
 		body = body[1:]
@@ -457,7 +457,7 @@ func serdeU64OrString(value serdejson.Value) (uint64, error) {
 	case serdejson.I64:
 		return 0, serdeError("i64 value %d is out of range for u64", value.I64)
 	case serdejson.String:
-		n, err := rustParseInt(value.Str, false)
+		n, err := parseIntText(value.Str, false)
 		return uint64(n), err
 	}
 	return 0, invalidType(value, "a u64 integer or a string containing a u64 integer")
@@ -473,15 +473,16 @@ func serdeI64OrString(value serdejson.Value) (int64, error) {
 		}
 		return int64(value.U64), nil
 	case serdejson.String:
-		n, err := rustParseInt(value.Str, true)
+		n, err := parseIntText(value.Str, true)
 		return int64(n), err
 	}
 	return 0, invalidType(value, "an i64 integer or a string containing an i64 integer")
 }
 
-// rustParseInt is Rust's str::parse for u64, or for i64 when signed, with its
-// error text. The result is the bits of the value.
-func rustParseInt(text string, signed bool) (uint64, error) {
+// parseIntText reads a decimal u64, or an i64 when signed, with an optional
+// sign. Its errors say why the text is no integer. The result is the bits of
+// the value.
+func parseIntText(text string, signed bool) (uint64, error) {
 	invalid := errors.New("invalid digit found in string")
 	if text == "" {
 		return 0, errors.New("cannot parse integer from empty string")
@@ -526,7 +527,7 @@ func rustParseInt(text string, signed bool) (uint64, error) {
 	return result, nil
 }
 
-// decodeHexID is const_hex::decode, which reads ids given as struct arrays;
+// decodeHexID reads ids given as struct arrays, with an optional 0x prefix;
 // ids in objects were checked by clearInvalidIDs.
 func decodeHexID(text string) ([]byte, error) {
 	text = strings.TrimPrefix(text, "0x")
@@ -538,19 +539,19 @@ func decodeHexID(text string) ([]byte, error) {
 		var invalid hex.InvalidByteError
 		if errors.As(err, &invalid) {
 			index := strings.IndexByte(text, byte(invalid))
-			return nil, fmt.Errorf("invalid character %s at position %d", rustCharDebug(rune(invalid)), index)
+			return nil, fmt.Errorf("invalid character %s at position %d", debugQuoteRune(rune(invalid)), index)
 		}
 		return nil, err
 	}
 	return out, nil
 }
 
-func rustCharDebug(r rune) string {
-	quoted := rustDebug(string(r))
+func debugQuoteRune(r rune) string {
+	quoted := debugQuote(string(r))
 	return "'" + strings.ReplaceAll(quoted[1:len(quoted)-1], `\"`, `"`) + "'"
 }
 
-// decodeAnyValue is deserialize_from_value: the keys in sorted order, a null
+// decodeAnyValue reads the keys in sorted order: a null
 // skipped, unknown keys ignored, and the last variant wins.
 func decodeAnyValue(m protoreflect.Message, members []serdejson.Member) error {
 	fields := m.Descriptor().Fields()
@@ -603,8 +604,7 @@ func decodeAnyValue(m protoreflect.Message, members []serdejson.Member) error {
 	return nil
 }
 
-// stringOrInt is the untagged enum StringOrInt of opentelemetry-proto: an i64
-// number, or a string parsed as i64.
+// stringOrInt reads an i64 number, or a string parsed as i64.
 func stringOrInt(value serdejson.Value) (int64, error) {
 	switch {
 	case value.Kind == serdejson.I64:
@@ -612,7 +612,7 @@ func stringOrInt(value serdejson.Value) (int64, error) {
 	case value.Kind == serdejson.U64 && value.U64 <= math.MaxInt64:
 		return int64(value.U64), nil
 	case value.Kind == serdejson.String:
-		n, err := rustParseInt(value.Str, true)
+		n, err := parseIntText(value.Str, true)
 		return int64(n), err
 	}
 	return 0, errors.New("data did not match any variant of untagged enum StringOrInt")
@@ -631,8 +631,8 @@ var base64Table = func() [256]byte {
 	return table
 }()
 
-// decodeBase64Standard is base64 0.22's STANDARD engine: padding required,
-// no trailing bits, and its error text.
+// decodeBase64Standard decodes standard base64: padding required, no trailing
+// bits, and fixed error texts.
 func decodeBase64Standard(text string) ([]byte, error) {
 	input := []byte(text)
 	invalidByte := func(index int, b byte) error {

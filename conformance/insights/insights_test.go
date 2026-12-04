@@ -74,8 +74,7 @@ func TestPageviewsFilterSecretsInTheQueryAndFragment(t *testing.T) {
 	}
 }
 
-// Rust runs this only against Postgres; here it runs on whichever database
-// the harness was given (OWLEE_TEST_POSTGRES_URL selects Postgres).
+// This runs on whichever database the harness was given (OWLEE_TEST_POSTGRES_URL selects Postgres).
 func TestPostgresCollectsAPageviewWhenConfigured(t *testing.T) {
 	t.Parallel()
 	s := harness.Start(t)

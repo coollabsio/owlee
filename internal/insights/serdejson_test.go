@@ -5,8 +5,8 @@ import (
 	"testing"
 )
 
-// serde_json refuses unpaired surrogate escapes and nesting past 128 levels in
-// the values it reads, and skips the values of unknown keys unchecked.
+// Unpaired surrogate escapes and nesting past 128 levels are refused in the
+// values that are read. The values of unknown keys are skipped unchecked.
 func TestEventJSONLikeSerde(t *testing.T) {
 	body := func(extra string) string { return `{"site":"s","type":"pageview"` + extra + `}` }
 	nest := func(levels int) string { return strings.Repeat("[", levels) + strings.Repeat("]", levels) }

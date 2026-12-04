@@ -8,7 +8,6 @@ import (
 	"github.com/coollabsio/owlee/conformance/harness/fakes3"
 )
 
-// Ports root_saves_an_s3_bucket_after_a_probe.
 func TestRootSavesAnS3BucketAfterAProbe(t *testing.T) {
 	t.Parallel()
 	s := harness.Start(t)
@@ -88,9 +87,8 @@ func TestRootSavesAnS3BucketAfterAProbe(t *testing.T) {
 	}
 }
 
-// The JSON body is read before the root check, as axum runs the Json
-// extractor before the handler: a non-root caller with a bad body gets 422,
-// and with a good body 403.
+// The JSON body is read before the root check: a non-root caller with a bad
+// body gets 422, and with a good body 403.
 func TestStorageRoutesReadTheBodyBeforeTheRootCheck(t *testing.T) {
 	t.Parallel()
 	s := harness.Start(t)

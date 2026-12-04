@@ -1,5 +1,5 @@
-// Package migrations embeds the SQL migration files. The Rust and the Go
-// binary read the same files, so a checksum in schema_migrations matches both.
+// Package migrations embeds the SQL migration files. schema_migrations stores
+// a checksum of each file, so an applied file must not change.
 package migrations
 
 import "embed"

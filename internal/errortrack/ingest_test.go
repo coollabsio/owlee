@@ -219,7 +219,7 @@ func TestEventIDsDoNotCollideAcrossApps(t *testing.T) {
 		if other == shared || len(other) != 32 {
 			t.Fatalf("the second app got id %q", other)
 		}
-		// UUIDv5 of the OID namespace and "{app_id}:{event_id}", as the Rust server derives it.
+		// UUIDv5 of the OID namespace and "{app_id}:{event_id}".
 		equal(t, other, derivedID(secondApp.id+":"+shared))
 		equal(t, text(postEvent(t, env, secondApp, body()).json(t), "id"), other)
 
@@ -499,7 +499,7 @@ func TestStoredPayloadIsScrubbedAndClipped(t *testing.T) {
 		id := store(t, env, target, event)
 		var payload, title, userKey string
 		env.App.DB.QueryRowContext(context.Background(), "SELECT payload, title, user_key FROM events WHERE id = $1", id).Scan(&payload, &title, &userKey)
-		// Compact JSON with sorted keys and serde_json's number text, as the Rust server stores it.
+		// Compact JSON with sorted keys and canonical number text.
 		equal(t, payload, `{"event_id":"`+id+`","exception":{"values":[{"stacktrace":{"frames":[{"filename":"app.js","function":"main","in_app":true}]},`+
 			`"type":"Error","value":"call failed with Bearer [Filtered]"}]},"extra":{"count":3,"password":"[Filtered]","ratio":1.5},`+
 			`"level":"error","message":"`+strings.Repeat("m", 8191)+`…","platform":"javascript",`+

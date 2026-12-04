@@ -1,5 +1,5 @@
 // Package errortrack owns Sentry-compatible error ingest, issues, alerts, and
-// session replay. See ../README.md for the Rust modules it ports.
+// session replay.
 //
 // Dashboard routes are scoped to the member's workspace. Ingest routes keep
 // the Sentry SDK paths and take the DSN key instead of a login.

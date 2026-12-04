@@ -31,10 +31,10 @@ func TestFloatsPrintAsSerdeJSON(t *testing.T) {
 	}
 }
 
-// The literals and what the Rust binary's serde_json makes of them, taken
-// from JSON-RPC ids it echoed. Without float_roundtrip some land one step
-// away from the nearest f64, and some that strconv takes are out of range.
-func TestNumbersParseAsTheRustBinary(t *testing.T) {
+// The literals and what parseF64 makes of them, as JSON-RPC ids echo them.
+// Some land one step away from the nearest f64, and some that strconv takes
+// are out of range.
+func TestNumbersParseLikeTheEchoedIDs(t *testing.T) {
 	for _, test := range []struct{ literal, want string }{
 		{"0.12345678901234568", "0.12345678901234568"},
 		{"2.2250738585072011e-308", "2.2250738585072014e-308"},

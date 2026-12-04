@@ -18,7 +18,7 @@ type publicResource struct {
 
 func (p publicResource) shows(key string) bool { return contains(p.sections, key) }
 
-// publicRequest runs the checks of a public stats route in the Rust order:
+// publicRequest runs the checks of a public stats route in this order:
 // the window parses, then the client bucket, then the resource lookup.
 func (s *service) publicRequest(r *http.Request, find func(context.Context, platform.Querier, string) (publicResource, error)) (publicResource, rangeQuery, error) {
 	window, err := parseRange(app.QueryOf(r))

@@ -1,6 +1,6 @@
 // Package accounts owns users, sessions, setup, invitations, workspaces,
 // memberships, projects, API tokens, instance settings, account mail, and
-// domain verification. See ../README.md for the Rust modules it ports.
+// domain verification.
 package accounts
 
 import (
@@ -14,7 +14,7 @@ import (
 )
 
 // Boot runs after migrations in every command. It applies the quota
-// environment variables (instance_settings::apply_quota_env) and sets a.DNS.
+// environment variables and sets a.DNS.
 func Boot(ctx context.Context, a *app.App) error {
 	a.DNS = newSystemResolver()
 	return applyQuotaEnv(ctx, a)
@@ -37,19 +37,19 @@ func SetupURL(origin, token string) string {
 
 // InitializeSetupToken stores a setup token when setup is unfinished and no
 // unexpired token is stored. issued is false otherwise, so the server does
-// not print the URL again. (setup::initialize_setup_token)
+// not print the URL again.
 func InitializeSetupToken(ctx context.Context, db *platform.Database, now platform.TimestampMillis) (token string, issued bool, err error) {
 	return initializeSetupToken(ctx, db, now)
 }
 
 // RotateSetupToken replaces every unused setup token. It refuses after setup
-// is complete. (setup::rotate_setup_token)
+// is complete.
 func RotateSetupToken(ctx context.Context, db *platform.Database, now platform.TimestampMillis) (token string, err error) {
 	return rotateSetupToken(ctx, db, now)
 }
 
 // CreateAccount makes a member account. displayName nil is the part of the
-// email before the @. Validation failures are *app.Error. (accounts::create_account)
+// email before the @. Validation failures are *app.Error.
 func CreateAccount(ctx context.Context, a *app.App, email string, displayName *string, password string, now platform.TimestampMillis) (*app.User, error) {
 	fields, err := accountFields(email, displayName)
 	if err != nil {
@@ -84,7 +84,7 @@ func CreateAccount(ctx context.Context, a *app.App, email string, displayName *s
 }
 
 // DisableAccount blocks or allows sign-in. Disabling ends every session; the
-// account's data and memberships stay. (accounts::disable_account)
+// account's data and memberships stay.
 func DisableAccount(ctx context.Context, a *app.App, id platform.ID, disabled bool, now platform.TimestampMillis) error {
 	var disabledAt any
 	if disabled {
@@ -101,7 +101,7 @@ func DisableAccount(ctx context.Context, a *app.App, id platform.ID, disabled bo
 }
 
 // ResetPassword replaces the password and ends every session, so whoever had
-// the old password loses access. (accounts::reset_password)
+// the old password loses access.
 func ResetPassword(ctx context.Context, a *app.App, id platform.ID, password string, now platform.TimestampMillis) error {
 	if err := a.Passwords.Validate(password); err != nil {
 		return passwordField(err)
@@ -171,12 +171,11 @@ func registerAdminUsers(r *app.Routes, a *app.App) {
 }
 
 // The /admin handlers take the caller (a.RequireCaller) before the path and
-// the body, and check its standing after them, in the order of Rust's
-// extractors: a Caller, then Path and Json, then require_root or
-// require_installation_admin in the handler.
+// the body, and check its standing after them: the caller, then the path and
+// the JSON body, then RequireRoot or requireInstallationAdmin in the handler.
 
-// requireInstallationAdmin is require_installation_admin for a caller already
-// authenticated.
+// requireInstallationAdmin gives 403 unless the caller, already
+// authenticated, is an installation admin.
 func requireInstallationAdmin(ctx context.Context, a *app.App, caller *app.User) error {
 	admin, err := a.IsInstallationAdmin(ctx, caller)
 	if err != nil {
@@ -188,7 +187,7 @@ func requireInstallationAdmin(ctx context.Context, a *app.App, caller *app.User)
 	return nil
 }
 
-// accountBody is a serde_json object, so its keys are sorted.
+// accountBody lists its fields in key order, so its JSON keys are sorted.
 type accountBody struct {
 	Disabled          bool                      `json:"disabled"`
 	DisplayName       string                    `json:"display_name"`

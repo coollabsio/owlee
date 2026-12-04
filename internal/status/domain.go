@@ -27,7 +27,7 @@ const (
 	CheckRedis    CheckType = "redis"
 )
 
-// checkTypes are the variants in the order of the Rust enum.
+// checkTypes are the variants in the order an unknown variant error lists them.
 var checkTypes = []CheckType{CheckHTTP, CheckTCP, CheckPostgres, CheckMySQL, CheckRedis}
 
 func ParseCheckType(value string) (CheckType, bool) { return parseVariant(value, checkTypes) }
@@ -52,7 +52,7 @@ const (
 	JobTCP  JobType = "tcp"
 )
 
-// jobTypes are the variants in the order of the Rust enum.
+// jobTypes are the variants in the order an unknown variant error lists them.
 var jobTypes = []JobType{JobHTTP, JobTCP}
 
 func ParseJobType(value string) (JobType, bool) { return parseVariant(value, jobTypes) }
@@ -72,7 +72,7 @@ const (
 	StateDown     MonitorState = "down"
 )
 
-// monitorStates are the variants in the order of the Rust enum.
+// monitorStates are the variants in the order an unknown variant error lists them.
 var monitorStates = []MonitorState{StatePending, StateUp, StateDegraded, StateDown}
 
 func ParseMonitorState(value string) (MonitorState, bool) { return parseVariant(value, monitorStates) }
@@ -92,7 +92,7 @@ const (
 	CheckMaintenance CheckStatus = "maintenance"
 )
 
-// checkStatuses are the variants in the order of the Rust enum.
+// checkStatuses are the variants in the order an unknown variant error lists them.
 var checkStatuses = []CheckStatus{CheckSuccess, CheckDegraded, CheckFailure, CheckMaintenance}
 
 func ParseCheckStatus(value string) (CheckStatus, bool) { return parseVariant(value, checkStatuses) }
@@ -112,7 +112,7 @@ const (
 	IncidentResolved      IncidentStatus = "resolved"
 )
 
-// incidentStatuses are the variants in the order of the Rust enum.
+// incidentStatuses are the variants in the order an unknown variant error lists them.
 var incidentStatuses = []IncidentStatus{IncidentInvestigating, IncidentIdentified, IncidentMonitoring, IncidentResolved}
 
 func ParseIncidentStatus(value string) (IncidentStatus, bool) {
@@ -134,7 +134,7 @@ const (
 	ImpactCritical IncidentImpact = "critical"
 )
 
-// incidentImpacts are the variants in the order of the Rust enum.
+// incidentImpacts are the variants in the order an unknown variant error lists them.
 var incidentImpacts = []IncidentImpact{ImpactNone, ImpactMinor, ImpactMajor, ImpactCritical}
 
 func ParseIncidentImpact(value string) (IncidentImpact, bool) {
@@ -219,7 +219,7 @@ func (StrCompare) SerdeVariants() []string {
 	return variantNames([]StrCompare{StrContains, StrNotContains, StrEq, StrNotEq, StrEmpty, StrNotEmpty})
 }
 
-// The names Rust's Debug prints, which check errors quote.
+// compareNames are the names that check errors quote for each comparison.
 var compareNames = map[string]string{
 	"eq": "Eq", "not_eq": "NotEq", "gt": "Gt", "gte": "Gte", "lt": "Lt", "lte": "Lte",
 	"contains": "Contains", "not_contains": "NotContains", "empty": "Empty", "not_empty": "NotEmpty",
@@ -244,8 +244,8 @@ type Assertion struct {
 	Text    string
 }
 
-// SerdeTag describes the Rust enum to app.DecodeJSON: #[serde(tag = "type")],
-// with one struct variant per assertion type.
+// SerdeTag describes Assertion to app.DecodeJSON: an object whose "type" field
+// names the assertion type, with the fields of that type beside it.
 func (Assertion) SerdeTag() (string, []app.TaggedVariant) {
 	type number struct {
 		Compare NumCompare `json:"compare"`
@@ -599,7 +599,7 @@ func ParseTCPTarget(value string) (host string, port uint16, ok bool) {
 	return host, parsed, true
 }
 
-// parseU16 accepts what Rust's `u16::from_str` accepts: digits with an optional `+`.
+// parseU16 accepts digits with an optional leading `+`, up to 65535.
 func parseU16(text string) (uint16, bool) {
 	text = strings.TrimPrefix(text, "+")
 	if text == "" {

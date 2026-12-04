@@ -213,7 +213,7 @@ func TestSilentAgentTakesItsMonitorsDownAfterTheGraceAndRecovers(t *testing.T) {
 	expect("incidents", incidents(), offline+"=resolved; "+offline+"=resolved")
 }
 
-// agentRequest sends body exactly as the Rust agent (reqwest) does.
+// agentRequest sends body with exactly the headers of an agent request.
 func agentRequest(c *harness.Client, token, path, body string) *harness.Response {
 	header := map[string]string{
 		"Authorization": "Bearer " + token,
@@ -230,7 +230,7 @@ func agentRequest(c *harness.Client, token, path, body string) *harness.Response
 	return c.Send(r)
 }
 
-func TestAgentProtocolAcceptsTheRustAgentBytes(t *testing.T) {
+func TestAgentProtocolAcceptsTheExactAgentRequests(t *testing.T) {
 	t.Parallel()
 	s := harness.Start(t)
 	ada := s.Owner()

@@ -12,13 +12,13 @@ import (
 	"unicode/utf8"
 )
 
-// The tracker's `data` object is stored as serde_json printed it: keys
-// sorted, numbers in serde's form (`1.0`, `1e+20`), no HTML escaping. These
-// helpers reproduce those bytes.
+// The tracker's `data` object is stored as compact JSON: keys sorted, a float
+// always with a fraction or an exponent (`1.0`, `1e+20`), no HTML escaping.
+// These helpers produce those bytes.
 
 var errNumberRange = errors.New("number out of range")
 
-// serdeFloat prints as serde_json prints an f64. NaN and infinities are null.
+// serdeFloat prints with platform.FormatF64. NaN and infinities are null.
 type serdeFloat float64
 
 func (f serdeFloat) MarshalJSON() ([]byte, error) {
@@ -29,9 +29,10 @@ func (f serdeFloat) MarshalJSON() ([]byte, error) {
 	return []byte(platform.FormatF64(value)), nil
 }
 
-// serdeNumber reads a JSON number literal as serde_json does and returns its
-// printed form and its f64 value. A float out of the f64 range is an error,
-// as serde_json refuses the whole document.
+// serdeNumber reads a JSON number literal and returns its printed form and
+// its f64 value. An integer that fits u64 or i64, other than -0, prints as it
+// is, any other number as a float. A float out of the f64 range is an error,
+// which refuses the whole document.
 func serdeNumber(literal string) (string, float64, error) {
 	if !strings.ContainsAny(literal, ".eE") {
 		negative := strings.HasPrefix(literal, "-")
@@ -41,7 +42,7 @@ func serdeNumber(literal string) (string, float64, error) {
 				return literal, float64(magnitude), nil
 			}
 			if magnitude != 0 && magnitude <= 1<<63 {
-				// -2^63 wraps to itself, as Rust's wrapping_neg does.
+				// Negated as -(m-1)-1, so -2^63 does not overflow.
 				value := -int64(magnitude-1) - 1
 				return strconv.FormatInt(value, 10), float64(value), nil
 			}
@@ -57,7 +58,7 @@ func serdeNumber(literal string) (string, float64, error) {
 }
 
 // decodeValue parses JSON into nil, bool, string, json.Number, []any, and
-// map[string]any, and refuses numbers serde_json refuses.
+// map[string]any, and refuses a number out of the f64 range.
 func decodeValue(raw []byte) (any, error) {
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.UseNumber()
@@ -89,7 +90,7 @@ func checkNumbers(value any) error {
 	return nil
 }
 
-// serdeString prints a decoded value as serde_json::Value::to_string does.
+// serdeString prints a decoded value as compact JSON in the stored form.
 func serdeString(value any) string {
 	var out strings.Builder
 	writeSerde(&out, value)

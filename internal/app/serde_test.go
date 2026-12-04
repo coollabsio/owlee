@@ -9,8 +9,7 @@ import (
 	"github.com/coollabsio/owlee/internal/platform"
 )
 
-// The types below mirror the Rust types of the serde oracle that produced the
-// expected texts in serde_cases_test.go.
+// The types below are the targets of the bodies in serde_cases_test.go.
 
 type testRole string
 
@@ -130,7 +129,7 @@ func decode[T any](t *testing.T, body string) (T, error) {
 	return target, err
 }
 
-// serde_json also takes a struct as the array of its fields in order, and a
+// DecodeJSON also takes a struct as the array of its fields in order, and a
 // unit variant as a map from its name to null.
 func TestDecodeJSONTakesSerdeSpellings(t *testing.T) {
 	type body struct {

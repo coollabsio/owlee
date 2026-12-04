@@ -412,10 +412,10 @@ func TestSourcesAreValidatedAndRotated(t *testing.T) {
 	}
 }
 
-// Float attributes keep serde_json's text both in the stored attribute JSON
-// and in the searchable value: an exponent with its sign past 1e16, plain
+// Float attributes print the same text in the stored attribute JSON and in
+// the searchable value: an exponent with its sign past 1e16, plain
 // digits with `.0` below it.
-func TestFloatAttributesPrintAsSerdeJSON(t *testing.T) {
+func TestFloatAttributesPrintOneTextInJSONAndSearch(t *testing.T) {
 	t.Parallel()
 	e := start(t)
 	src := e.source("floats")

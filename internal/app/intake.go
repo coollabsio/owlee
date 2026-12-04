@@ -20,7 +20,7 @@ var ErrBodyUnreadable = errors.New("body could not be read or decompressed")
 // ReadIngestBody reads at most max bytes, before and after a gzip or deflate
 // Content-Encoding is undone. A gzip body without the header is found by its
 // magic bytes, as posthog-js sends it. It fails with ErrBodyTooLarge or
-// ErrBodyUnreadable. (intake::read_body)
+// ErrBodyUnreadable.
 func ReadIngestBody(r *http.Request, max int) ([]byte, error) {
 	if declared, ok := HeaderText(r.Header, "Content-Length"); ok {
 		if length, err := strconv.ParseUint(declared, 10, 64); err == nil && length > uint64(max) {

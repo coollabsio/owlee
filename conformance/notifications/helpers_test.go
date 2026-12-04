@@ -154,7 +154,7 @@ func events(r *harness.Response) string {
 
 func itoa(i int) string { return strconv.Itoa(i) }
 
-// q renders s as a JSON string the way serde_json does: no HTML escaping.
+// q renders s as a JSON string without HTML escaping.
 func q(s string) string {
 	var b bytes.Buffer
 	enc := json.NewEncoder(&b)

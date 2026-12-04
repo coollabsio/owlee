@@ -6,7 +6,7 @@ import (
 	gomailsmtp "github.com/wneessen/go-mail/smtp"
 )
 
-func TestSMTPAuthPicksPlainThenLoginLikeLettre(t *testing.T) {
+func TestSMTPAuthPicksPlainThenLogin(t *testing.T) {
 	for _, test := range []struct {
 		offered []string
 		want    string
@@ -17,7 +17,7 @@ func TestSMTPAuthPicksPlainThenLoginLikeLettre(t *testing.T) {
 		{[]string{"SCRAM-SHA-256", "CRAM-MD5", "XOAUTH2"}, "No compatible authentication mechanism was found"},
 		{nil, "No compatible authentication mechanism was found"},
 	} {
-		auth := &lettreAuth{host: "mail.example.com", username: "ops", password: "pw"}
+		auth := &plainLoginAuth{host: "mail.example.com", username: "ops", password: "pw"}
 		proto, _, err := auth.Start(&gomailsmtp.ServerInfo{Name: "mail.example.com", TLS: true, Auth: test.offered})
 		got := proto
 		if err != nil {

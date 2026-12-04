@@ -132,7 +132,7 @@ func newHandler(a *app.App, timeout time.Duration, extra func(*app.Routes)) http
 		// The context does not reach a read of the request body, so a client
 		// that sends its body slowly would hold the connection without this.
 		// No route streams its response, and a slow reader of a finished
-		// response had no limit in the Rust server either, so writes have none.
+		// response gets no limit, so writes have none.
 		_ = http.NewResponseController(w).SetReadDeadline(deadline)
 		r = dropFragment(r)
 		writer := &headerWriter{ResponseWriter: w, headers: headers, class: classify(r.URL.EscapedPath()), deadline: deadline, head: r.Method == http.MethodHead}
@@ -143,8 +143,7 @@ func newHandler(a *app.App, timeout time.Duration, extra func(*app.Routes)) http
 		}
 		// Unknown `/api` paths are a JSON 404. Every other path is a short link
 		// on a custom domain, a file of the web app, or the web app itself.
-		// `/api/` matches neither the nest at `/api` nor its `/api/{*rest}`
-		// in axum, so it is the web app.
+		// `/api/` itself is the web app.
 		if path := r.URL.EscapedPath(); path == "/api" || strings.HasPrefix(path, "/api/") && path != "/api/" {
 			app.WriteError(w, r, app.NotFound())
 			return
@@ -157,7 +156,7 @@ func newHandler(a *app.App, timeout time.Duration, extra func(*app.Routes)) http
 }
 
 // dropFragment removes a `#fragment` that a client sent in the request
-// target, as hyper's URI parser does. net/http keeps it in the path.
+// target. net/http keeps it in the path.
 func dropFragment(r *http.Request) *http.Request {
 	target, _, found := strings.Cut(r.RequestURI, "#")
 	if !found {
@@ -184,7 +183,7 @@ func ready(a *app.App) app.Handler {
 		if _, err := a.DB.ExecContext(r.Context(), "SELECT 1"); err != nil {
 			return err
 		}
-		// serde_json prints object keys in sorted order.
+		// The fields stay in sorted key order.
 		app.WriteJSON(w, http.StatusOK, struct {
 			Database string `json:"database"`
 			Status   string `json:"status"`

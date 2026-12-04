@@ -56,7 +56,7 @@ func parseRange(query app.Query) (rangeQuery, error) {
 }
 
 // memberRange is the member, the path id, and the window of a stats route,
-// in the order the Rust extractors ran.
+// checked in this order.
 func (s *service) memberRange(r *http.Request, require requireFunc) (*app.Member, string, rangeQuery, error) {
 	member, err := s.a.RequireMember(r)
 	if err != nil {

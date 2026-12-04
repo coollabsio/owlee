@@ -157,7 +157,7 @@ func TestEnvelopeStoresOneEvent(t *testing.T) {
 	if n := storedEvents(t, s, id); n != 1 {
 		t.Fatalf("stored %d events, want 1", n)
 	}
-	// hook: sql issue rows, as the Rust test counts them
+	// hook: sql count the issue rows
 	if n := count(t, s, "SELECT COUNT(*) FROM issues WHERE app_id = $1", id); n != 1 {
 		t.Fatalf("%d issues, want 1", n)
 	}
@@ -261,7 +261,7 @@ func TestWrongOrigin(t *testing.T) {
 	publicID, siteID, domain := created.Str("public_id"), created.Str("id"), created.Str("domain")
 	receiveBody(s, map[string]any{"site": publicID, "type": "pageview", "url": "https://evil.example/"}, "https://evil.example").Expect(403)
 	receiveBody(s, map[string]any{"site": publicID, "type": "pageview", "url": "https://" + domain + "/guide"}, "https://"+domain).Expect(202)
-	// hook: sql raw analytics rows, as the Rust test counts them
+	// hook: sql count the raw analytics rows
 	if n := count(t, s, "SELECT COUNT(*) FROM insight_events WHERE site_id = $1", siteID); n != 1 {
 		t.Fatalf("%d analytics events, want 1 (the rejected origin was not stored)", n)
 	}
@@ -304,7 +304,7 @@ func TestRetentionKeepsRollups(t *testing.T) {
 	origin := "https://" + domain
 	receiveBody(s, map[string]any{"site": publicID, "type": "pageview", "url": origin + "/"}, origin).Expect(202)
 	receiveBody(s, map[string]any{"site": publicID, "type": "signup", "url": origin + "/", "data": map[string]any{"plan": "pro"}}, origin).Expect(202)
-	// hook: sql raw analytics rows, as the Rust test counts them
+	// hook: sql count the raw analytics rows
 	rawRows := []string{
 		"SELECT COUNT(*) FROM insight_events WHERE site_id = $1",
 		"SELECT COUNT(*) FROM insight_event_data WHERE site_id = $1",
@@ -557,9 +557,9 @@ func TestSpikeProtection(t *testing.T) {
 	}
 }
 
-// TestTxtVerification ports txt_verification. The Rust test injects a
-// MapResolver; the binary only has the system resolver, so SQL stands in for
-// the TXT answer and for the periodic re-check.
+// TestTxtVerification checks domain verification by TXT record. The binary
+// only has the system resolver, so SQL stands in for the TXT answer and for
+// the periodic re-check.
 func TestTxtVerification(t *testing.T) {
 	t.Parallel()
 	s := harness.Start(t, harness.Production())

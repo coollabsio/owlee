@@ -8,7 +8,7 @@ import (
 )
 
 // typed gives each `$N` of a Postgres query the type of its Go argument, as
-// `$N::bigint`. sqlx declared parameter types this way, from the Rust value.
+// `$N::bigint`.
 // Without it Postgres infers the type from the SQL around the placeholder, so
 // `$1 - 1000` is INT4 and a millisecond timestamp overflows it. A nil argument
 // gets no cast, so a NULL takes the type of its column. SQLite binds `$N` by

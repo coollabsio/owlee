@@ -162,7 +162,7 @@ func RootUserID(ctx context.Context, db platform.Querier) (*platform.ID, error) 
 // route's scope. The `/admin` routes are instance-wide, so neither names a
 // workspace. A token acts with its user's standing, which RequireRoot and
 // RequireInstallationAdmin still check. On a Cookie route the router refuses
-// the token first. (routes::Caller)
+// the token first.
 func (a *App) RequireCaller(r *http.Request) (*User, error) {
 	if token, ok := Bearer(r.Header); ok {
 		owner, err := a.authorize(r, token)
@@ -188,8 +188,8 @@ func (a *App) RequireRoot(r *http.Request) (*User, error) {
 }
 
 // EnsureRoot is 403 unless user is the root user. A route with a JSON body
-// calls RequireCaller, then DecodeJSON, then EnsureRoot: axum runs the Json
-// extractor before the handler's require_root, so a bad body wins over 403.
+// calls RequireCaller, then DecodeJSON, then EnsureRoot, so a bad body wins
+// over 403.
 func (a *App) EnsureRoot(ctx context.Context, user *User) error {
 	root, err := RootUserID(ctx, a.DB)
 	if err != nil {
@@ -254,7 +254,6 @@ func (a *App) IssueSession(w http.ResponseWriter, r *http.Request, user *User, n
 	if err := InsertSession(r.Context(), a.DB, platform.NewID(), platform.HashToken(token), user.ID, now, idle, absolute); err != nil {
 		return err
 	}
-	// The attribute order is the order the Rust `cookie` crate prints.
 	cookie := a.CookieName() + "=" + token + "; HttpOnly; SameSite=Lax"
 	if a.Config.SecureCookies() {
 		cookie += "; Secure"
@@ -337,7 +336,6 @@ func AccessForMethod(method string) Access {
 }
 
 // ProductDef is a product and the accesses a token can be granted for it.
-// (api_tokens::ProductDef)
 type ProductDef struct {
 	Product  APIProduct
 	Accesses []Access
@@ -361,7 +359,7 @@ var (
 )
 
 // Products is the one source of scope names and of the scopes a token can
-// hold, in canonical order. (api_tokens::PRODUCTS)
+// hold, in canonical order.
 var Products = []ProductDef{
 	{Product: ProductErrors, Accesses: accessRWD},
 	{Product: ProductReplays, Accesses: accessR},
@@ -545,7 +543,7 @@ func (a *App) memberFromToken(r *http.Request, token string) (*Member, error) {
 
 // authorize is AuthenticateToken, then 403 unless the route is a product
 // route and the token holds the scope its product and the request method
-// name. (api_tokens::authorize)
+// name.
 func (a *App) authorize(r *http.Request, token string) (*Member, error) {
 	owner, scopes, err := a.AuthenticateToken(r.Context(), token, platform.Now())
 	if err != nil {
@@ -565,7 +563,7 @@ func (a *App) authorize(r *http.Request, token string) (*Member, error) {
 // AuthenticateToken returns the member and the scopes of an API token. It is
 // 401 when the token is unknown, revoked, paused, or expired, when its user is
 // disabled, or when the user left the workspace. It updates last_used_at at
-// most every five minutes. (api_tokens::authenticate)
+// most every five minutes.
 func (a *App) AuthenticateToken(ctx context.Context, token string, now platform.TimestampMillis) (*Member, []Scope, error) {
 	tokenHash := platform.HashToken(token)
 	var workspaceID, userID platform.ID

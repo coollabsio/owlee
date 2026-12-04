@@ -1,5 +1,4 @@
 // Package telemetry owns telemetry sources, OTLP intake, logs, and traces.
-// See ../README.md for the Rust modules it ports.
 package telemetry
 
 import (

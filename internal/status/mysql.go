@@ -13,8 +13,7 @@ import (
 	"github.com/go-sql-driver/mysql"
 )
 
-// mysqlPing logs in and runs `SELECT 1`, as the Rust agent's sqlx connection
-// with its defaults: user root, TLS when the server offers it without checking
+// mysqlPing logs in and runs `SELECT 1` with these defaults: user root, TLS when the server offers it without checking
 // the certificate (`PREFERRED`), and the server's RSA key for
 // caching_sha2_password without TLS.
 func mysqlPing(ctx context.Context, host string, port uint16, credentials *login) error {
@@ -43,8 +42,8 @@ func mysqlPing(ctx context.Context, host string, port uint16, credentials *login
 	return mysqlError(db.QueryRowContext(ctx, "SELECT 1").Scan(&one))
 }
 
-// mysqlError prints a server error as sqlx does: `error returned from
-// database: 1045 (28000): Access denied …`.
+// mysqlError prints a server error as `error returned from database: 1045
+// (28000): Access denied …`.
 func mysqlError(err error) error {
 	var server *mysql.MySQLError
 	if !errors.As(err, &server) {

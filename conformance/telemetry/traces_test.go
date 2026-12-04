@@ -427,7 +427,7 @@ func TestSpanRetentionKeepsRollups(t *testing.T) {
 	}
 	e.editor.Get(fmt.Sprintf("/api/services?from=%d", nowMS()-11*dayMS)).Expect(200).Eq("items.0.requests", 2)
 
-	// hook: env a 9-day rollup retention stands in for the Rust test's explicit cutoff.
+	// hook: env a 9-day rollup retention sets the cutoff.
 	e.s.SetEnv("OWLEE_ROLLUP_RETENTION_DAYS", "9")
 	operations := "SELECT COUNT(*) FROM span_operations WHERE source_id = $1"
 	e.prune(func() bool { return e.count(rollups, src.ID) == 2 && e.count(operations, src.ID) == 1 })

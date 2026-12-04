@@ -14,7 +14,7 @@ import (
 
 // Resolution of minified JavaScript frames with source maps found by debug ID.
 // The caller fetches the caches that sourcemapDebugIDs names, then
-// resolveJSFrames rewrites the raw event in place. (sourcemap_resolve.rs)
+// resolveJSFrames rewrites the raw event in place.
 
 // Frames of further debug IDs stay minified (D13).
 const maxSourcemapsPerEvent = 10
@@ -239,8 +239,9 @@ func applyLocation(frame map[string]any, location sourcemap.Location, url string
 	}
 }
 
-// sourceLines is Rust's `source.lines().skip(first).take(count)`, each line
-// cut to maxContextChars characters.
+// sourceLines is count lines of source from line first on, each line cut to
+// maxContextChars characters. Lines end at `\n`, a `\r` before it is dropped,
+// and a final `\n` starts no empty line.
 func sourceLines(source string, first, count int) []string {
 	var lines []string
 	for index := 0; source != "" && len(lines) < count; index++ {

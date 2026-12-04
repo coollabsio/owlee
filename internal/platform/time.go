@@ -52,7 +52,7 @@ func (t TimestampMillis) MarshalJSON() ([]byte, error) {
 	return json.Marshal(t.Time().Format(rfc3339Millis))
 }
 
-// The texts of chrono's ParseError, which a Rust API answered with.
+// The error texts of ParseRFC3339, which the API answers with.
 var (
 	errTimeInvalid    = errors.New("input contains invalid characters")
 	errTimeTooShort   = errors.New("premature end of input")
@@ -60,8 +60,8 @@ var (
 	errTimeOutOfRange = errors.New("input is out of range")
 )
 
-// ParseRFC3339 reads an RFC 3339 time as chrono's `parse_from_rfc3339` does,
-// with its errors: the date and the time may also be separated by a
+// ParseRFC3339 reads an RFC 3339 time, a little more leniently than
+// time.RFC3339: the date and the time may also be separated by a
 // lowercase `t` or a space, UTC may also be a lowercase `z`, an offset may
 // use U+2212 as its minus sign, fraction digits past the ninth are dropped,
 // and second 60 is the next second.
@@ -165,7 +165,7 @@ func ParseRFC3339(text string) (time.Time, error) {
 	return time.Date(year, time.Month(month), day, hour, minute, second, nanos, time.FixedZone("", offset)), nil
 }
 
-// parseOffset is chrono's timezone_offset for RFC 3339: Z, or a sign, two
+// parseOffset reads an RFC 3339 offset: Z, or a sign, two
 // hour digits, a colon, and two minute digits, with nothing after.
 func parseOffset(text string) (int, error) {
 	if strings.HasPrefix(text, "Z") || strings.HasPrefix(text, "z") {

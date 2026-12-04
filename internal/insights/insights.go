@@ -1,6 +1,5 @@
 // Package insights owns web analytics, the tracker script, the public
-// analytics pages, and the link shortener. See ../README.md for the Rust
-// modules it ports.
+// analytics pages, and the link shortener.
 //
 // The tracker wire format (`/data.js`, `POST /api/receive`) matches
 // ShadowArcanist's Beacon (MIT), so an existing snippet keeps working.

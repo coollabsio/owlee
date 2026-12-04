@@ -246,8 +246,7 @@ func durationTerm(token, value string) (term, *queryError) {
 	return term{kind: termDuration, compare: compare, durationUs: int64(math.Round(parsed * scale))}, nil
 }
 
-// parseF64 accepts what Rust's f64::from_str accepts: decimal and exponent
-// forms, `inf`, and `nan`. Go's hexadecimal floats and digit separators are refused.
+// parseF64 accepts decimal and exponent forms, `inf`, and `nan`. Go's hexadecimal floats and digit separators are refused.
 func parseF64(text string) (float64, bool) {
 	if strings.ContainsAny(text, "xX_pP") {
 		return 0, false

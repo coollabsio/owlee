@@ -19,7 +19,7 @@ import (
 )
 
 // normalizedEvent is what the issue feed and the event page read from a
-// Sentry event. Field order is the Rust struct order.
+// Sentry event.
 type normalizedEvent struct {
 	EventID     string          `json:"eventId"`
 	Timestamp   string          `json:"timestamp"`
@@ -36,7 +36,7 @@ type normalizedEvent struct {
 	Fingerprint string          `json:"fingerprint"`
 	SDK         *sdkInfo        `json:"sdk"`
 	Exceptions  []exceptionInfo `json:"exceptions"`
-	// Always a list, as the Rust Vec.
+	// Always a list, never null.
 	ProcessingErrors []processingError `json:"processingErrors"`
 	Breadcrumbs      []breadcrumbInfo  `json:"breadcrumbs"`
 	Tags             []eventTag        `json:"tags"`
@@ -161,7 +161,8 @@ func normalizeEvent(raw any) *normalizedEvent {
 	}
 }
 
-// sorted is the event as a serde_json::Value: every object has sorted keys.
+// sorted is the event as a decoded JSON value, so every object prints with
+// sorted keys.
 func (e *normalizedEvent) sorted() map[string]any {
 	value, _ := toValue(e).(map[string]any)
 	return value
@@ -205,7 +206,8 @@ func parseEventTime(value any) (time.Time, bool) {
 	if parsed, err := time.Parse("2006-01-02T15:04:05", text); err == nil {
 		return parsed, true
 	}
-	// Go also reads hex floats and digit separators. Rust does not.
+	// ParseFloat also reads hex floats and digit separators, which are not
+	// timestamps.
 	if strings.ContainsAny(text, "xXpP_") {
 		return time.Time{}, false
 	}

@@ -8,8 +8,8 @@ import (
 	"strings"
 )
 
-// This file ports the decoding of the sourcemap crate 9.3.2: decode_slice,
-// SourceMapIndex::flatten, the Hermes function maps, and lookup_token.
+// This file decodes source maps: regular maps, index maps flattened into one,
+// the Hermes function maps, and the lookup of the token at a position.
 
 const noID = ^uint32(0)
 
@@ -62,7 +62,6 @@ func (m *decodedMap) content(i int) *string {
 	return nil
 }
 
-// lookupToken is SourceMap::lookup_token.
 func (m *decodedMap) lookupToken(line, col uint32) (token, bool) {
 	i, ok := greatestLowerBound(len(m.tokens), func(i int) int {
 		return cmpPos(m.tokens[i].dstLine, m.tokens[i].dstCol, line, col)
@@ -93,7 +92,6 @@ func greatestLowerBound(n int, cmp func(i int) int) (int, bool) {
 	return idx, true
 }
 
-// scopeForToken is SourceMapHermes::get_scope_for_token.
 func (m *decodedMap) scopeForToken(t token) (string, bool) {
 	if int(t.raw.srcID) >= len(m.functionMaps) || m.functionMaps[t.raw.srcID] == nil {
 		return "", false
@@ -308,8 +306,8 @@ func decodeRMI(s string, bits []bool) ([]bool, error) {
 	return bits, nil
 }
 
-// b64Value is the table of sourcemap's vlq.rs: -1 for a byte outside the
-// alphabet, and -2 for DEL, a quirk of the table.
+// b64Value is the value of a base64 VLQ digit: -1 for a byte outside the
+// alphabet, and -2 for DEL.
 func b64Value(c byte) int64 {
 	switch {
 	case c >= 'A' && c <= 'Z':
@@ -328,8 +326,9 @@ func b64Value(c byte) int64 {
 	return -1
 }
 
-// parseVLQSegment is parse_vlq_segment_into. A byte outside the alphabet
-// reads as a continued digit, as in the Rust table.
+// parseVLQSegment decodes the VLQ values of one segment. A byte outside the
+// alphabet reads as a continued digit with the low five bits of its negative
+// value, so DEL adds 30 and any other such byte adds 31.
 func parseVLQSegment(segment string, out []int64) ([]int64, error) {
 	var cur int64
 	var shift uint
@@ -437,7 +436,6 @@ func decodeIndex(raw *rawSourceMap) (*indexMap, error) {
 	return idx, nil
 }
 
-// flatten is SourceMapIndex::flatten.
 func (idx *indexMap) flatten() (*decodedMap, error) {
 	var tokens []rawToken
 	var names, sources []string

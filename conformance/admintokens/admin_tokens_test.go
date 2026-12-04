@@ -1,5 +1,4 @@
-// Package admintokens ports apps/server/tests/it/admin_tokens.rs: API tokens
-// with the admin scope reach the instance-wide /admin routes with their
+// Package admintokens checks that API tokens with the admin scope reach the instance-wide /admin routes with their
 // user's own root or installation-admin standing.
 package admintokens
 

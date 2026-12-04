@@ -13,11 +13,10 @@ const newPassword = "a-brand-new-passphrase"
 
 const invalidLink = "This link is invalid or has expired. Ask for a new one."
 
-// openSignup saves a mail server and opens public registration, as Rust's
-// permit_signup does. The mail server is a closed local port: the Rust
-// binary sends over implicit TLS checked against webpki roots, so no test
-// SMTP sink can receive the mail, and tests read the link tokens from the
-// database instead.
+// openSignup saves a mail server and opens public registration. The mail
+// server is a closed local port: the binary sends over implicit TLS with a
+// checked certificate, so no test SMTP sink can receive the mail, and tests
+// read the link tokens from the database instead.
 func openSignup(t *testing.T, s *harness.Server) {
 	t.Helper()
 	owner := s.Owner()

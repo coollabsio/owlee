@@ -8,7 +8,7 @@ import (
 )
 
 // These tests change the instance's root user, so they run on their own
-// SQLite file only, as the Rust tests do.
+// SQLite file only.
 
 func adminCreateToken(t *testing.T, env *apptest.Env, session apptest.Session, scopes ...string) tokReply {
 	t.Helper()

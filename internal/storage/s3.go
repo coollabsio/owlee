@@ -21,9 +21,9 @@ import (
 )
 
 // A small client for S3-compatible object storage (AWS S3, Cloudflare R2,
-// MinIO, ...). Requests are signed with AWS Signature V4 by hand, as Rust
-// does, so no AWS SDK is needed. The root user sets the bucket, so private
-// endpoints such as MinIO are allowed. (s3.rs)
+// MinIO, ...). Requests are signed with AWS Signature V4 by hand, so no AWS
+// SDK is needed. The root user sets the bucket, so private endpoints such as
+// MinIO are allowed.
 
 // unsignedPayload is the payload hash for requests whose body is not hashed.
 const unsignedPayload = "UNSIGNED-PAYLOAD"
@@ -55,7 +55,7 @@ type Config struct {
 	PathStyle bool
 }
 
-// String leaves out the secret, as the Rust Debug does.
+// String leaves out the secret.
 func (c Config) String() string {
 	return fmt.Sprintf("S3Config { endpoint: %q, region: %q, bucket: %q, prefix: %q, access_key_id: %q, path_style: %t, .. }",
 		c.Endpoint, c.Region, c.Bucket, c.Prefix, c.AccessKeyID, c.PathStyle)
@@ -230,7 +230,7 @@ func NewClient(config Config) (*Client, error) {
 	}, nil
 }
 
-// defaultPort is the port the url crate drops from a parsed URL.
+// defaultPort is the port of scheme, which the authority leaves out.
 func defaultPort(scheme string) string {
 	if scheme == "https" {
 		return "443"
@@ -456,10 +456,10 @@ func (c *Client) send(ctx context.Context, method, key string, query [][2]string
 	return response, nil
 }
 
-// whatwgHost reports whether a URL parser following the WHATWG URL standard,
-// as Rust's reqwest does, accepts the bucket.endpoint host. It refuses an IP
-// endpoint: `bucket.[::1]` has a forbidden character, and `bucket.127.0.0.1`
-// ends in a number but is no IPv4 address. Rust then fails before connecting,
+// whatwgHost reports whether a URL parser following the WHATWG URL standard
+// accepts the bucket.endpoint host. It refuses an IP endpoint: `bucket.[::1]`
+// has a forbidden character, and `bucket.127.0.0.1` ends in a number but is
+// no IPv4 address. A virtual-host request then fails before connecting,
 // with "the request to the storage endpoint failed".
 func whatwgHost(authority string) bool {
 	host := authority

@@ -9,9 +9,9 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
-// prostCheck walks an OTLP protobuf body as prost 0.14 decodes it and returns
-// the error prost returns: a known field with another wire type, a string
-// that is not UTF-8, nesting past prost's recursion limit, or broken framing.
+// prostCheck walks an OTLP protobuf body and returns the error the API answers
+// with: a known field with another wire type, a string that is not UTF-8,
+// nesting past prostRecursionLimit, or broken framing.
 // A body it accepts unmarshals in Go to the same message.
 func prostCheck(body []byte, md protoreflect.MessageDescriptor) error {
 	w := &prostWalker{data: body}
@@ -48,10 +48,10 @@ func prostFail(format string, args ...any) error {
 	return &prostError{description: fmt.Sprintf(format, args...)}
 }
 
-// prostWireTypes are the names of prost's WireType variants.
+// prostWireTypes are the wire type names that the errors use.
 var prostWireTypes = [...]string{"Varint", "SixtyFourBit", "LengthDelimited", "StartGroup", "EndGroup", "ThirtyTwoBit"}
 
-// prostWalker reads the whole body as prost's Buf does, so a field that runs
+// prostWalker reads the whole body as one buffer, so a field that runs
 // past the end of its message is read and then refused by the length check.
 type prostWalker struct {
 	data []byte
@@ -95,8 +95,7 @@ func (w *prostWalker) advance(n uint64) error {
 	return nil
 }
 
-// field is the merge_field of the prost derive, with ctx the recursion budget
-// left.
+// field reads one field of md, with ctx the recursion budget left.
 func (w *prostWalker) field(md protoreflect.MessageDescriptor, tag uint32, wireType protowire.Type, ctx int) error {
 	fd := md.Fields().ByNumber(protowire.Number(tag))
 	if fd == nil {
@@ -165,7 +164,7 @@ func (w *prostWalker) known(fd protoreflect.FieldDescriptor, wireType protowire.
 	return w.scalar(fd.Kind(), expected)
 }
 
-// delimited is prost's merge_loop: a length, then items until the end.
+// delimited reads a length, then items until the end.
 func (w *prostWalker) delimited(item func() error) error {
 	length, err := w.varint()
 	if err != nil {
@@ -210,7 +209,7 @@ func (w *prostWalker) scalar(kind protoreflect.Kind, wireType protowire.Type) er
 	return err
 }
 
-// skip is prost's skip_field for a field the message does not know.
+// skip passes over a field the message does not know.
 func (w *prostWalker) skip(wireType protowire.Type, tag uint32, ctx int) error {
 	if ctx == 0 {
 		return prostFail("recursion limit reached")

@@ -10,7 +10,7 @@ import (
 	"github.com/coollabsio/owlee/internal/platform"
 )
 
-// ratioJSON prints a float as serde_json does: a whole number keeps its `.0`.
+// ratioJSON prints a float with a `.0` on a whole number.
 type ratioJSON float64
 
 func (r ratioJSON) MarshalJSON() ([]byte, error) {

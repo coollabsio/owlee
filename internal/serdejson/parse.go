@@ -1,8 +1,7 @@
-// Package serdejson parses JSON exactly as serde_json 1.0.154 parses it into a
-// serde_json::Value with from_slice: the same accepted inputs (strict UTF-8,
-// paired surrogate escapes, nesting below 128), the same number kinds, objects
-// with sorted unique keys (the last duplicate wins), and the same error text,
-// such as "expected value at line 1 column 1".
+// Package serdejson parses JSON into a Value. It accepts strict UTF-8, paired
+// surrogate escapes, and nesting below 128; it keeps three number kinds and
+// objects with sorted unique keys (the last duplicate wins); and its errors
+// read like "expected value at line 1 column 1".
 package serdejson
 
 import (
@@ -14,7 +13,7 @@ import (
 )
 
 // Kind is the variant of a Value. A number is U64 for a non-negative integer,
-// I64 for a negative one, and F64 otherwise, as serde_json's Number.
+// I64 for a negative one, and F64 otherwise.
 type Kind uint8
 
 const (
@@ -46,8 +45,8 @@ type Member struct {
 	Value Value
 }
 
-// Error is a serde_json error. Line 0 means no position, as for errors that
-// serde_json::from_value reports.
+// Error is a parse error. Line 0 means no position, as for an error found in a
+// value after parsing.
 type Error struct {
 	Msg          string
 	Line, Column int
@@ -60,7 +59,7 @@ func (e *Error) Error() string {
 	return fmt.Sprintf("%s at line %d column %d", e.Msg, e.Line, e.Column)
 }
 
-// recursionLimit is serde_json's remaining_depth at the start.
+// recursionLimit is the nesting depth left at the start.
 const recursionLimit = 128
 
 // Parse parses one JSON document, with only whitespace after it.
@@ -574,7 +573,10 @@ var pow10 = func() [309]float64 {
 	return table
 }()
 
-// fromParts is serde_json's f64_from_parts without float_roundtrip.
+// fromParts scales significand by 10^exponent with one float64 multiply or
+// divide, so the result can be off from the correctly rounded value in the
+// last bit. Below 1e-308 it divides in steps of 1e308. Overflow is "number out
+// of range".
 func (p *parser) fromParts(positive bool, significand uint64, exponent int32) (float64, error) {
 	f := float64(significand)
 	for {
@@ -608,14 +610,13 @@ func (p *parser) fromParts(positive bool, significand uint64, exponent int32) (f
 	return -f, nil
 }
 
-// Fields describes a struct with derive(Deserialize) for CheckStruct: its
+// Fields describes a struct for CheckStruct: its
 // known keys, each with the Fields of a nested struct or nil for a value read
 // in full.
 type Fields map[string]Fields
 
-// CheckStruct returns the syntax error serde_json::from_slice reports when it
-// reads data into such a struct. The values of known keys are parsed in full;
-// serde_json skips the others without checking their UTF-8, escapes, numbers,
+// CheckStruct returns the syntax error of data read into such a struct. The
+// values of known keys are parsed in full; it skips the others without checking their UTF-8, escapes, numbers,
 // or depth. Type errors are left to the caller.
 func CheckStruct(data []byte, fields Fields) error {
 	p := &parser{data: data, remaining: recursionLimit}
@@ -694,7 +695,7 @@ func (p *parser) structValue(fields Fields) error {
 	}
 }
 
-// skip is serde_json's ignore_value.
+// skip skips a value without checking its UTF-8, escapes, numbers, or depth.
 func (p *parser) skip() error {
 	var stack []byte
 	for {

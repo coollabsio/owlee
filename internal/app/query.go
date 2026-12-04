@@ -10,8 +10,7 @@ import (
 	"github.com/coollabsio/owlee/internal/platform"
 )
 
-// Query is a request's query string as axum's Query<T> reads it: the decoded
-// pairs in order. Pairs split on `&` alone, so a `;` stays in its value, and a
+// Query is a request's query string: the decoded pairs in order. Pairs split on `&` alone, so a `;` stays in its value, and a
 // pair without `=` has an empty value. url.ParseQuery differs on both.
 type Query []queryPair
 
@@ -20,7 +19,7 @@ type queryPair struct{ key, value string }
 // QueryOf is the request's query string.
 func QueryOf(r *http.Request) Query { return ParseQuery(r.URL.RawQuery) }
 
-// ParseQuery decodes a raw query string as form_urlencoded::parse does: `+`
+// ParseQuery decodes a raw application/x-www-form-urlencoded string: `+`
 // is a space, a `%` without two hex digits stays as it is, and bytes that are
 // not UTF-8 become U+FFFD.
 func ParseQuery(raw string) Query {
@@ -64,8 +63,7 @@ func unhex(c byte) byte {
 	return c - 'A' + 10
 }
 
-// lossyUTF8 is String::from_utf8_lossy: each maximal invalid subpart becomes
-// one U+FFFD, where Go's conversions replace each invalid byte.
+// lossyUTF8 replaces each maximal invalid subpart of text with one U+FFFD, where Go's conversions replace each invalid byte.
 func lossyUTF8(text string) string {
 	if utf8.ValidString(text) {
 		return text
@@ -125,20 +123,20 @@ type QueryField struct {
 	parse func(value string) error
 }
 
-// StringField is a `#[serde(default)] String`: any value, empty when absent.
+// StringField takes any value, and is empty when absent.
 func StringField(name string, dst *string) QueryField {
 	return QueryField{name, func(value string) error { *dst = value; return nil }}
 }
 
-// OptionalString is an `Option<String>`: nil when absent, "" for `?name=`.
+// OptionalString is nil when absent and "" for `?name=`.
 func OptionalString(name string, dst **string) QueryField {
 	return QueryField{name, func(value string) error { *dst = &value; return nil }}
 }
 
-// IntField is an `Option<i64>`.
+// IntField is an optional int64, nil when absent, read by ParseInt.
 func IntField(name string, dst **int64) QueryField {
 	return QueryField{name, func(value string) error {
-		parsed, err := ParseRustInt(value)
+		parsed, err := ParseInt(value)
 		if err != nil {
 			return err
 		}
@@ -152,15 +150,15 @@ func FuncField(name string, parse func(value string) error) QueryField {
 	return QueryField{name, parse}
 }
 
-// UnknownVariant is serde's error for an enum value that names no variant.
+// UnknownVariant is the error for an enum value that names no variant.
 func UnknownVariant(value string, variants ...string) error {
 	return errors.New("unknown variant `" + value + "`, expected one of `" + strings.Join(variants, "`, `") + "`")
 }
 
-// Decode fills the fields as a derived Deserialize does, pair by pair in
-// query order: the first value that does not parse or the second value of a
-// field is 400, and keys the struct does not name are ignored. Each axum
-// Query<T> extractor of a handler is one Decode, in the extractors' order.
+// Decode fills the fields pair by pair in query order: the first value that
+// does not parse or the second value of a field is 400, and keys the struct
+// does not name are ignored. A handler that reads several query structs calls
+// Decode once for each, in order.
 func (q Query) Decode(fields ...QueryField) error {
 	seen := make([]bool, len(fields))
 	for _, pair := range q {
@@ -181,10 +179,11 @@ func (q Query) Decode(fields ...QueryField) error {
 	return nil
 }
 
-// ParseRustInt is `str::parse::<i64>` with the Display texts of Rust's
-// ParseIntError. Like Rust it reads digits left to right and stops at the
-// first problem, so "99999999999999999999x" is too large, not invalid.
-func ParseRustInt(text string) (int64, error) {
+// ParseInt parses a decimal int64 with an optional `+` or `-`. It reads
+// digits left to right and stops at the first problem, so
+// "99999999999999999999x" is too large, not invalid. The error texts are
+// fixed: empty string, invalid digit, too large, and too small.
+func ParseInt(text string) (int64, error) {
 	if text == "" {
 		return 0, errors.New("cannot parse integer from empty string")
 	}
@@ -241,7 +240,6 @@ func QueryProject(q Query) (ProjectFilter, error) {
 // Requested is the filter alone, without the token's limit: nil lists the
 // whole workspace. A malformed, unknown, or foreign id is 404. Errors uses
 // it, whose limit also names apps; every other list takes Resolve.
-// (ProjectFilter::requested)
 func (f ProjectFilter) Requested(ctx context.Context, db platform.Querier, workspaceID platform.ID) (*platform.ID, error) {
 	if f.project == nil {
 		return nil, nil
@@ -257,7 +255,7 @@ func (f ProjectFilter) Requested(ctx context.Context, db platform.Querier, works
 }
 
 // Resolve is the filter within the member's limit. A malformed, unknown,
-// foreign, or hidden id is 404. (ProjectFilter::resolve)
+// foreign, or hidden id is 404.
 func (f ProjectFilter) Resolve(ctx context.Context, db platform.Querier, member *Member) (Projects, error) {
 	requested, err := f.Requested(ctx, db, member.WorkspaceID)
 	if err != nil {

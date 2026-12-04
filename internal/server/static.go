@@ -14,7 +14,7 @@ type staticAssets struct {
 	files fs.FS
 }
 
-// The types the Rust server sent, by extension. Anything else is application/octet-stream.
+// The content types by extension. Anything else is application/octet-stream.
 var mimeTypes = map[string]string{
 	"html": "text/html", "htm": "text/html", "js": "text/javascript", "mjs": "application/javascript",
 	"css": "text/css", "svg": "image/svg+xml", "json": "application/json", "map": "text/plain",
@@ -30,8 +30,8 @@ func (s staticAssets) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	// The path as the client sent it, as axum's `Uri::path`: `/favicon%2Esvg`
-	// is no file. The embedded FS holds nothing outside the web app either way.
+	// The path as the client sent it, still escaped: `/favicon%2Esvg` is no
+	// file. The embedded FS holds nothing outside the web app either way.
 	name := strings.TrimLeft(r.URL.EscapedPath(), "/")
 	if strings.Contains(name, "..") {
 		w.WriteHeader(http.StatusNotFound)

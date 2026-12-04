@@ -47,8 +47,8 @@ func (r response) object(t *testing.T) map[string]any {
 	return object
 }
 
-// call sends a request as the Rust test helper did: the browser user agent,
-// and an Origin taken from a `url` in the body.
+// call sends a request with the browser user agent and an Origin taken from
+// a `url` in the body.
 func call(t *testing.T, env *apptest.Env, session *apptest.Session, method, path string, body any, headers ...string) response {
 	t.Helper()
 	var reader io.Reader

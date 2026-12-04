@@ -120,7 +120,6 @@ func (c *sourceContext) offsetToPosition(offset uint32) (position, bool) {
 	return position{}, false
 }
 
-// resolveName is NameResolver::resolve_name.
 func resolveName(ctx *sourceContext, sm *decodedMap, name *scopeName) string {
 	var b strings.Builder
 	for _, c := range name.components {
@@ -133,7 +132,6 @@ func resolveName(ctx *sourceContext, sm *decodedMap, name *scopeName) string {
 	return b.String()
 }
 
-// mapComponent is NameResolver::try_map_token.
 func mapComponent(ctx *sourceContext, sm *decodedMap, c nameComponent) (string, bool) {
 	if !c.hasRange {
 		return "", false
@@ -144,7 +142,6 @@ func mapComponent(ctx *sourceContext, sm *decodedMap, c nameComponent) (string, 
 	return nameAt(ctx, sm, c.end)
 }
 
-// nameAt is NameResolver::lookup_name_at.
 func nameAt(ctx *sourceContext, sm *decodedMap, offset uint32) (string, bool) {
 	p, ok := ctx.offsetToPosition(offset)
 	if !ok {
@@ -259,7 +256,6 @@ func newScopeIndex(scopes []indexScope) (*scopeIndex, error) {
 	return idx, nil
 }
 
-// result is ScopeIndex::resolve_name.
 func (idx *scopeIndex) result(name uint32) (ScopeKind, string) {
 	switch {
 	case name == globalScope:
@@ -272,7 +268,6 @@ func (idx *scopeIndex) result(name uint32) (ScopeKind, string) {
 	return ScopeUnknown, ""
 }
 
-// lookup is ScopeIndex::lookup.
 func (idx *scopeIndex) lookup(offset uint32) (ScopeKind, string) {
 	i, found := binarySearch(len(idx.ranges), func(i int) int { return cmpU32(idx.ranges[i].offset, offset) })
 	if !found && i > 0 {

@@ -44,12 +44,12 @@ func CheckWebhookURL(raw string) error {
 var ErrPrivateAddress = errors.New(PrivateRefused)
 
 // ParseURL reads raw as the URL standard does (https://url.spec.whatwg.org),
-// like browsers and the url crate of the Rust server: `127.1`, `0x7f.0.0.1`,
+// as browsers do: `127.1`, `0x7f.0.0.1`,
 // and `2130706433` are 127.0.0.1, `bücher.de` is `xn--bcher-kva.de`, `\` is
 // `/` in an http URL, a port may have leading zeros, and spaces and other
 // characters that a request line cannot carry are percent-encoded. net/url
-// reads all of these differently or not at all. The error is worded as the
-// url crate words it, such as `empty host`.
+// reads all of these differently or not at all. The error is a short text,
+// such as `empty host`.
 func ParseURL(raw string) (*weburl.Url, error) {
 	parsed, err := weburl.Parse(raw)
 	if err == nil {
@@ -85,8 +85,8 @@ var urlHost = idna.New(idna.MapForLookup(), idna.Transitional(false), idna.BidiR
 	idna.CheckHyphens(false), idna.StrictDomainName(false), idna.VerifyDNSLength(false))
 
 // punycodeValid is false for a host with an `xn--` label that is no valid
-// Punycode, such as `xn--` or `xn--a`. The url crate refuses those, and the
-// URL parser keeps them.
+// Punycode, such as `xn--` or `xn--a`. The URL parser keeps those, so
+// ParseURL refuses them here.
 func punycodeValid(parsed *weburl.Url) bool {
 	if !parsed.IsSpecialScheme() || parsed.IsIPv4() || parsed.IsIPv6() {
 		return true
@@ -104,8 +104,8 @@ func punycodeValid(parsed *weburl.Url) bool {
 
 // NewRequest is an outbound request to raw, read by [ParseURL]. Its path and
 // query go out exactly as the URL standard writes them, so `/%zz` stays
-// `/%zz` and `a=b c` goes out as `a=b%20c`. A URL that does not parse is the
-// error the Rust server's reqwest gave: `builder error: empty host`.
+// `/%zz` and `a=b c` goes out as `a=b%20c`. A URL that does not parse is an
+// error such as `builder error: empty host`.
 func NewRequest(ctx context.Context, method, raw string, body io.Reader) (*http.Request, error) {
 	parsed, err := ParseURL(raw)
 	if err != nil {
@@ -222,8 +222,8 @@ func (t userAgentTransport) RoundTrip(request *http.Request) (*http.Response, er
 }
 
 // dropCredentialsAcrossOrigins removes the credential headers from a redirected
-// request when any hop so far changed the scheme, the host, or the port, as
-// reqwest did. net/http alone keeps them for a subdomain and for another port,
+// request when any hop so far changed the scheme, the host, or the port.
+// net/http alone keeps them for a subdomain and for another port,
 // and it copies them from the first request again on every hop.
 func dropCredentialsAcrossOrigins(next *http.Request, via []*http.Request) {
 	previous := via[0].URL
@@ -254,9 +254,8 @@ func effectivePort(u *url.URL) string {
 
 func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 
-// NewHTTPClients builds the clients. None asks for compression: the Rust
-// server's reqwest had no gzip feature, so it sent no Accept-Encoding and a
-// monitor saw the body as the server sent it.
+// NewHTTPClients builds the clients. None asks for compression: they send no
+// Accept-Encoding, so a monitor sees the body as the server sent it.
 func NewHTTPClients() HTTPClients {
 	base := http.DefaultTransport.(*http.Transport).Clone()
 	base.DisableCompression = true

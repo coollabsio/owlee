@@ -8,13 +8,12 @@ import (
 	"strings"
 )
 
-// This file ports extract_scope_names of js-source-scopes 0.7.3 (lib.rs and
-// swc.rs): it parses the source with the port of swc_ecma_parser in
-// scopes_parse_parser.go and walks the tree as ScopeCollector does.
+// This file extracts the scope names of a minified source: it parses the
+// source with the parser in scopes_parse_parser.go and walks the tree with
+// scopeCollector.
 
 var errScopeParse = errors.New("javascript syntax error")
 
-// extractScopeNames is js_source_scopes::extract_scope_names.
 func extractScopeNames(src string) (scopes []scope, err error) {
 	if uint64(len(src)) > math.MaxUint32 {
 		return nil, errScopeParse
@@ -36,7 +35,7 @@ func extractScopeNames(src string) (scopes []scope, err error) {
 	}
 	c := &scopeCollector{}
 	c.visit(module)
-	// lib.rs: an empty name is no name.
+	// An empty name is no name.
 	for i := range c.scopes {
 		if c.scopes[i].name != nil && len(c.scopes[i].name.components) == 0 {
 			c.scopes[i].name = nil
@@ -252,7 +251,6 @@ func identComponent(id *node) nameComponent {
 	return nameComponent{text: id.sym, start: uint32(id.start), end: uint32(id.end), hasRange: true}
 }
 
-// nameFromIdentOrCtx is name_from_ident_or_ctx.
 func (c *scopeCollector) nameFromIdentOrCtx(ident *node) *scopeName {
 	name := c.inferNameFromCtx()
 	if ident != nil {
@@ -264,7 +262,6 @@ func (c *scopeCollector) nameFromIdentOrCtx(ident *node) *scopeName {
 	return name
 }
 
-// inferNameFromCtx is infer_name_from_ctx.
 func (c *scopeCollector) inferNameFromCtx() *scopeName {
 	name := &scopeName{}
 	kind := methodKindMethod
@@ -343,7 +340,6 @@ func (c *scopeCollector) inferNameFromCtx() *scopeName {
 	return finish()
 }
 
-// prefixGettersSetters is prefix_getters_setters.
 func prefixGettersSetters(kind methodKind, name *scopeName) *scopeName {
 	switch kind {
 	case methodKindGetter:
@@ -381,7 +377,6 @@ func inferNameFromExpr(e *node) *scopeName {
 	}
 }
 
-// pushComputedPropName is push_computed_prop_name.
 func pushComputedPropName(e *node, name *scopeName) {
 	switch e.kind {
 	case nLit:
@@ -395,7 +390,6 @@ func pushComputedPropName(e *node, name *scopeName) {
 	}
 }
 
-// litAsString is lit_as_string.
 func litAsString(l *litValue) string {
 	switch l.kind {
 	case litStr:
@@ -418,7 +412,6 @@ func keyComponent(k *propKey) nameComponent {
 	return nameComponent{text: k.sym, start: uint32(k.start), end: uint32(k.end), hasRange: true}
 }
 
-// propNameToComponent is prop_name_to_component.
 func propNameToComponent(k *propKey) nameComponent {
 	switch k.kind {
 	case pkIdent:
@@ -463,7 +456,7 @@ func debugWtf8(s string) string {
 }
 
 // displayF64 is the Display of f64: the shortest digits that read back as f,
-// never with an exponent. Where two such digits are as close to f, Rust takes
+// never with an exponent. Where two such digits are as close to f, this takes
 // the greater and strconv the even one, so the digits are rounded here.
 func displayF64(f float64) string {
 	switch {

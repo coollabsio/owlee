@@ -44,9 +44,8 @@ const (
 	argonVersion     = 0x13
 )
 
-// PasswordService hashes with Argon2id and prints the PHC string format that
-// the Rust `argon2` crate prints: `$argon2id$v=19$m=…,t=…,p=…$salt$hash`,
-// base64 without padding.
+// PasswordService hashes with Argon2id and prints the PHC string format,
+// `$argon2id$v=19$m=…,t=…,p=…$salt$hash`, base64 without padding.
 type PasswordService struct {
 	memoryKiB uint32
 	time      uint32
@@ -214,16 +213,16 @@ func HashToken(token string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// NormalizeEmail trims Unicode white space and lowercases like Rust's
-// str::to_lowercase, so the stored normalized_email matches the Rust server.
+// NormalizeEmail trims Unicode white space and lowercases with
+// unicodeLowercase, which gives the stored normalized_email.
 func NormalizeEmail(email string) string {
-	return RustLowercase(strings.TrimSpace(email))
+	return unicodeLowercase(strings.TrimSpace(email))
 }
 
-// RustLowercase is Rust's str::to_lowercase: the simple lowercase mapping,
-// plus the two SpecialCasing rules it applies. U+0130 becomes "i\u0307", and
+// unicodeLowercase is the simple lowercase mapping plus two SpecialCasing
+// rules. U+0130 becomes "i\u0307", and
 // U+03A3 becomes final sigma at the end of a word (Final_Sigma), else σ.
-func RustLowercase(text string) string {
+func unicodeLowercase(text string) string {
 	var out strings.Builder
 	out.Grow(len(text))
 	for i, r := range text {

@@ -9,8 +9,8 @@ import (
 	"github.com/coollabsio/owlee/internal/errortrack"
 )
 
-// The keyed hashes the Rust server stores for these two identities under the
-// development app key. A change here would orphan the rows of a live database.
+// The keyed hashes stored for these two identities under the development
+// app key. A change here would orphan the rows of a live database.
 const (
 	adaKey = "957c08a814973a92f58c6fde7b473f56"
 	ipKey  = "3175967edba216098b979bd5862a67fb"

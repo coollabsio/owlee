@@ -5,11 +5,10 @@ import (
 	"strings"
 )
 
-// FormatF64 prints a finite f64 as serde_json 1.0.154 does (the zmij crate),
-// both for serialization and for Number::to_string: the shortest round-trip
-// digits, `1.0` rather than `1`, and an exponent with its sign, such as
+// FormatF64 prints a finite f64 in the JSON form Owlee stores and serves:
+// the shortest round-trip digits, `1.0` rather than `1`, and an exponent with its sign, such as
 // `1e+16` or `1.5e-7`, only outside 1e-5..1e16. The caller handles NaN and
-// infinities, which serde_json prints as null.
+// infinities, which print as null.
 func FormatF64(value float64) string {
 	sign := ""
 	if value < 0 || (value == 0 && 1/value < 0) {

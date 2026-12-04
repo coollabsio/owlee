@@ -194,8 +194,8 @@ func listAudit(a *app.App) app.Handler {
 		if err != nil {
 			return err
 		}
-		// Rust's query extractor rejects a bad limit before the checks below,
-		// and reads the cursor after them.
+		// A bad limit is rejected before the checks below, and the cursor is
+		// read after them.
 		params, err := app.QueryPage(app.QueryOf(r))
 		if err != nil {
 			return err

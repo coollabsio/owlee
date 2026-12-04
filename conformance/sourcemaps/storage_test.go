@@ -9,9 +9,7 @@ import (
 	"github.com/coollabsio/owlee/conformance/harness/fakes3"
 )
 
-// Ports source_maps_move_to_the_bucket_and_back. The Rust test calls the
-// mover and the sweep directly; here the storage routes start the mover and a
-// restart starts the sweep.
+// The storage routes start the mover, and a restart starts the sweep.
 func TestSourceMapsMoveToTheBucketAndBack(t *testing.T) {
 	t.Parallel()
 	const urlA = "https://shop.example/assets/index-DG_4suBc.js"

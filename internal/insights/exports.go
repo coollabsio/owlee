@@ -13,7 +13,7 @@ func HostOf(value string) (string, bool) {
 	return hostOf(value)
 }
 
-// IsBot matches the user agent against the isbot crate's default patterns. (browser::is_bot)
+// IsBot matches the user agent against isbot's default patterns.
 func IsBot(userAgent string) bool {
 	return isBot(userAgent)
 }

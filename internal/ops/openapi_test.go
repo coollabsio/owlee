@@ -57,8 +57,8 @@ func TestOpenAPIDocumentIsPublicAndNamesThisInstance(t *testing.T) {
 	}
 }
 
-// lastDeletes run after the other deletes, in this order, as in
-// tests/it/openapi.rs: deleting the workspace ends every token.
+// lastDeletes run after the other deletes, in this order: deleting the
+// workspace ends every token.
 var lastDeletes = []string{"delete_link_host", "delete_site", "delete_privacy_errors", "delete_error_app", "delete_workspace"}
 
 var pathParameter = regexp.MustCompile(`\{([a-z_]+)\}`)
@@ -89,8 +89,7 @@ func scopeRequest(t *testing.T, operation documentedOperation) (uri, body string
 	return uri, body
 }
 
-// TestEachOperationNeedsItsDocumentedScope ports tests/it/openapi.rs
-// each_operation_needs_its_documented_scope: a token without the
+// TestEachOperationNeedsItsDocumentedScope checks that a token without the
 // x-required-scope gets 403 missing_scope, and a token with only that scope
 // gets past the scope check.
 func TestEachOperationNeedsItsDocumentedScope(t *testing.T) {

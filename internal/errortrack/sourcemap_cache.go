@@ -23,7 +23,7 @@ import (
 
 // Resolves JavaScript frames at ingest with the app's uploaded source maps.
 // Built caches stay in memory, keyed by app and debug ID, bounded by
-// OWLEE_SOURCEMAP_CACHE_MB. (sourcemap_cache.rs)
+// OWLEE_SOURCEMAP_CACHE_MB.
 
 const dayMillis = 86_400_000
 

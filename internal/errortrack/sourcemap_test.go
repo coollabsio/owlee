@@ -14,9 +14,6 @@ import (
 	"github.com/coollabsio/owlee/internal/errortrack/sourcemap"
 )
 
-// Ports of the tests in crates/errors/src/artifact_bundle.rs and
-// sourcemap_resolve.rs, and the source map test of event.rs.
-
 const testMap = `{"version":3,"sources":["a.ts"],"names":[],"mappings":"AAAA"}`
 
 func fixture(t *testing.T, name string) []byte {
@@ -67,7 +64,7 @@ func parseTestBundle(data []byte) (*parsedBundle, error) {
 	return parseBundle(data, limitsForBundle(len(data)))
 }
 
-// sameJSON compares two values as serde_json Values print.
+// sameJSON compares two values by their compact JSON with sorted keys.
 func sameJSON(t *testing.T, got any, want string) {
 	t.Helper()
 	if printed, expected := marshalValue(got), marshalValue(mustValue(t, want)); printed != expected {

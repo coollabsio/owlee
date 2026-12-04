@@ -1,6 +1,5 @@
-// Code generated from the answers of a Rust program that deserializes each
-// body as axum's Json extractor does (serde_json 1.0.154 and
-// serde_path_to_error), into the Rust twins of serdeTestTypes. DO NOT EDIT.
+// serdeCases pins the status and text checkSerde answers for each body, read
+// into the type serdeTestTypes names.
 
 package app
 

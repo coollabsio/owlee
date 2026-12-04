@@ -11,8 +11,8 @@ import (
 	"github.com/coollabsio/owlee/openapi"
 )
 
-// openAPIDocument is v1.json with `servers` naming this instance. Rust parses
-// it into a serde_json Value, so it prints compact with sorted keys.
+// openAPIDocument is v1.json with `servers` naming this instance. It is
+// decoded and printed again, so it is compact with sorted keys.
 type openAPIDocument struct {
 	once sync.Once
 	body json.RawMessage
@@ -51,7 +51,7 @@ func serveOpenAPI(a *app.App) app.Handler {
 	}
 }
 
-// marshalPretty prints like serde_json::to_string_pretty of a Value.
+// marshalPretty prints value with sorted keys, indented by two spaces.
 func marshalPretty(value any) string {
 	compact, err := app.MarshalJSON(value)
 	if err != nil {

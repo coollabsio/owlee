@@ -86,9 +86,7 @@ func (r *bucketRig) sweep() {
 	r.waitFor("the sweep", func() bool { return listed() > before })
 }
 
-// Ports segments_move_to_the_bucket_and_back. The Rust test calls the mover
-// and the sweep directly; here the storage routes start the mover and a
-// restart starts the sweep.
+// The storage routes start the mover, and a restart starts the sweep.
 func TestSegmentsMoveToTheBucketAndBack(t *testing.T) {
 	t.Parallel()
 	base := newRig(t)

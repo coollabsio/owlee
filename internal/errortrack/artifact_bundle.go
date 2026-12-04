@@ -19,7 +19,6 @@ import (
 // Sentry artifact bundles: a ZIP with a `manifest.json` that names each file's
 // type, URL, and headers. Only the source maps and their minified sources are
 // kept, paired by the `debug-id` header. Nothing is written to disk.
-// (artifact_bundle.rs)
 
 // bundleLimits: sizes are counted while bytes are read, never taken from ZIP headers.
 type bundleLimits struct {
@@ -66,8 +65,7 @@ type manifestFile struct {
 	headers map[string]string
 }
 
-// debugID is the first `debug-id` header in name order, as the Rust BTreeMap
-// finds it. A value that is not a UUID is no debug ID.
+// debugID is the first `debug-id` header in sorted name order. A value that is not a UUID is no debug ID.
 func (f manifestFile) debugID() (uuid.UUID, bool) {
 	names := make([]string, 0, len(f.headers))
 	for name := range f.headers {
@@ -217,8 +215,8 @@ func parseBundle(data []byte, limits bundleLimits) (*parsedBundle, error) {
 	return parsed, nil
 }
 
-// parseManifest reads `{"files": {path: {"type", "url", "headers"}}}` as the
-// Rust serde struct does: `type` and `url` are required strings, `headers` is
+// parseManifest reads `{"files": {path: {"type", "url", "headers"}}}`
+// strictly: `type` and `url` are required strings, `headers` is
 // an optional map of strings. A `type` other than the two kept is skipped.
 func parseManifest(raw []byte) (map[string]manifestFile, error) {
 	var wire struct {

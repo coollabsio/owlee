@@ -125,7 +125,7 @@ func storedEvents(t *testing.T, s *harness.Server, id string) int {
 
 func usedToday(t *testing.T, s *harness.Server, id string) int {
 	t.Helper()
-	// hook: sql the daily usage counter is read straight from ingest_usage, as in Rust
+	// hook: sql the daily usage counter is read straight from ingest_usage
 	return count(t, s, "SELECT CAST(COALESCE(SUM(count), 0) AS BIGINT) FROM ingest_usage WHERE kind = 'error' AND subject_id = $1", id)
 }
 

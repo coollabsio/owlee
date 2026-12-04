@@ -167,7 +167,7 @@ func completeSetup(ctx context.Context, db *platform.Database, owner newOwner, n
 	idle := platform.FromMillis(timestamp + 30*dayMillis)
 	absolute := platform.FromMillis(timestamp + 90*dayMillis)
 	// Inserted directly, not with app.InsertSession: setup leaves the root's
-	// last_active_at unset, as the Rust server does.
+	// last_active_at unset.
 	if _, err := tx.ExecContext(ctx,
 		"INSERT INTO sessions (id, token_hash, user_id, created_at, last_activity_at, idle_expires_at, absolute_expires_at) "+
 			"VALUES ($1, $2, $3, $4, $4, $5, $6)",

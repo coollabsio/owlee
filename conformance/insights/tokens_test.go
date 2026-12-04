@@ -6,7 +6,7 @@ import (
 	"github.com/coollabsio/owlee/conformance/harness"
 )
 
-// Ports the API token cases of apps/server/tests/it/insights.rs.
+// API token cases of the insights routes.
 
 func token(c *harness.Client, scopes []string, resources any) *harness.Client {
 	secret := c.Post("/api/api-tokens", map[string]any{"name": "CI", "scopes": scopes, "expires_in_days": nil, "resources": resources}).

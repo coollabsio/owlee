@@ -923,7 +923,7 @@ func TestServicesAndPercentiles(t *testing.T) {
 		equal(t, get(items, 1, "service"), "billing")
 		equal(t, get(items, 1, "requests"), 1.0)
 		if !strings.Contains(string(list.body), `"requests":1,"errors":0,"errorRate":0.0,"p50Ms":7.5,"p95Ms":9.75,"p99Ms":9.95}`) {
-			t.Fatalf("floats are not printed as serde prints them: %s", list.body)
+			t.Fatalf("floats are not printed as FormatF64 prints them: %s", list.body)
 		}
 
 		to := nowMs() + 60_000

@@ -26,7 +26,7 @@ type PruneStats struct {
 }
 
 // PruneExpired applies every retention setting. The status scheduler calls it
-// hourly through app.Hooks.PruneExpired. (retention::prune_expired)
+// hourly through app.Hooks.PruneExpired.
 func PruneExpired(ctx context.Context, a *app.App) (PruneStats, error) {
 	now := time.Now().UTC()
 	ingest := &a.Config.Ingest
@@ -87,7 +87,6 @@ func pruneAuth(ctx context.Context, db *platform.Database, nowMs int64) error {
 
 // PruneBefore deletes error events and orphaned issues older than errorBefore
 // (RFC 3339 text) and raw analytics rows older than analyticsBeforeUnix.
-// (retention::prune_before)
 func PruneBefore(ctx context.Context, db *platform.Database, errorBefore string, analyticsBeforeUnix int64) (PruneStats, error) {
 	var stats PruneStats
 	var err error

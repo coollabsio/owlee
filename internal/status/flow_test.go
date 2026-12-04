@@ -47,7 +47,7 @@ func decode(text string) any {
 }
 
 // at walks string keys and int indexes, -1 being the last element. A missing
-// step gives nil, as serde_json's Index gives Null.
+// step gives nil.
 func at(value any, path ...any) any {
 	for _, step := range path {
 		switch key := step.(type) {

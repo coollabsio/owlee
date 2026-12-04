@@ -685,7 +685,7 @@ func TestPrivacyRequestsFindReplays(t *testing.T) {
 		equal(t, text(found[0], "appName"), "Shop")
 		same(t, at(found[0], "segments"), `["/api/error-apps/`+target.id+`/replays/`+id+`/segments/0"]`)
 		same(t, at(found[0], "urls"), `["https://shop.example/cart?token=[Filtered]"]`)
-		// The Rust server prints this body from one JSON value, so its keys are sorted.
+		// Every object in this body prints with sorted keys.
 		if !strings.HasPrefix(export.body, `{"events":[],"replays":[{"appId":"`+target.id+`","appName":"Shop","browser":"Firefox","bytes":`) {
 			t.Fatalf("keys are not sorted: %s", export.body)
 		}

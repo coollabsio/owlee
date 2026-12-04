@@ -7,9 +7,8 @@ import (
 	"strconv"
 )
 
-// The stored attribute, event, and link JSON is byte for byte what serde_json
-// wrote: object keys sorted, floats in serde_json's form ("1.0", "1e+16"),
-// and only `"`, `\`, and control characters escaped. A value is nil, bool,
+// The stored attribute, event, and link JSON has one fixed form: object keys
+// sorted, floats as platform.FormatF64 prints them ("1.0", "1e+16"), and only `"`, `\`, and control characters escaped. A value is nil, bool,
 // string, int64, float64, []any, or map[string]any.
 func appendJSON(out []byte, value any) []byte {
 	switch v := value.(type) {
@@ -85,7 +84,8 @@ func appendJSONString(out []byte, text string) []byte {
 	return append(out, '"')
 }
 
-// formatFloat prints a float as serde_json does; NaN and infinities are null.
+// formatFloat prints a float with platform.FormatF64; NaN and infinities are
+// null.
 func formatFloat(value float64) string {
 	if math.IsNaN(value) || math.IsInf(value, 0) {
 		return "null"
@@ -93,12 +93,12 @@ func formatFloat(value float64) string {
 	return platform.FormatF64(value)
 }
 
-// jsonFloat is an f64 field of an API response, printed as serde_json prints it.
+// jsonFloat is an f64 field of an API response, printed by formatFloat.
 type jsonFloat float64
 
 func (f jsonFloat) MarshalJSON() ([]byte, error) { return []byte(formatFloat(float64(f))), nil }
 
-// storedJSON is a JSON text column as serde_json re-reads it: the value, or null when it does not parse.
+// storedJSON is a JSON text column as the API serves it: the value, or null when it does not parse.
 type storedJSON string
 
 func (s storedJSON) MarshalJSON() ([]byte, error) {

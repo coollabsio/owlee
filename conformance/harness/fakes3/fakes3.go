@@ -1,8 +1,7 @@
 // Package fakes3 is an in-memory S3 server for conformance tests: path-style
 // URLs and only the requests Owlee sends. It checks that requests are signed
-// with access key `key`, not the signature itself. It ports
-// apps/server/tests/it/fake_s3.rs, plus Age, Plant, and ListCalls, which
-// stand in for the direct calls the Rust tests make.
+// with access key `key`, not the signature itself. Age, Plant, and ListCalls
+// let tests reach the stored objects and the list requests directly.
 package fakes3
 
 import (

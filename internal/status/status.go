@@ -1,6 +1,5 @@
 // Package status owns monitors, the checker and its scheduler, agents,
 // incidents, maintenances, status pages, banners, and notification channels.
-// See ../README.md for the Rust modules it ports.
 package status
 
 import (
@@ -87,7 +86,7 @@ func newScheduler(started platform.TimestampMillis) *scheduler {
 }
 
 // Start runs the scheduler loop until ctx ends. `serve` calls it once, in its
-// own goroutine. (scheduler::spawn)
+// own goroutine.
 func Start(ctx context.Context, a *app.App) {
 	state := newScheduler(platform.Now())
 	for {

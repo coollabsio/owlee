@@ -56,11 +56,11 @@ type node struct {
 	methods map[string]*route
 	first   *route
 	// The Allow header of a 405: methods in registration order, HEAD after
-	// GET, each once, as axum's MethodRouter builds it.
+	// GET, each once.
 	allow []string
 }
 
-// Routes is the route table. Paths match as in the Rust server: a literal
+// Routes is the route table. Paths match by these rules: a literal
 // segment wins over `{name}`, which wins over `{name...}`; a trailing slash is
 // a different path; a known path with another method is 405 with Allow.
 // GET routes also answer HEAD.
@@ -219,7 +219,7 @@ func (rs *Routes) Serve(w http.ResponseWriter, r *http.Request) bool {
 	if matched != nil {
 		handler = matched.handler
 	} else {
-		// Also on a response the group guard writes, as the Rust server sent it.
+		// Also on a response the group guard writes.
 		w.Header().Set("Allow", allow)
 	}
 	for _, value := range values {
@@ -240,8 +240,8 @@ func (rs *Routes) Serve(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
-// ServeProduct is Serve for the product routes alone, the router MCP calls
-// (api_tokens::product_routes). Any other route reports no match.
+// ServeProduct is Serve for the product routes alone, the router MCP calls.
+// Any other route reports no match.
 func (rs *Routes) ServeProduct(w http.ResponseWriter, r *http.Request) bool {
 	if matched, _, _, _ := rs.lookup(r); matched == nil || matched.group != groupProduct {
 		return false

@@ -115,8 +115,8 @@ func clipTags(raw map[string]any) {
 	switch tags := raw["tags"].(type) {
 	case map[string]any:
 		dropKeysPast(tags, maxTags)
-		// Clipped in key order, so of two keys that clip to the same text the
-		// later one wins, as in the BTreeMap of the Rust server.
+		// Clipped in sorted key order, so of two keys that clip to the same
+		// text the later one wins.
 		for _, key := range sortedKeys(tags) {
 			value := tags[key]
 			delete(tags, key)

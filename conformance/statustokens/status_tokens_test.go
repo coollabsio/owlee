@@ -1,5 +1,4 @@
-// Package statustokens ports apps/server/tests/it/status_tokens.rs: personal
-// API tokens on the status, agent, and notification routes. The resource
+// Package statustokens checks personal API tokens on the status, agent, and notification routes. The resource
 // limit, the role, monitor URL secrets, and that every route taking an id is
 // 404 for another workspace's record and for one in a hidden project.
 package statustokens

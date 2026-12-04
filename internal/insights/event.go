@@ -78,15 +78,15 @@ var errPayload = errors.New("event JSON is invalid")
 
 var payloadFields = []string{"site", "type", "url", "referrer", "title", "hostname", "screen", "language", "vitals", "data"}
 
-// payloadShape is EventPayload for serdejson.CheckStruct: serde_json skips
-// the values of unknown keys without checking their UTF-8, escapes or depth.
+// payloadShape is EventPayload for serdejson.CheckStruct. The values of
+// unknown keys are skipped without checking their UTF-8, escapes or depth.
 var payloadShape = serdejson.Fields{
 	"site": nil, "type": nil, "url": nil, "referrer": nil, "title": nil, "hostname": nil, "screen": nil,
 	"language": nil, "data": nil,
 	"vitals": {"lcp": nil, "inp": nil, "cls": nil, "fcp": nil, "ttfb": nil},
 }
 
-// parsePayload reads the body as serde reads EventPayload: keys match
+// parsePayload reads the body strictly: keys match
 // exactly, `site` and `type` are required strings, the rest may be missing or
 // null, a known key given twice is an error, and unknown keys are ignored.
 func parsePayload(body []byte) (eventPayload, error) {

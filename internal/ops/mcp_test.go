@@ -192,7 +192,7 @@ func TestMCPProtocol(t *testing.T) {
 				`{"error":{"code":-32700,"message":"The body is not JSON."},"id":null,"jsonrpc":"2.0"}`},
 			{"null id is a request", `{"jsonrpc":"2.0","id":null,"method":"ping"}`, 200,
 				`{"id":null,"jsonrpc":"2.0","result":{}}`},
-			// The id prints as serde_json prints the number it parsed.
+			// The id prints as the shortest f64 of the number it parsed.
 			{"float id", `{"jsonrpc":"2.0","id":1.50,"method":"ping"}`, 200, `{"id":1.5,"jsonrpc":"2.0","result":{}}`},
 			{"exponent id", `{"jsonrpc":"2.0","id":1e20,"method":"ping"}`, 200, `{"id":1e+20,"jsonrpc":"2.0","result":{}}`},
 			{"negative zero id", `{"jsonrpc":"2.0","id":-0,"method":"ping"}`, 200, `{"id":-0.0,"jsonrpc":"2.0","result":{}}`},
@@ -220,7 +220,7 @@ func TestMCPToolsFollowTokenScopes(t *testing.T) {
 			"list_error_apps list_issue_events list_issues list_replays list_sourcemap_bundles]" {
 			t.Fatalf("read tools: %s", names)
 		}
-		// The listings are the Rust server's, byte for byte.
+		// The listings are fixed byte for byte.
 		if apps := canonicalValue(t, listedTool(t, got, "list_error_apps")); apps != `{"annotations":{"destructiveHint":false,"idempotentHint":true,`+
 			`"openWorldHint":false,"readOnlyHint":true,"title":"List error apps"},"description":"List error apps. The error tracking apps in the workspace `+
 			`that the token can see, with issue and event counts.","inputSchema":{"additionalProperties":false,"properties":{"project":`+
@@ -255,8 +255,6 @@ func TestMCPToolsFollowTokenScopes(t *testing.T) {
 	})
 }
 
-// TestMCPToolsAreDocumentedOperations ports tests/it/openapi.rs
-// mcp_tools_are_documented_operations.
 func TestMCPToolsAreDocumentedOperations(t *testing.T) {
 	env := apptest.New(t)
 	editor := env.EditorSession(t)
@@ -417,7 +415,7 @@ func TestMCPCallsTheErrorsAPI(t *testing.T) {
 }
 
 // seedIssue creates an error app through the API and stores one event in it
-// through Sentry ingest, as tests/api_tokens.rs does.
+// through Sentry ingest.
 func seedIssue(t *testing.T, env *apptest.Env, session apptest.Session) (appID, issueID, shortID string) {
 	t.Helper()
 	status, body, _ := env.Do(t, &session, "POST", "/api/error-apps",

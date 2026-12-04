@@ -162,7 +162,7 @@ func TestKeysRoundTripAndForeignKeysAreIgnored(t *testing.T) {
 
 // fakeS3 is an in-memory S3 server with path-style URLs and only the requests
 // Owlee sends. It checks that requests are signed with access key `key`, not
-// the signature itself. (tests/it/fake_s3.rs)
+// the signature itself.
 type fakeS3 struct {
 	mu       sync.Mutex
 	objects  map[string][]byte

@@ -6,7 +6,6 @@ import (
 	"testing"
 )
 
-// The messages are those serde_json 1.0.154 prints for the same input.
 func TestParseErrors(t *testing.T) {
 	for _, tc := range []struct{ input, want string }{
 		{``, "EOF while parsing a value at line 1 column 0"},
@@ -88,7 +87,7 @@ func TestCheckStruct(t *testing.T) {
 		ok    bool
 	}{
 		{`{"site":"a"}`, true},
-		// serde_json skips unknown keys without checking UTF-8, surrogates, numbers, or depth.
+		// CheckStruct skips unknown keys without checking UTF-8, surrogates, numbers, or depth.
 		{`{"site":"a","x":"\ud800","y":1e999,"z":` + deep + "}", true},
 		{"{\"x\":\"\xff\"}", true},
 		{`{"vitals":{"lcp":1,"x":` + deep + `}}`, true},

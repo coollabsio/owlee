@@ -15,7 +15,7 @@ import (
 	"github.com/coollabsio/owlee/internal/platform"
 )
 
-// wsCall sends a request without an Origin header, as the Rust tests do.
+// wsCall sends a request without an Origin header.
 // cookie "" and workspace zero send neither.
 func wsCall(t *testing.T, env *apptest.Env, method, path string, body any, cookie string, workspace platform.ID) (int, any, string) {
 	t.Helper()
@@ -583,7 +583,7 @@ func wsNewToken(t *testing.T, env *apptest.Env, session apptest.Session, scopes 
 	return wsField(t, created, "token").(string)
 }
 
-// wsWithToken sends a request with only the bearer token, as the Rust with_token does.
+// wsWithToken sends a request with only the bearer token.
 func wsWithToken(t *testing.T, env *apptest.Env, token, method, path string, body any) (int, any) {
 	t.Helper()
 	text := ""

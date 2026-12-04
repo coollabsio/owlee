@@ -7,8 +7,7 @@ import (
 	"sync"
 )
 
-// The default patterns of the isbot 0.1.3 crate (MIT, Bryan Morgan), which
-// the Rust server matched user agents with.
+// The default bot patterns of isbot 0.1.3 (MIT, Bryan Morgan).
 //
 //go:embed bot_patterns.txt
 var botPatterns string
@@ -28,7 +27,7 @@ func isBot(userAgent string) bool {
 	return botRegexp().MatchString(asciiLower(userAgent))
 }
 
-// asciiLower lowercases A-Z only, as Rust's to_ascii_lowercase.
+// asciiLower lowercases A-Z only and leaves every other byte as it is.
 func asciiLower(value string) string {
 	return strings.Map(func(r rune) rune {
 		if r >= 'A' && r <= 'Z' {

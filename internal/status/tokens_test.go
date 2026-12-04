@@ -1,7 +1,7 @@
 package status_test
 
 // Personal API tokens on the status, agent, and notification routes: the
-// resource limit, the role, and monitor URL secrets. (tests/it/status_tokens.rs)
+// resource limit, the role, and monitor URL secrets.
 
 import (
 	"bytes"

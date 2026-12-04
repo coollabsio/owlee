@@ -12,8 +12,8 @@ import (
 	"unicode/utf8"
 )
 
-// serdeFloat prints an f64 as serde_json does (the zmij crate): the shortest
-// round-trip digits, `1.0` rather than `1`, and an exponent with its sign,
+// serdeFloat prints an f64 with platform.FormatF64: the shortest round-trip
+// digits, `1.0` rather than `1`, and an exponent with its sign,
 // such as `1e+16` or `1.5e-7`, only outside 1e-5..1e16.
 type serdeFloat float64
 
@@ -22,16 +22,15 @@ func (f serdeFloat) MarshalJSON() ([]byte, error) {
 }
 
 // A decoded JSON value is nil, bool, json.Number, string, []any, or
-// map[string]any, as a serde_json::Value: app.MarshalJSON prints its object
-// keys sorted, and each number holds the text serde_json prints for it.
+// map[string]any. app.MarshalJSON prints its object keys sorted, and each
+// number holds its canonical text (see serdeNumbers).
 
 var errNotJSON = errors.New("not valid JSON")
 
-// serde_json refuses input nested this deep.
+// Input nested this deep is not JSON.
 const maxJSONDepth = 128
 
-// decodeValue parses one JSON document as serde_json::from_slice::<Value>
-// does: valid UTF-8, nothing after the value, and a bounded depth.
+// decodeValue parses one JSON document: valid UTF-8, nothing after the value, and a bounded depth.
 func decodeValue(data []byte) (any, error) {
 	if !utf8.Valid(data) || tooDeep(data) {
 		return nil, errNotJSON
@@ -74,8 +73,8 @@ func tooDeep(data []byte) bool {
 	return false
 }
 
-// serdeNumbers rewrites every number of value to the text serde_json prints:
-// an integer that fits u64 or i64 as it is, anything else, `-0` included, as
+// serdeNumbers rewrites every number of value to its canonical text: an
+// integer that fits u64 or i64 as it is, anything else, `-0` included, as
 // the shortest f64.
 func serdeNumbers(value any) (any, error) {
 	switch value := value.(type) {
@@ -115,11 +114,10 @@ func serdeNumbers(value any) (any, error) {
 	return value, nil
 }
 
-// parseF64 reads a valid JSON number literal as the owlee binary's
-// serde_json does. Nothing in its build enables the float_roundtrip feature,
-// so it scales the first 19 or 20 digits by a power of ten, which can land
-// one step away from the nearest f64 that strconv.ParseFloat finds. It fails
-// where serde_json reports a number out of range.
+// parseF64 reads a valid JSON number literal by scaling its first 19 or 20
+// digits by a power of ten from pow10. That can land one step away from the
+// nearest f64 that strconv.ParseFloat finds. TestNumbersParseLikeTheEchoedIDs
+// pins that rounding. It fails when the number is out of range.
 func parseF64(literal string) (float64, bool) {
 	positive := !strings.HasPrefix(literal, "-")
 	text := strings.TrimPrefix(literal, "-")
@@ -230,7 +228,7 @@ func abs(n int) int {
 	return n
 }
 
-// pow10 holds the literals 1e0 through 1e308 of serde_json's POW10 table.
+// pow10 holds the literals 1e0 through 1e308.
 var pow10 = func() [309]float64 {
 	var table [309]float64
 	for power := range table {
@@ -239,14 +237,14 @@ var pow10 = func() [309]float64 {
 	return table
 }()
 
-// field is serde_json's `value[key]`: nil for a missing key and for a value
-// that is not an object.
+// field is value[key]: nil for a missing key and for a value that is not an
+// object.
 func field(value any, key string) any {
 	object, _ := value.(map[string]any)
 	return object[key]
 }
 
-// lookup is Value::get: false for a missing key and for a value that is not
+// lookup reports false for a missing key and for a value that is not
 // an object. A present null is (nil, true).
 func lookup(value any, key string) (any, bool) {
 	object, _ := value.(map[string]any)

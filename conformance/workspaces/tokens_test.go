@@ -7,7 +7,7 @@ import (
 	"github.com/coollabsio/owlee/conformance/harness"
 )
 
-// The new token cases of apps/server/tests/it/workspaces.rs.
+// API token cases of the workspace routes.
 
 func newToken(c *harness.Client, scopes []string, resources any) *harness.Client {
 	created := c.Post("/api/api-tokens", map[string]any{

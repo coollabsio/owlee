@@ -38,14 +38,13 @@ func TxtMatches(records []string, token string) bool {
 
 // Covers reports whether a verified domain covers host: itself and every
 // subdomain. Only the zone owner can write `_owlee-verify.<domain>`, and that
-// owner controls the subdomains. (verify::covers)
+// owner controls the subdomains.
 func Covers(domain, host string) bool {
 	prefix, ok := strings.CutSuffix(host, domain)
 	return host == domain || ok && strings.HasSuffix(prefix, ".")
 }
 
 // Covered reports whether a verified domain in the workspace covers host.
-// (verify::covered)
 func Covered(ctx context.Context, db platform.Querier, workspaceID, host string) (bool, error) {
 	domains, err := domainNames(ctx, db, "SELECT domain FROM domains WHERE workspace_id = $1 AND verified = 1", workspaceID)
 	return coversAny(domains, host), err
@@ -53,7 +52,6 @@ func Covered(ctx context.Context, db platform.Querier, workspaceID, host string)
 
 // EnsureDomain adds host to the workspace's domains, unverified, unless a
 // domain there already covers it. It runs when a site or link host is saved.
-// (verify::ensure_domain)
 func EnsureDomain(ctx context.Context, db platform.Querier, workspaceID, host string) error {
 	domains, err := domainNames(ctx, db, "SELECT domain FROM domains WHERE workspace_id = $1", workspaceID)
 	if err != nil || coversAny(domains, host) {
@@ -95,7 +93,6 @@ func domainNames(ctx context.Context, db platform.Querier, query, workspaceID st
 // Verify looks up the TXT record of the domain with id and sets or clears its
 // verified flag. It reports whether the token matched. 404 when no domain has
 // the id (the caller checks the workspace first), 400 when the lookup fails.
-// (verify::verify)
 func Verify(ctx context.Context, a *app.App, id string) (bool, error) {
 	var domain, token string
 	err := a.DB.QueryRowContext(ctx, "SELECT domain, verify_token FROM domains WHERE id = $1", id).Scan(&domain, &token)
@@ -128,7 +125,6 @@ func clearVerified(ctx context.Context, a *app.App, id string) error {
 // RecheckVerified clears the verified flag of every verified domain whose TXT
 // record is gone. A lookup error leaves the flag. It returns how many it
 // cleared. The status scheduler calls it every OWLEE_DOMAIN_RECHECK_SECS.
-// (verify::recheck_verified)
 func RecheckVerified(ctx context.Context, a *app.App) (int, error) {
 	type row struct{ id, domain, token string }
 	var rows []row

@@ -873,8 +873,8 @@ func (h *handlers) exportUserEvents(w http.ResponseWriter, r *http.Request) erro
 	if err != nil {
 		return err
 	}
-	// The Rust server builds this body as one JSON value, so every object in
-	// it prints with sorted keys.
+	// The events and replays go through toValue, so every object in the body
+	// prints with sorted keys.
 	app.WriteJSON(w, http.StatusOK, map[string]any{"user": user, "events": toValue(events), "replays": toValue(replays)})
 	return nil
 }

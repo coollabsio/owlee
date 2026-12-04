@@ -53,7 +53,7 @@ func (r *recorder) next(t *testing.T) captured {
 	}
 }
 
-// healthServer answers "ok" on /health, like the Rust tests' local_health.
+// healthServer answers "ok" on /health.
 func healthServer(t *testing.T) string {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {

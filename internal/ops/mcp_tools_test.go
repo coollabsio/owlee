@@ -206,7 +206,7 @@ func TestToolResults(t *testing.T) {
 			`{"content":[{"text":"{\n  \"code\": \"missing_scope\",\n  \"detail\": \"This token needs the errors:write scope.\"\n}","type":"text"}],"isError":true}`},
 		{"no content", response(204), nil, `{"content":[{"text":"Done.","type":"text"}],"isError":false}`},
 		{"empty error", response(404), nil, `{"content":[{"text":"404 Not Found","type":"text"}],"isError":true}`},
-		{"reason of the http crate", response(413), nil, `{"content":[{"text":"413 Payload Too Large","type":"text"}],"isError":true}`},
+		{"reason unlike net/http", response(413), nil, `{"content":[{"text":"413 Payload Too Large","type":"text"}],"isError":true}`},
 		{"unknown status", response(599), nil, `{"content":[{"text":"599 <unknown status code>","type":"text"}],"isError":true}`},
 		{"text", response(422), []byte("Failed to deserialize"), `{"content":[{"text":"Failed to deserialize","type":"text"}],"isError":true}`},
 		{"gzip", response(200, "Content-Encoding", "gzip"), gzipped([]byte(`{"ok":true}`)),

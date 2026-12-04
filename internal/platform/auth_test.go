@@ -2,8 +2,9 @@ package platform
 
 import "testing"
 
-// Expected values come from Rust's `email.trim().to_lowercase()`.
-func TestNormalizeEmailMatchesRustLowercase(t *testing.T) {
+// The expected values trim white space and apply the SpecialCasing rules for
+// U+0130 and Σ.
+func TestNormalizeEmailAppliesSpecialCasing(t *testing.T) {
 	cases := map[string]string{
 		" İSTANBUL@X.COM ": "i̇stanbul@x.com",
 		"ΣΑΣ@x.com":        "σας@x.com",

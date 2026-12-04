@@ -35,7 +35,8 @@ const (
 	KindValidation
 	KindTooManyRequests
 	KindInternal
-	// KindPlain is a plain-text response, as axum's extractor rejections are.
+	// KindPlain is a plain-text response, for a request rejected before its
+	// handler runs.
 	KindPlain
 )
 
@@ -164,8 +165,9 @@ func Internal() *Error {
 	return &Error{Kind: KindInternal, text: "internal error", Problem: platform.ProblemInternal()}
 }
 
-// Plain is a text/plain response with the given status, the shape of axum's
-// own rejections (a body that is not JSON, a path id that is not a UUID).
+// Plain is a text/plain response with the given status, for a request
+// rejected before its handler runs (a body that is not JSON, a path id that
+// is not a UUID).
 func Plain(status int, text string) *Error {
 	return &Error{Kind: KindPlain, text: text, Problem: platform.Problem{Status: status}}
 }

@@ -100,7 +100,7 @@ func (s securityHeaders) apply(headers http.Header, class pathClass) {
 // policy the handler set itself stays.
 //
 // A response that starts after the request's deadline becomes an empty 408,
-// whatever the handler meant to send: the Rust server had answered 408 at the
+// whatever the handler meant to send, as if the server had answered 408 at the
 // deadline and dropped the handler. The clock decides, not the error, because
 // a query that the context cut off and a body read that hit the read deadline
 // fail in different ways, and some handlers answer those with their own status.
@@ -112,7 +112,7 @@ type headerWriter struct {
 	wrote    bool
 	timedOut bool
 	// A HEAD response holds its status line until finish, which adds the
-	// Content-Length of the body the handler wrote, as hyper sends it. net/http
+	// Content-Length of the body the handler wrote. net/http
 	// drops the body of a HEAD response and sends no length.
 	head      bool
 	status    int

@@ -1,5 +1,4 @@
-// Package openapi ports apps/server/tests/it/openapi.rs: the served OpenAPI
-// document agrees with the router, the scope checks, and the MCP tools.
+// Package openapi checks that the served OpenAPI document agrees with the router, the scope checks, and the MCP tools.
 package openapi
 
 import (
@@ -14,8 +13,7 @@ import (
 	"github.com/coollabsio/owlee/conformance/harness"
 )
 
-// grantable is every scope a token can hold, as api_tokens::PRODUCTS lists
-// them. The table is private to the server, so a new scope must be added here too.
+// grantable is every scope a token can hold. The table is private to the server, so a new scope must be added here too.
 var grantable = []string{
 	"errors:read", "errors:write", "errors:delete",
 	"replays:read",
@@ -42,9 +40,8 @@ var undocumentedScopes = []string{"sourcemaps:write"}
 // black-box run instead of its 2xx, because the test cannot stub what the
 // server reaches outside itself.
 var environmental = map[string]int{
-	// The Rust test stubs DNS so the TXT record of _owlee-verify.contract.example
-	// matches. A subprocess does a real lookup, finds no record, and answers 400
-	// bad_request, which the document lists for this operation.
+	// The server looks up the TXT record of _owlee-verify.contract.example for
+	// real, finds no record, and answers 400 bad_request, which the document lists for this operation.
 	"verify_domain": 400,
 }
 
@@ -81,7 +78,7 @@ func jsonSchema(holder map[string]any) any {
 	return media["schema"]
 }
 
-// operations walks the document in key order, as serde_json's sorted map does.
+// operations walks the document in sorted key order.
 func operations(t *testing.T, document map[string]any) []operation {
 	t.Helper()
 	paths := document["paths"].(map[string]any)
@@ -98,7 +95,7 @@ func operations(t *testing.T, document map[string]any) []operation {
 			var params []map[string]any
 			for _, p := range append(append([]any{}, shared...), own...) {
 				param := resolve(t, document, p)
-				// Like Vec::dedup_by: only a repeat of the previous parameter goes.
+				// Only a repeat of the previous parameter goes.
 				if n := len(params); n > 0 && params[n-1]["name"] == param["name"] && params[n-1]["in"] == param["in"] {
 					continue
 				}

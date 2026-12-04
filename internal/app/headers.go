@@ -5,10 +5,10 @@ import (
 	"strings"
 )
 
-// Header reads that the ingest routes, API tokens, and agents share. (headers.rs)
+// Header reads that the ingest routes, API tokens, and agents share.
 
-// HeaderText is the first value of a header when it is visible ASCII, as
-// http's HeaderValue::to_str reads it.
+// HeaderText is the first value of a header when it is visible ASCII. A tab
+// counts as visible; other control bytes and bytes from 0x7f up do not.
 func HeaderText(header http.Header, name string) (string, bool) {
 	values := header.Values(name)
 	if len(values) == 0 {

@@ -146,7 +146,7 @@ func TestErrorEventsAreScrubbedHashedExportedAndErased(t *testing.T) {
 	admin.Get("/api/privacy/errors?user=203.0.113.9").Expect(200).Eq("events.0.id", anonymous)
 }
 
-// sessionID is owlee_insights::session_id: the first 16 bytes of
+// sessionID is the insights session id: the first 16 bytes of
 // sha256(salt, "<year>-<month>", site id, client ip, user agent), as hex.
 func sessionID(salt, siteID, ip, ua string, ts int64) string {
 	t := time.Unix(ts, 0).UTC()

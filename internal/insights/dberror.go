@@ -9,8 +9,8 @@ import (
 	"github.com/coollabsio/owlee/internal/app"
 )
 
-// mapDB is 409 for a unique or foreign-key violation, as sqlx's
-// is_unique_violation and is_foreign_key_violation see them. (map_db)
+// mapDB is 409 for a unique, primary key or foreign-key violation in Postgres
+// or SQLite.
 func mapDB(err error) error {
 	if err == nil {
 		return nil

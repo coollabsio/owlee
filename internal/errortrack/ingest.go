@@ -357,7 +357,7 @@ func publicKeyFromDSN(dsn string) string {
 	return percentDecode(key)
 }
 
-// percentDecode keeps two habits of the Rust server: a `+` may stand in for
+// percentDecode has two quirks: a `+` may stand in for
 // the first hex digit, and a result that is not UTF-8 leaves the key as sent.
 func percentDecode(value string) string {
 	output := make([]byte, 0, len(value))
@@ -385,12 +385,8 @@ var (
 	errDSNMismatch = errors.New("dsn public key does not match sentry auth")
 )
 
-// resolveKey picks the key the request presents. The header and the query
-// must agree, and a DSN in the envelope must agree with them. The DSN alone
-// counts only when neither is there. An empty argument is an absent key.
-// sentryQuery decodes Query<SentryQuery> before the body is read, as the Rust
-// extractor does, and returns `?sentry_key=`. A bad query string is axum's
-// plain 400, without CORS headers.
+// sentryQuery decodes the query string before the body is read and returns
+// `?sentry_key=`. A bad query string is a plain 400, without CORS headers.
 func sentryQuery(r *http.Request) (string, error) {
 	var key, version, client *string
 	err := app.QueryOf(r).Decode(
@@ -404,6 +400,9 @@ func sentryQuery(r *http.Request) (string, error) {
 	return *key, nil
 }
 
+// resolveKey picks the key the request presents. The header and the query
+// must agree, and a DSN in the envelope must agree with them. The DSN alone
+// counts only when neither is there. An empty argument is an absent key.
 func resolveKey(headerKey, queryKey, dsnKey string) (string, error) {
 	presented := headerKey
 	if presented == "" {
@@ -423,8 +422,8 @@ func resolveKey(headerKey, queryKey, dsnKey string) (string, error) {
 	return presented, nil
 }
 
-// headerText is the first value of the header when it is visible ASCII, the
-// only text the Rust server reads from a header.
+// headerText is the first value of the header when it is visible ASCII or
+// tab. A value with any other byte counts as absent.
 func headerText(r *http.Request, name string) (string, bool) {
 	values := r.Header.Values(name)
 	if len(values) == 0 {

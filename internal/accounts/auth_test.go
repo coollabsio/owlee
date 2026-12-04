@@ -39,7 +39,7 @@ type authInstall struct {
 	project   string
 }
 
-// authDo sends a request the way Rust's `call` does: no Origin unless headers name one.
+// authDo sends a request with no Origin unless headers name one.
 func authDo(env *apptest.Env, method, path string, body any, cookie string, headers ...string) (authHit, error) {
 	var reader io.Reader
 	switch value := body.(type) {
@@ -168,7 +168,7 @@ func authCount(t *testing.T, env *apptest.Env, query string, args ...any) int {
 	return n
 }
 
-// authSetup finishes setup on a fresh install, as Rust's `app()` does, and opens registration.
+// authSetup finishes setup on a fresh install and opens registration.
 func authSetup(t *testing.T, env *apptest.Env) authInstall {
 	t.Helper()
 	ctx := context.Background()

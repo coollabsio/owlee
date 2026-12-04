@@ -128,9 +128,8 @@ func (n NullID) Ptr() *ID {
 	return &n.ID
 }
 
-// uuidParseError is the error text of the uuid crate's Uuid::parse_str, which
-// the Rust server's ID parsing reported, or "" for a text it reads: 32 hex
-// digits, the hyphenated form, braced, or with a urn:uuid: prefix.
+// uuidParseError is the error text for an ID that is no UUID, or "" for a
+// text it reads: 32 hex digits, the hyphenated form, braced, or with a urn:uuid: prefix.
 func uuidParseError(input string) string {
 	hyphenated := func(s string) bool {
 		if len(s) != 36 || s[8] != '-' || s[13] != '-' || s[18] != '-' || s[23] != '-' {
@@ -162,7 +161,8 @@ func uuidParseError(input string) string {
 	return uuidErrorText(input, false)
 }
 
-// uuidErrorText is the uuid crate's InvalidUuid::into_err and its Display.
+// uuidErrorText says why input is no UUID: a bad length, character, group
+// count, or group length.
 func uuidErrorText(input string, hyphenated bool) string {
 	if input == "" || len(input) > 45 {
 		return "invalid length: found " + strconv.Itoa(len(input))

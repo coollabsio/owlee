@@ -14,32 +14,32 @@ import (
 	"unicode/utf8"
 )
 
-// This file reads a request body the way the Rust server's axum Json<T>
-// extractor does: serde_json 1.0 with float_roundtrip, through
-// serde_path_to_error, into a type with derived Deserialize. checkSerde finds
-// the first error in document order and words it as serde does, with the
-// path of the value and serde_json's line and column. It only checks; the
-// value is decoded afterwards by encoding/json.
+// This file checks a request body against a Go type before encoding/json
+// decodes it, because encoding/json words its errors differently and stops at
+// other places. checkSerde finds the first error in document order and words
+// it with the path of the value and its line and column. Numbers with a
+// fraction or an exponent are correctly rounded. It only checks; the value is
+// decoded afterwards by encoding/json.
 //
-// A Go type stands for the Rust type as follows:
+// A Go type reads, and error texts name it, as follows:
 //
-//   - A pointer is an Option. A struct field that is a pointer, or whose json
-//     tag has omitempty or omitzero (#[serde(default)]), may be absent.
-//   - An embedded struct without a json name is #[serde(flatten)].
+//   - A pointer is optional and takes null. A struct field that is a pointer,
+//     or whose json tag has omitempty or omitzero, may be absent.
+//   - An embedded struct without a json name is flattened: its fields sit
+//     beside the fields of the outer struct.
 //   - A struct is named after its Go type with the first letter in upper case,
 //     or by the serde tag of a blank field: `_ struct{} serde:"ProjectBody"`.
 //   - int is i64 and uint is u64; the other integer types keep their size. A
 //     serde tag on a field names another integer type: `serde:"u32"`.
-//   - any and json.RawMessage are serde_json::Value.
-//   - Present[T] is Option<Option<T>>, absent apart from null.
+//   - any and json.RawMessage take any JSON value.
+//   - Present[T] may be absent, and tells absent apart from null.
 //   - A type with SerdeVariants is an enum of unit variants.
-//   - A type with SerdeTag is an enum with #[serde(tag = ...)].
+//   - A type with SerdeTag is an internally tagged enum.
 //   - Any other type with UnmarshalJSON or UnmarshalText reads a string and
-//     then parses it; the parse error is serde's custom error.
+//     then parses it; the parse error is the message.
 
-// Present is a field that tells an absent value from null, Rust's
-// Option<Option<T>> with #[serde(default)]: Set is false when the key is
-// absent, Value is nil for null. Tag the field omitzero.
+// Present is a field that tells an absent value from null: Set is false
+// when the key is absent, Value is nil for null. Tag the field omitzero.
 type Present[T any] struct {
 	Set   bool
 	Value *T
@@ -54,10 +54,10 @@ func (p *Present[T]) UnmarshalJSON(data []byte) error {
 	return json.Unmarshal(data, p.Value)
 }
 
-// serdeAs reads as Option<T>.
+// serdeAs makes Present read as *T.
 func (Present[T]) serdeAs() reflect.Type { return reflect.TypeFor[*T]() }
 
-// SerdeEnum is a Rust enum of unit variants, read from a string. The walk
+// SerdeEnum is an enum of unit variants, read from a string. The walk
 // checks the variant; UnmarshalJSON then only maps it.
 type SerdeEnum interface {
 	SerdeVariants() []string
@@ -70,20 +70,20 @@ type TaggedVariant struct {
 	Fields any
 }
 
-// SerdeTagged is a Rust enum with #[serde(tag = "...")]: an object whose tag
-// key names the variant, with the variant's fields beside it.
+// SerdeTagged is an internally tagged enum: an object whose tag key names the
+// variant, with the variant's fields beside it.
 type SerdeTagged interface {
 	SerdeTag() (tag string, variants []TaggedVariant)
 }
 
-// serdeError is a serde_json error and the path serde_path_to_error recorded.
+// serdeError is an error in a body and the path of the value it belongs to.
 type serdeError struct {
 	message string
-	// syntax is serde_json's Syntax and Eof categories, which axum answers
-	// with 400. Data errors are 422.
+	// syntax marks a syntax error or an early end of input, answered with
+	// 400. Data errors are 422.
 	syntax bool
-	// offset is the byte index serde_json reports the position of, or -1
-	// until the nearest enclosing serde_json container fills it in.
+	// offset is the byte index the error reports the position of, or -1
+	// until the nearest enclosing array or object fills it in.
 	offset  int
 	chain   *serdeChain
 	tracked bool
@@ -111,8 +111,8 @@ func (c *serdeChain) unknown() *serdeChain {
 	return &serdeChain{parent: c, kind: '?'}
 }
 
-// String prints the path as serde_path_to_error does, or "" when it has only
-// unknown segments, which it leaves out.
+// String prints the path as `a.b[0].c`, with `?` for a key that did not
+// parse, or "" when it has only such segments.
 func (c *serdeChain) String() string {
 	var segments []*serdeChain
 	known := false
@@ -141,7 +141,7 @@ func (c *serdeChain) String() string {
 	return out.String()
 }
 
-// track records the path where serde_path_to_error first sees the error.
+// track records the path of the innermost value the error passes through.
 func (e *serdeError) track(chain *serdeChain) *serdeError {
 	if e != nil && !e.tracked {
 		e.chain, e.tracked = chain, true
@@ -149,8 +149,8 @@ func (e *serdeError) track(chain *serdeChain) *serdeError {
 	return e
 }
 
-// Error prints the text after axum's prefix: the path, the message, and the
-// position.
+// text prints the error after the prefix checkSerde adds: the path, the
+// message, and the position.
 func (e *serdeError) text(data []byte) string {
 	text := e.message
 	if path := e.chain.String(); path != "" {
@@ -164,7 +164,7 @@ func (e *serdeError) text(data []byte) string {
 	return text + " at line " + strconv.Itoa(line) + " column " + strconv.Itoa(e.offset-start)
 }
 
-// The messages of serde_json's syntax error codes.
+// The messages of the syntax errors.
 const (
 	codeEOFList          = "EOF while parsing a list"
 	codeEOFObject        = "EOF while parsing an object"
@@ -192,10 +192,9 @@ func dataError(message string) *serdeError {
 	return &serdeError{message: message, offset: -1}
 }
 
-// checkSerde reads body into t as axum's Json<T> does and returns the error
-// text with the status axum answers, or 0 when serde accepts the body. An
-// accepted body comes back in the spelling encoding/json reads: serde also
-// takes a struct as an array of its fields and a unit variant as
+// checkSerde reads body into t and returns the status and the text of the
+// first error, or 0 when t accepts the body. An accepted body comes back in
+// the spelling encoding/json reads: the reader also takes a struct as an array of its fields and a unit variant as
 // {"variant": null}.
 func checkSerde(body []byte, t reflect.Type) (int, string, []byte) {
 	r := &serdeReader{data: body, depth: 128}
@@ -234,28 +233,26 @@ func (r *serdeReader) rewritten() []byte {
 	return append(out, r.data[at:]...)
 }
 
-// serdeReader is serde_json's Deserializer over a slice.
+// serdeReader reads JSON from a byte slice.
 type serdeReader struct {
 	data  []byte
 	index int
-	// depth is serde_json's remaining_depth: 128 levels of arrays and
-	// objects, less one.
+	// depth is the nesting left: 128 levels of arrays and objects, less one.
 	depth int
 	edits []serdeEdit
 }
 
-// errorAt is serde_json's error: the position of the last byte read.
+// errorAt is a syntax error at the position of the last byte read.
 func (r *serdeReader) errorAt(code string) *serdeError {
 	return &serdeError{message: code, syntax: true, offset: r.index}
 }
 
-// peekError is serde_json's peek_error: the position of the next byte.
+// peekError is a syntax error at the position of the next byte.
 func (r *serdeReader) peekError(code string) *serdeError {
 	return &serdeError{message: code, syntax: true, offset: min(len(r.data), r.index+1)}
 }
 
-// fix is serde_json's fix_position: an error without a position gets the
-// position of the last byte read.
+// fix gives an error without a position the position of the last byte read.
 func (r *serdeReader) fix(err *serdeError) *serdeError {
 	if err != nil && err.offset < 0 {
 		err.offset = r.index
@@ -300,7 +297,7 @@ func (r *serdeReader) ident(rest string) *serdeError {
 	return nil
 }
 
-// enter and leave are serde_json's check_recursion around an array or object.
+// enter and leave count the nesting depth around an array or object.
 func (r *serdeReader) enter() *serdeError {
 	r.depth--
 	if r.depth == 0 {
@@ -312,7 +309,7 @@ func (r *serdeReader) enter() *serdeError {
 
 func (r *serdeReader) leave() { r.depth++ }
 
-// serdeNumber is serde_json's ParserNumber.
+// serdeNumber is a parsed JSON number.
 type serdeNumber struct {
 	kind byte // 'u' for u64, 'i' for i64, 'f' for f64
 	u    uint64
@@ -320,7 +317,7 @@ type serdeNumber struct {
 	f    float64
 }
 
-// unexpected is the number as serde's Unexpected prints it in serde_json.
+// unexpected names the number as an error text shows it, as in integer `5`.
 func (n serdeNumber) unexpected() string {
 	switch n.kind {
 	case 'u':
@@ -331,8 +328,8 @@ func (n serdeNumber) unexpected() string {
 	return "floating point `" + formatSerdeFloat(n.f) + "`"
 }
 
-// formatSerdeFloat prints f as zmij does for serde_json: the shortest digits,
-// in plain notation for decimal exponents -5 to 15, else as 1.5e+20.
+// formatSerdeFloat prints f with the shortest digits that read back as f, in
+// plain notation for decimal exponents -5 to 15, else as 1.5e+20.
 func formatSerdeFloat(f float64) string {
 	scientific := strconv.FormatFloat(f, 'e', -1, 64)
 	mantissa, exponentText, _ := strings.Cut(scientific, "e")
@@ -351,7 +348,8 @@ func formatSerdeFloat(f float64) string {
 	return mantissa + "e" + sign + strconv.Itoa(exponent)
 }
 
-// parseInteger is serde_json's parse_integer, after any minus sign.
+// parseInteger reads a number after any minus sign. Digits that fit a uint64
+// stay an integer; parseFloat reads the rest.
 func (r *serdeReader) parseInteger(positive bool) (serdeNumber, *serdeError) {
 	start := r.index
 	if !positive {
@@ -403,7 +401,7 @@ func (r *serdeReader) parseNumber(positive bool, significand uint64, start int) 
 
 // parseFloat reads the rest of a number with a fraction, an exponent, or
 // more digits than a u64 holds, from the integer digits on. The value is
-// correctly rounded, as with serde_json's float_roundtrip.
+// correctly rounded.
 func (r *serdeReader) parseFloat(start int) (serdeNumber, *serdeError) {
 	for isDigit(r.peekOrNull()) {
 		r.index++
@@ -445,8 +443,8 @@ func (r *serdeReader) parseFloat(start int) (serdeNumber, *serdeError) {
 			r.index++
 			digit := int32(r.data[r.index-1] - '0')
 			if exponent > (math.MaxInt32-digit)/10 {
-				// The exponent overflows an i32: serde_json errors for a
-				// nonzero significand with a positive exponent, else reads 0.
+				// The exponent overflows an int32: that is an error for a
+				// nonzero significand with a positive exponent, else 0.
 				zero := strings.Trim(mantissa, "-0.") == ""
 				if !zero && positiveExponent {
 					return serdeNumber{}, r.errorAt(codeOutOfRange)
@@ -475,7 +473,7 @@ func isHex(c byte) bool {
 	return isDigit(c) || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
 }
 
-// parseString is serde_json's parse_str after the opening quote: escapes are
+// parseString reads a string after the opening quote: escapes are
 // checked, surrogates must pair, and the text must be UTF-8.
 func (r *serdeReader) parseString() (string, *serdeError) {
 	var out []byte
@@ -589,7 +587,7 @@ func (r *serdeReader) hexEscape() (uint32, *serdeError) {
 	return n, nil
 }
 
-// ignoreString is serde_json's ignore_str: escapes are checked, but neither
+// ignoreString skips a string: escapes are checked, but neither
 // surrogates nor UTF-8.
 func (r *serdeReader) ignoreString() *serdeError {
 	for {
@@ -624,8 +622,7 @@ func (r *serdeReader) ignoreString() *serdeError {
 	}
 }
 
-// ignoreValue is serde_json's ignore_value, for a key the struct does not
-// have. It has no depth limit and no number range.
+// ignoreValue skips the value of a key the struct does not have. It has no depth limit and no number range.
 func (r *serdeReader) ignoreValue() *serdeError {
 	var frames []byte
 	for {
@@ -732,7 +729,7 @@ func (r *serdeReader) ignoreValue() *serdeError {
 	}
 }
 
-// ignoreNumber is serde_json's ignore_integer, after any minus sign.
+// ignoreNumber skips a number, after any minus sign.
 func (r *serdeReader) ignoreNumber() *serdeError {
 	switch c := r.nextOrNull(); {
 	case c == '0':
@@ -781,8 +778,8 @@ func (r *serdeReader) nextOrNull() byte {
 	return r.data[r.index-1]
 }
 
-// invalidType is serde_json's peek_invalid_type: it reads the value that is
-// there to name it.
+// invalidType is the error for a value of the wrong type. It reads the value
+// that is there to name it.
 func (r *serdeReader) invalidType(expected string) *serdeError {
 	var unexpected string
 	switch b := r.peekOrNull(); {
@@ -819,7 +816,7 @@ func (r *serdeReader) invalidType(expected string) *serdeError {
 		if err != nil {
 			return err
 		}
-		unexpected = "string " + rustDebugString(text)
+		unexpected = "string " + debugQuote(text)
 	case b == '[':
 		unexpected = "sequence"
 	case b == '{':
@@ -830,9 +827,11 @@ func (r *serdeReader) invalidType(expected string) *serdeError {
 	return r.fix(dataError("invalid type: " + unexpected + ", expected " + expected))
 }
 
-// rustDebugString quotes s as Rust's Debug for str does. Go's tables stand
-// in for Rust's printable and grapheme-extend tables.
-func rustDebugString(s string) string {
+// debugQuote quotes s for an error text. Tab, CR, LF, backslash, quote, and
+// NUL get a backslash escape. Other characters stay when Go's unicode tables
+// call them printable, apart from combining marks (Mn, Me) and U+200C; the
+// rest print as \u{hex}.
+func debugQuote(s string) string {
 	var out strings.Builder
 	out.WriteByte('"')
 	for _, c := range s {
@@ -859,7 +858,7 @@ func rustDebugString(s string) string {
 	return out.String()
 }
 
-// value is a Deserialize call on the value at chain.
+// value reads the value at chain as t.
 func (r *serdeReader) value(t reflect.Type, chain *serdeChain) *serdeError {
 	return r.value1(serdeShapeOf(t), chain).track(chain)
 }
@@ -967,9 +966,8 @@ func (r *serdeReader) value1(shape *serdeShape, chain *serdeChain) *serdeError {
 	return nil
 }
 
-// sequence reads an array as serde_json's deserialize_seq does, from the
-// opening bracket, with visit for the visitor. more is SeqAccess's check for
-// a next element.
+// sequence reads an array from the opening bracket. visit reads the
+// elements, and more reports whether a next element follows.
 func (r *serdeReader) sequence(chain *serdeChain, visit func(more func() (bool, *serdeError)) *serdeError) *serdeError {
 	if err := r.enter(); err != nil {
 		return err
@@ -1024,9 +1022,9 @@ func (r *serdeReader) endSeq() *serdeError {
 	return r.peekError(codeTrailingChars)
 }
 
-// object reads an object as serde_json's deserialize_map does, from the
-// opening brace. entry reads the value after the colon. after runs once the
-// keys are read, inside the visitor.
+// object reads an object from the opening brace. entry reads the value after
+// the colon. after runs once the keys are read, before the closing brace is
+// checked.
 func (r *serdeReader) object(chain *serdeChain, entry func(key string) *serdeError, after func() *serdeError) *serdeError {
 	if err := r.enter(); err != nil {
 		return err
@@ -1080,7 +1078,7 @@ func (r *serdeReader) entries(chain *serdeChain, entry func(key string) *serdeEr
 	}
 }
 
-// colon is serde_json's parse_object_colon, before a value.
+// colon reads the colon before a value.
 func (r *serdeReader) colon() *serdeError {
 	b, ok := r.whitespace()
 	switch {
@@ -1107,8 +1105,8 @@ func (r *serdeReader) endMap() *serdeError {
 	return r.peekError(codeTrailingChars)
 }
 
-// structValue is a derived Deserialize for a struct: serde_json's
-// deserialize_struct, or deserialize_map for a struct with a flattened field.
+// structValue reads a struct from an object or from an array of its fields.
+// A struct with a flattened field reads only from an object.
 func (r *serdeReader) structValue(shape *serdeShape, chain *serdeChain) *serdeError {
 	b, ok := r.whitespace()
 	switch {
@@ -1186,7 +1184,8 @@ func (r *serdeReader) structValue(shape *serdeShape, chain *serdeChain) *serdeEr
 	return r.invalidType(shape.expected)
 }
 
-// enum is serde_json's deserialize_enum for an enum of unit variants.
+// enum reads an enum of unit variants, from a string or from
+// {"variant": null}.
 func (r *serdeReader) enum(shape *serdeShape, chain *serdeChain) *serdeError {
 	b, ok := r.whitespace()
 	switch {
@@ -1255,9 +1254,9 @@ func (r *serdeReader) enum(shape *serdeShape, chain *serdeChain) *serdeError {
 	return nil
 }
 
-// tagged is serde's internally tagged enum: serde_json's deserialize_any
-// buffers the object, with the tag read as a variant name, and the variant's
-// fields are then read from the buffer.
+// tagged reads an internally tagged enum. It buffers the object, with the tag
+// read as a variant name, and then reads the variant's fields from the
+// buffer.
 func (r *serdeReader) tagged(shape *serdeShape, chain *serdeChain) *serdeError {
 	b, ok := r.whitespace()
 	if !ok {
@@ -1360,7 +1359,7 @@ func (r *serdeReader) variantName(shape *serdeShape, chain *serdeChain) (*serdeS
 	return nil, r.fix(dataError(unknownVariant(name, shape.variants)))
 }
 
-// contentValue is serde's Content: a value buffered by deserialize_any.
+// contentValue is a buffered JSON value.
 type contentValue struct {
 	kind    byte // 'n' null, 'b' bool, '#' number, 's' string, 'a' array, 'o' object
 	boolean bool
@@ -1384,14 +1383,14 @@ func (c contentValue) unexpected() string {
 	case '#':
 		return c.number.unexpected()
 	case 's':
-		return "string " + rustDebugString(c.text)
+		return "string " + debugQuote(c.text)
 	case 'a':
 		return "sequence"
 	}
 	return "map"
 }
 
-// content is serde_json's deserialize_any into a Value or a Content.
+// content reads any JSON value into a contentValue.
 func (r *serdeReader) content(chain *serdeChain) (contentValue, *serdeError) {
 	b, ok := r.whitespace()
 	if !ok {
@@ -1448,8 +1447,7 @@ func (r *serdeReader) content(chain *serdeChain) (contentValue, *serdeError) {
 	return contentValue{}, r.peekError(codeValue)
 }
 
-// checkContent is serde's ContentDeserializer: a buffered value read into
-// shape. Its errors have no position and no path of their own.
+// checkContent reads a buffered value into shape. Its errors have no position and no path of their own.
 func checkContent(shape *serdeShape, value contentValue) string {
 	switch shape.kind {
 	case shapeOption:
@@ -1526,7 +1524,7 @@ func checkContent(shape *serdeShape, value contentValue) string {
 				}
 			}
 			if len(value.items) > len(shape.fields) {
-				// serde's SeqDeserializer::end
+				// More elements than the struct has fields.
 				expected := strconv.Itoa(len(shape.fields)) + " elements in sequence"
 				if len(shape.fields) == 1 {
 					expected = "1 element in sequence"
@@ -1541,7 +1539,7 @@ func checkContent(shape *serdeShape, value contentValue) string {
 	return "invalid type: " + value.unexpected() + ", expected " + shape.expected
 }
 
-// checkStructEntries is a derived visit_map over buffered entries.
+// checkStructEntries reads buffered entries into a struct.
 func checkStructEntries(shape *serdeShape, entries []contentEntry) string {
 	seen := make([]bool, len(shape.fields))
 	var collected []contentEntry
@@ -1572,8 +1570,8 @@ func checkStructEntries(shape *serdeShape, entries []contentEntry) string {
 	return ""
 }
 
-// checkFlattened is serde's FlatMapDeserializer: a flattened struct reads the
-// entries its outer struct did not take, in order.
+// checkFlattened reads a flattened struct from the entries its outer struct
+// did not take, in order.
 func checkFlattened(shape *serdeShape, entries []contentEntry) string {
 	var own []contentEntry
 	for _, entry := range entries {
@@ -1635,7 +1633,8 @@ func unknownVariant(name string, variants []string) string {
 	return "unknown variant `" + name + "`, " + expectedOneOf(variants)
 }
 
-// expectedOneOf is serde's OneOf.
+// expectedOneOf names the variants an error expected, as in
+// expected `a` or `b`.
 func expectedOneOf(names []string) string {
 	switch len(names) {
 	case 0:
@@ -1669,12 +1668,11 @@ const (
 	shapeCustom
 )
 
-// serdeShape is what serde knows of a Rust type: how it reads and the words
-// of its errors.
+// serdeShape is how a Go type reads and the words of its errors.
 type serdeShape struct {
 	kind     shapeKind
-	expected string      // serde's Expected, as in "expected a string"
-	elem     *serdeShape // Option, Vec, and map values
+	expected string      // as in "expected a string"
+	elem     *serdeShape // pointer, slice, and map elements
 
 	// Integers: the range.
 	signed   bool
@@ -1698,8 +1696,8 @@ type serdeShape struct {
 type serdeField struct {
 	key      string
 	shape    *serdeShape
-	option   bool // a pointer: absent is None
-	defaults bool // #[serde(default)]: absent is the default
+	option   bool // a pointer: absent is nil
+	defaults bool // absent is the zero value
 	flatten  bool
 }
 
@@ -1731,7 +1729,8 @@ func (s *serdeShape) variant(name string) string {
 	return unknownVariant(name, s.variants)
 }
 
-// number is the integer and float visitors of serde for a parsed number.
+// number checks a parsed number against the shape and returns the error
+// text, or "".
 func (s *serdeShape) number(n serdeNumber) string {
 	if s.kind == shapeFloat {
 		return ""
@@ -1751,8 +1750,8 @@ func (s *serdeShape) number(n serdeNumber) string {
 	return "invalid value: " + n.unexpected() + ", expected " + s.expected
 }
 
-// parse runs the type's own parser on text, as a Rust Deserialize that reads
-// a String and then parses it.
+// parse runs the type's own parser on text, for a type that reads a string
+// and then parses it.
 func (s *serdeShape) parse(text string) string {
 	target := reflect.New(s.parser).Interface()
 	var err error
@@ -1788,9 +1787,9 @@ func serdeShapeOf(t reflect.Type) *serdeShape {
 	return buildSerdeShape(t, "", map[reflect.Type]*serdeShape{})
 }
 
-// buildSerdeShape describes t. integer names the Rust integer type of a field
-// with a serde tag. building holds the structs under construction, for types
-// that contain themselves.
+// buildSerdeShape describes t. integer names the integer type a field's
+// serde tag gives, such as u32. building holds the structs under
+// construction, for types that contain themselves.
 func buildSerdeShape(t reflect.Type, integer string, building map[reflect.Type]*serdeShape) *serdeShape {
 	if integer == "" {
 		if shape, ok := serdeShapes.Load(t); ok {
@@ -1827,21 +1826,20 @@ func buildSerdeShape(t reflect.Type, integer string, building map[reflect.Type]*
 		return store()
 	case t.Implements(serdeTaggedType) || pointer.Implements(serdeTaggedType):
 		shape.kind = shapeTagged
-		shape.expected = "internally tagged enum " + rustTypeName(t)
+		shape.expected = "internally tagged enum " + errorTypeName(t)
 		tag, variants := reflect.New(t).Interface().(SerdeTagged).SerdeTag()
 		shape.tag = tag
 		building[t] = shape
 		for _, variant := range variants {
 			fields := buildSerdeShape(reflect.TypeOf(variant.Fields), "", building)
-			// serde names a variant's struct after the enum and the Rust
-			// variant, the name from rename_all = "snake_case" back in
-			// upper camel case.
-			rustVariant := ""
+			// A variant's struct is named Enum::Variant, with the snake_case
+			// variant name back in upper camel case.
+			camelVariant := ""
 			for _, word := range strings.Split(variant.Name, "_") {
-				rustVariant += strings.ToUpper(word[:1]) + word[1:]
+				camelVariant += strings.ToUpper(word[:1]) + word[1:]
 			}
 			variantShape := *fields
-			variantShape.name = "variant " + rustTypeName(t) + "::" + rustVariant
+			variantShape.name = "variant " + errorTypeName(t) + "::" + camelVariant
 			variantShape.expected = "struct " + variantShape.name
 			shape.variants = append(shape.variants, variant.Name)
 			shape.variantShapes = append(shape.variantShapes, &variantShape)
@@ -1893,7 +1891,7 @@ func buildSerdeShape(t reflect.Type, integer string, building map[reflect.Type]*
 		shape.elem = buildSerdeShape(t.Elem(), "", building)
 	case reflect.Struct:
 		shape.kind = shapeStruct
-		shape.name = rustTypeName(t)
+		shape.name = errorTypeName(t)
 		shape.expected = "struct " + shape.name
 		building[t] = shape
 		for i := 0; i < t.NumField(); i++ {
@@ -1927,9 +1925,9 @@ func buildSerdeShape(t reflect.Type, integer string, building map[reflect.Type]*
 	return store()
 }
 
-// rustTypeName is the name serde prints for a struct or enum: the serde tag
-// of a blank field, or the Go name with the first letter in upper case.
-func rustTypeName(t reflect.Type) string {
+// errorTypeName is the name error texts print for a struct or enum: the serde
+// tag of a blank field, or the Go name with the first letter in upper case.
+func errorTypeName(t reflect.Type) string {
 	if t.Kind() == reflect.Struct {
 		for i := 0; i < t.NumField(); i++ {
 			if field := t.Field(i); field.Name == "_" {

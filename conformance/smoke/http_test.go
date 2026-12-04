@@ -7,7 +7,7 @@ import (
 )
 
 // A 405 lists the methods in the order the route registers them, HEAD right
-// after GET, each once, as axum builds Allow.
+// after GET, each once.
 func TestAllowOrder(t *testing.T) {
 	t.Parallel()
 	c := harness.Start(t).Anon()

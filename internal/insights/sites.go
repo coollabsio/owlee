@@ -14,7 +14,7 @@ import (
 	"github.com/coollabsio/owlee/internal/quota"
 )
 
-// obj prints with sorted keys, as a serde_json `json!` object does.
+// obj prints with sorted keys.
 type obj = map[string]any
 
 var siteSections = []string{"pageviews", "visitors", "path", "referrer", "country", "browser", "os", "device"}

@@ -66,7 +66,6 @@ type PayloadIssue struct {
 // Deliver records the delivery, then makes the first attempt before it
 // returns. A failure that may pass, such as a timeout or HTTP 503, is retried
 // from the scheduler. Failures are logged and recorded, not returned.
-// (notify::deliver)
 func Deliver(ctx context.Context, a *app.App, channel *Channel, payload *NotificationPayload, monitorID, incidentID *platform.ID) {
 	id := platform.NewID()
 	now := platform.Now()
@@ -96,7 +95,6 @@ func DeliverDetached(ctx context.Context, a *app.App, channel *Channel, payload 
 
 // ChannelsForIssues lists the enabled channels of the project's workspace
 // that take error-tracking issues. Monitor links do not narrow them.
-// (repo::channels_for_issues)
 func ChannelsForIssues(ctx context.Context, db platform.Querier, key platform.AppKey, projectID platform.ID) ([]Channel, error) {
 	rows, err := db.QueryContext(ctx,
 		"SELECT "+channelColumns+" FROM notifications n "+
@@ -106,7 +104,7 @@ func ChannelsForIssues(ctx context.Context, db platform.Querier, key platform.Ap
 }
 
 // ProjectLabel is the project's name and workspace. found is false when no
-// such project exists. (repo::project_label)
+// such project exists.
 func ProjectLabel(ctx context.Context, db platform.Querier, projectID platform.ID) (name string, workspaceID platform.ID, found bool, err error) {
 	err = db.QueryRowContext(ctx, "SELECT name, workspace_id FROM projects WHERE id = $1", projectID.String()).Scan(&name, &workspaceID)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -118,7 +116,6 @@ func ProjectLabel(ctx context.Context, db platform.Querier, projectID platform.I
 // PageBanner is the single banner of a public status page, from the worst
 // signal among its monitors' states and the impacts of its open incidents:
 // `operational`, `degraded`, `partial_outage`, or `major_outage`.
-// (page_banner of crates/status/src/banner.rs)
 func PageBanner(states []MonitorState, impacts []IncidentImpact) string {
 	return string(BannerOf(states, impacts))
 }

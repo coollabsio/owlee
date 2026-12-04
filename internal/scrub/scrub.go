@@ -1,6 +1,5 @@
 // Package scrub removes secrets from text before it is stored: sensitive
-// keys, tokens, private keys, card numbers. It ports crates/errors/src/scrub.rs
-// and imports nothing from Owlee, because errortrack, telemetry, and insights
+// keys, tokens, private keys, card numbers. It imports nothing from Owlee, because errortrack, telemetry, and insights
 // all call it.
 //
 // Values under a sensitive key are replaced. Every other string is searched

@@ -57,7 +57,7 @@ export function sourceMapUploads(origin: string, slug: string): Record<SourceMap
   };
 }
 
-/* Keys match normalize_platform in apps/server/src/errors/store.rs. */
+/* Keys match normalizePlatform in internal/errortrack/store.go. */
 export const platformGuides = {
   php: {
     label: "PHP",

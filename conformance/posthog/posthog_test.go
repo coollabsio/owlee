@@ -1,5 +1,5 @@
-// Package posthog ports apps/server/tests/it/posthog.rs: PostHog SDKs send
-// analytics to /api/posthog.
+// Package posthog checks the PostHog intake: PostHog SDKs send analytics to
+// /api/posthog.
 package posthog
 
 import (
@@ -207,7 +207,7 @@ func TestANativeSDKIsHashedByItsDeviceProperties(t *testing.T) {
 
 // TestBodiesTokensAndAnswers pins the parts of the intake that an SDK sees:
 // base64 and form bodies, where the token comes from, the exact answers, and
-// CORS. It has no Rust counterpart; posthog.rs unit-tests the same parsing.
+// CORS.
 func TestBodiesTokensAndAnswers(t *testing.T) {
 	t.Parallel()
 	s := harness.Start(t)

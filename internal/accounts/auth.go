@@ -96,7 +96,7 @@ func meta(a *app.App) app.Handler {
 		if a.Config.Environment == platform.Development && setupComplete {
 			demo = &demoCredentials{Email: app.DemoEmail, Password: app.DemoPassword}
 		}
-		// A serde_json object prints its keys sorted.
+		// The fields are in key order, so the JSON keys are sorted.
 		app.WriteJSON(w, http.StatusOK, struct {
 			Database      string           `json:"database"`
 			Demo          *demoCredentials `json:"demo"`
@@ -629,7 +629,7 @@ func logout(a *app.App) app.Handler {
 }
 
 // hasCookie reports whether the request sent a cookie with this name, with
-// any value. axum's CookieJar::remove emits the removal cookie only then.
+// any value. Logout sends the removal cookie only then.
 func hasCookie(r *http.Request, name string) bool {
 	for _, header := range r.Header.Values("Cookie") {
 		for _, pair := range strings.Split(header, ";") {
@@ -772,7 +772,7 @@ type rootUserView struct {
 	ID          platform.ID `json:"id"`
 }
 
-// smtpView is a serde_json object, so its keys are sorted.
+// smtpView lists its fields in key order, so its JSON keys are sorted.
 type smtpView struct {
 	From        string  `json:"from"`
 	HasPassword bool    `json:"has_password"`

@@ -35,7 +35,7 @@ func TestSessionIDRotatesByMonthAndHidesTheAddress(t *testing.T) {
 	}
 }
 
-// The Rust binary's values for these inputs: SHA-256 of the unpadded month
+// Pinned values for these inputs: SHA-256 of the unpadded month
 // ("2023-11", "2026-3") and the little-endian start time.
 func TestIdentityBytes(t *testing.T) {
 	for _, test := range []struct{ got, want string }{
@@ -139,7 +139,7 @@ func TestPrecisionDropsFinerFields(t *testing.T) {
 	}
 }
 
-// The isbot crate's own fixtures: every bot matches, and a sample of real browsers does not.
+// isbot's own fixtures: every bot matches, and a sample of real browsers does not.
 func TestBotPatterns(t *testing.T) {
 	for file, want := range map[string]bool{"testdata/bots.txt": true, "testdata/browsers.txt": false} {
 		handle, err := os.Open(file)
@@ -267,7 +267,7 @@ func sha32(text string) string {
 	return hex.EncodeToString(sum[:16])
 }
 
-func TestCleanHostLowercasesLikeRust(t *testing.T) {
+func TestCleanHostLowercasesFullUnicode(t *testing.T) {
 	const message = "Enter a hostname without a scheme or path."
 	for value, want := range map[string][2]string{
 		" Shop.Example.COM.:8080 ": {"shop.example.com.", ""},

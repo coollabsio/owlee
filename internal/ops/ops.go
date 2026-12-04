@@ -1,6 +1,6 @@
 // Package ops owns the cross-product surfaces: the dashboard, MCP, the
 // OpenAPI document, retention, and the demo seed. It may import every other
-// domain package. See ../README.md for the Rust modules it ports.
+// domain package.
 package ops
 
 import (

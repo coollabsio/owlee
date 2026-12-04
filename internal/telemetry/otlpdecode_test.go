@@ -7,8 +7,7 @@ import (
 	"google.golang.org/protobuf/encoding/protowire"
 )
 
-// The error texts are those of the Rust server (serde_json, opentelemetry-proto
-// 0.33, prost 0.14) for the same bodies.
+// The tests pin the error text the API answers for each body.
 func TestDecodeLogsJSONLikeSerde(t *testing.T) {
 	record := func(fields string) string {
 		return `{"resourceLogs":[{"scopeLogs":[{"logRecords":[{` + fields + `}]}]}]}`

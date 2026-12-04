@@ -209,7 +209,7 @@ func TestDetachedOutlivesItsCallerAndEndsAtItsLimit(t *testing.T) {
 	}
 }
 
-// The expected values are what the Rust server's url crate (2.5.9) gives.
+// The expected values are what a parser of the URL standard gives.
 func TestParseURLReadsURLsAsTheURLStandardDoes(t *testing.T) {
 	for raw, want := range map[string]string{
 		"http://127.1:45231/ok":                    "http://127.0.0.1:45231/ok",

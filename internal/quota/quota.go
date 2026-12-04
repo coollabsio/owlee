@@ -93,7 +93,8 @@ func SpikeLimit(sum, sumSquares, dailyCap int64) int64 {
 	return max(floor, saturate(math.Ceil(3*mean+3*deviation)))
 }
 
-// saturate converts as Rust's `as i64` does.
+// saturate converts value to int64. NaN is 0, and a value out of range is
+// the nearest int64 bound, where a plain conversion is undefined.
 func saturate(value float64) int64 {
 	switch {
 	case math.IsNaN(value):

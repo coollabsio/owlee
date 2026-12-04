@@ -49,7 +49,6 @@ func newParser(src string) *parser {
 	return p
 }
 
-// bump is Buffer::bump.
 func (p *parser) bump() {
 	var t jsToken
 	switch {
@@ -78,7 +77,6 @@ func (p *parser) peek() *jsToken {
 	return p.next
 }
 
-// linebreakBeforePeeked is has_linebreak_between_cur_and_peeked.
 func (p *parser) linebreakBeforePeeked() bool { return p.peek().nl }
 
 // fail is syntax_error!: it skips an error token and stops the parse.
@@ -141,7 +139,6 @@ func (p *parser) expectKw(kw string) {
 	}
 }
 
-// isGeneralSemi is Parser::is_general_semi.
 func (p *parser) isGeneralSemi() bool {
 	switch p.cur.kind {
 	case tSemi, tRBrace, tEOF:
@@ -150,7 +147,6 @@ func (p *parser) isGeneralSemi() bool {
 	return p.cur.nl
 }
 
-// eatGeneralSemi is Parser::eat_general_semi.
 func (p *parser) eatGeneralSemi() bool {
 	if p.cur.kind == tSemi {
 		p.bump()
@@ -176,7 +172,6 @@ func (p *parser) with(set, clear ctxFlags, f func() *node) *node {
 
 func (p *parser) allowIn(f func() *node) *node { return p.with(cIncludeIn, 0, f) }
 
-// parseModule is Parser::parse_module.
 func (p *parser) parseModule() *node {
 	p.ctx = cTopLevel
 	if p.cur.kind == tShebang {
@@ -185,11 +180,12 @@ func (p *parser) parseModule() *node {
 	return &node{kids: p.parseBlockBody(false, true)}
 }
 
-// --- Statements (parser/stmt.rs, parser/module_item.rs) ---
+// --- Statements ---
 
 // parseBlockBody is parse_block_body: statements up to a `}` (hasEnd) or
-// the end of the input. module picks the handle_import_export of
-// module_item.rs over the one of stmt.rs.
+// the end of the input. With module, `import` and `export` start
+// declarations. Without it, a statement starts with `import` only as `import(`
+// or `import.`, and never with `export`.
 func (p *parser) parseBlockBody(hasEnd, module bool) []*node {
 	var stmts []*node
 	for {
@@ -212,7 +208,6 @@ func (p *parser) parseBlockBody(hasEnd, module bool) []*node {
 	return stmts
 }
 
-// parseStmtLike is parse_stmt_like.
 func (p *parser) parseStmtLike(includeDecl, module bool) *node {
 	start := p.cur.start
 	if p.cur.is("import") || p.cur.is("export") {
@@ -222,7 +217,7 @@ func (p *parser) parseStmtLike(includeDecl, module bool) *node {
 			}
 			return p.parseExport()
 		}
-		// handle_import_export of stmt.rs
+		// Outside a module only `import(` and `import.` expressions parse.
 		if p.cur.is("import") && (p.peek().kind == tLParen || p.peek().kind == tDot) {
 			e := p.parseExpr()
 			p.eatGeneralSemi()
@@ -233,10 +228,8 @@ func (p *parser) parseStmtLike(includeDecl, module bool) *node {
 	return p.parseStmtInternal(start, includeDecl)
 }
 
-// parseStmt is parse_stmt.
 func (p *parser) parseStmt() *node { return p.parseStmtLike(false, false) }
 
-// parseStmtInternal is parse_stmt_internal.
 func (p *parser) parseStmtInternal(start int, includeDecl bool) *node {
 	topLevel := p.ctx&cTopLevel != 0
 	cur := &p.cur
@@ -372,7 +365,6 @@ func (p *parser) parseLabelledStmt() *node {
 	return p.with(0, cTopLevel, p.parseStmt)
 }
 
-// parseBlock is parse_block.
 func (p *parser) parseBlock() *node {
 	p.expect(tLBrace)
 	saved := p.ctx
@@ -397,7 +389,6 @@ func (p *parser) parseIfStmt() *node {
 	return n
 }
 
-// parseReturnStmt is parse_return_stmt.
 func (p *parser) parseReturnStmt() *node {
 	p.bump()
 	var arg *node
@@ -412,7 +403,6 @@ func (p *parser) parseReturnStmt() *node {
 	return &node{kids: []*node{arg}}
 }
 
-// parseDoStmt is parse_do_stmt.
 func (p *parser) parseDoStmt() *node {
 	p.bump()
 	body := p.with(0, cTopLevel, p.parseStmt)
@@ -424,7 +414,6 @@ func (p *parser) parseDoStmt() *node {
 	return &node{kids: []*node{body, test}}
 }
 
-// parseTryStmt is parse_try_stmt.
 func (p *parser) parseTryStmt() *node {
 	p.bump()
 	block := p.parseBlock()
@@ -449,7 +438,6 @@ func (p *parser) parseCatchClause() *node {
 	return &node{kids: []*node{param, p.parseBlock()}}
 }
 
-// parseFinallyBlock is parse_finally_block.
 func (p *parser) parseFinallyBlock() *node {
 	if !p.eatKw("finally") {
 		return nil
@@ -457,7 +445,6 @@ func (p *parser) parseFinallyBlock() *node {
 	return p.parseBlock()
 }
 
-// parseSwitchStmt is parse_switch_stmt.
 func (p *parser) parseSwitchStmt() *node {
 	p.bump()
 	p.expect(tLParen)
@@ -485,7 +472,6 @@ func (p *parser) parseSwitchStmt() *node {
 	return n
 }
 
-// parseVarStmt is parse_var_stmt.
 func (p *parser) parseVarStmt(forLoop bool) *node {
 	kind := p.cur.kw
 	p.bump()
@@ -522,7 +508,6 @@ func (p *parser) parseVarStmt(forLoop bool) *node {
 	return n
 }
 
-// parseVarDeclarator is parse_var_declarator.
 func (p *parser) parseVarDeclarator(forLoop bool, kind string) *node {
 	name := p.parseBindingPatOrIdent(kind != "var")
 	var init *node
@@ -606,7 +591,6 @@ func (p *parser) parseForHead() (*node, string) {
 	return p.parseNormalForHead(init), ""
 }
 
-// parseForEachHead is parse_for_each_head.
 func (p *parser) parseForEachHead(left *node) (*node, string) {
 	isOf := p.cur.is("of")
 	p.bump()
@@ -619,7 +603,6 @@ func (p *parser) parseForEachHead(left *node) (*node, string) {
 	return &node{kids: []*node{left, right}}, "in"
 }
 
-// parseNormalForHead is parse_normal_for_head.
 func (p *parser) parseNormalForHead(init *node) *node {
 	n := &node{kids: []*node{init}}
 	if !p.eat(tSemi) {
@@ -632,7 +615,6 @@ func (p *parser) parseNormalForHead(init *node) *node {
 	return n
 }
 
-// parseImport is parse_import.
 func (p *parser) parseImport() *node {
 	if k := p.peek().kind; k == tDot || k == tLParen {
 		e := p.parseExpr()
@@ -705,12 +687,10 @@ func (p *parser) parseWithClause() *node {
 	return nil
 }
 
-// parseImportedBinding is parse_imported_binding.
 func (p *parser) parseImportedBinding() *node {
 	return p.with(0, cInAsync|cInGenerator, func() *node { return p.parseBindingIdent(false) })
 }
 
-// parseImportSpecifier is parse_import_specifier.
 func (p *parser) parseImportSpecifier() {
 	switch {
 	case p.cur.kind == tStr:
@@ -729,7 +709,6 @@ func (p *parser) parseImportSpecifier() {
 	}
 }
 
-// parseModuleExportName is parse_module_export_name.
 func (p *parser) parseModuleExportName() {
 	if p.cur.kind != tStr && p.cur.kind != tWord {
 		p.fail()
@@ -737,7 +716,6 @@ func (p *parser) parseModuleExportName() {
 	p.bump()
 }
 
-// parseExport is parse_export.
 func (p *parser) parseExport() *node {
 	p.bump()
 	if p.cur.kind == tEOF {
@@ -805,7 +783,6 @@ func (p *parser) parseExport() *node {
 	return &node{}
 }
 
-// parseFromClauseAndSemi is parse_from_clause_and_semi.
 func (p *parser) parseFromClauseAndSemi() *node {
 	p.expectKw("from")
 	if p.cur.kind != tStr {
@@ -817,7 +794,7 @@ func (p *parser) parseFromClauseAndSemi() *node {
 	return &node{kids: []*node{with}}
 }
 
-// --- Functions and classes (parser/class_and_fn.rs) ---
+// --- Functions and classes ---
 
 // parseFnDecl is parse_fn_decl and parse_async_fn_decl (asyncStart is the
 // start of `async`, -1 without).
@@ -862,7 +839,6 @@ func setFlag(c, f ctxFlags, on bool) ctxFlags {
 	return c &^ f
 }
 
-// parseMaybeOptBindingIdent is parse_maybe_opt_binding_ident.
 func (p *parser) parseMaybeOptBindingIdent(required, disallowLet bool) *node {
 	if required || (p.cur.kind == tWord && !p.cur.isReserved()) {
 		return p.parseBindingIdent(disallowLet)
@@ -913,7 +889,6 @@ func (p *parser) parseFnBlockOrExprBody(isAsync bool) *node {
 	})
 }
 
-// parseFormalParams is parse_formal_params.
 func (p *parser) parseFormalParams() []*node {
 	var params []*node
 	rest := false
@@ -956,7 +931,6 @@ func (p *parser) parseFormalParamPat() *node {
 	return pat
 }
 
-// parseBindingElement is parse_binding_element.
 func (p *parser) parseBindingElement() *node {
 	left := p.parseBindingPatOrIdent(false)
 	if p.eat(tEq) {
@@ -966,7 +940,6 @@ func (p *parser) parseBindingElement() *node {
 	return left
 }
 
-// parseBindingPatOrIdent is parse_binding_pat_or_ident.
 func (p *parser) parseBindingPatOrIdent(disallowLet bool) *node {
 	switch p.cur.kind {
 	case tWord:
@@ -980,7 +953,6 @@ func (p *parser) parseBindingPatOrIdent(disallowLet bool) *node {
 	return nil
 }
 
-// parseArrayBindingPat is parse_array_binding_pat.
 func (p *parser) parseArrayBindingPat() *node {
 	p.bump()
 	n := &node{kind: nArrayPat}
@@ -1034,7 +1006,6 @@ func (p *parser) parseObjectPat() *node {
 	return n
 }
 
-// parseBindingObjectProp is parse_binding_object_prop.
 func (p *parser) parseBindingObjectProp() *node {
 	if p.eat(tDotDotDot) {
 		return &node{kind: nRestPat, kids: []*node{p.parseBindingPatOrIdent(false)}}
@@ -1053,7 +1024,6 @@ func (p *parser) parseBindingObjectProp() *node {
 	return &node{kind: nAssignPatProp, key: key, kids: []*node{value}}
 }
 
-// parseBindingIdent is parse_binding_ident.
 func (p *parser) parseBindingIdent(disallowLet bool) *node {
 	if disallowLet && p.cur.is("let") {
 		p.fail()
@@ -1070,7 +1040,6 @@ func (p *parser) parseBindingIdent(disallowLet bool) *node {
 	return id
 }
 
-// parseIdent is parse_ident.
 func (p *parser) parseIdent(inclYield, inclAwait bool) *node {
 	t := p.cur
 	if t.kind != tWord {
@@ -1101,7 +1070,6 @@ func (p *parser) parseIdent(inclYield, inclAwait bool) *node {
 	return nil
 }
 
-// parseIdentName is parse_ident_name.
 func (p *parser) parseIdentName() *node {
 	if p.cur.kind != tWord {
 		p.fail()
@@ -1111,7 +1079,6 @@ func (p *parser) parseIdentName() *node {
 	return id
 }
 
-// parsePrivateName is parse_private_name.
 func (p *parser) parsePrivateName() *node {
 	start := p.cur.start
 	p.bump()
@@ -1123,7 +1090,6 @@ func (p *parser) parsePrivateName() *node {
 	return &node{kind: nPrivateName, start: start, end: p.prevEnd, sym: id.sym}
 }
 
-// parsePropName is Parser::parse_prop_name.
 func (p *parser) parsePropName() *propKey {
 	t := p.cur
 	switch t.kind {
@@ -1149,7 +1115,6 @@ func (p *parser) parsePropName() *propKey {
 	return nil
 }
 
-// parseClassPropName is parse_class_prop_name.
 func (p *parser) parseClassPropName() *propKey {
 	if p.cur.kind == tHash {
 		name := p.parsePrivateName()
@@ -1165,7 +1130,6 @@ func isConstructorKey(k *propKey) bool {
 	return (k.kind == pkIdent || k.kind == pkStr) && k.sym == "constructor"
 }
 
-// parseClassDecl is parse_class_decl.
 func (p *parser) parseClassDecl(classStart int) *node {
 	class, ident := p.parseClass(classStart, true)
 	return &node{kind: nClassDecl, name: ident, kids: []*node{class}}
@@ -1203,7 +1167,6 @@ func (p *parser) parseClass(classStart int, identRequired bool) (*node, *node) {
 	return class, ident
 }
 
-// isClassProperty is is_class_property.
 func (p *parser) isClassProperty(asi bool) bool {
 	if p.cur.kind == tEq || p.cur.kind == tRBrace {
 		return true
@@ -1214,7 +1177,6 @@ func (p *parser) isClassProperty(asi bool) bool {
 	return p.cur.kind == tSemi
 }
 
-// parseClassMember is parse_class_member.
 func (p *parser) parseClassMember() *node {
 	start := p.cur.start
 	isStatic := false
@@ -1233,7 +1195,6 @@ func (p *parser) parseClassMember() *node {
 	return p.parseClassMemberWithIsStatic(start, isStatic)
 }
 
-// parseClassMemberWithIsStatic is parse_class_member_with_is_static.
 func (p *parser) parseClassMemberWithIsStatic(start int, isStatic bool) *node {
 	if isStatic && p.cur.kind == tLBrace {
 		return p.parseStaticBlock()
@@ -1293,7 +1254,6 @@ func (p *parser) parseClassMemberWithIsStatic(start int, isStatic bool) *node {
 	return nil
 }
 
-// parseStaticBlock is parse_static_block.
 func (p *parser) parseStaticBlock() *node {
 	return p.with(cInStaticBlock|cInClassField, 0, p.parseBlock)
 }
@@ -1329,9 +1289,8 @@ func (p *parser) makeProperty(start int, key *propKey) *node {
 	return &node{key: key, kids: []*node{key.expr, value}}
 }
 
-// --- Expressions (parser/expr.rs, parser/object.rs) ---
+// --- Expressions ---
 
-// parseExpr is parse_expr.
 func (p *parser) parseExpr() *node {
 	e := p.parseAssignmentExpr()
 	if p.cur.kind != tComma {
@@ -1345,7 +1304,6 @@ func (p *parser) parseExpr() *node {
 	return seq
 }
 
-// parseExprOrSpread is parse_expr_or_spread.
 func (p *parser) parseExprOrSpread() *node {
 	start := p.cur.start
 	if p.eat(tDotDotDot) {
@@ -1355,7 +1313,6 @@ func (p *parser) parseExprOrSpread() *node {
 	return p.parseAssignmentExpr()
 }
 
-// parseAssignmentExpr is parse_assignment_expr_base.
 func (p *parser) parseAssignmentExpr() *node {
 	if p.ctx&cInGenerator != 0 && p.cur.is("yield") {
 		return p.parseYieldExpr()
@@ -1380,7 +1337,6 @@ func (p *parser) parseAssignmentExpr() *node {
 	return p.finishAssignmentExpr(start, cond)
 }
 
-// finishAssignmentExpr is finish_assignment_expr.
 func (p *parser) finishAssignmentExpr(start int, cond *node) *node {
 	op := p.cur.kind
 	if !op.isAssignOp() {
@@ -1421,7 +1377,6 @@ func isAssignTarget(pat *node) bool {
 	return isSimpleAssignTarget(pat)
 }
 
-// parseCondExpr is parse_cond_expr.
 func (p *parser) parseCondExpr() *node {
 	start := p.cur.start
 	test := p.parseBinExpr()
@@ -1486,7 +1441,6 @@ func (p *parser) parseBinOpRecursively(left *node, minPrec int) *node {
 	}
 }
 
-// parseUnaryExpr is parse_unary_expr.
 func (p *parser) parseUnaryExpr() *node {
 	start := p.cur.start
 	switch {
@@ -1547,7 +1501,6 @@ func (p *parser) parseAwaitExpr(awaitStart int) *node {
 	return &node{kind: nAwait, start: start, end: p.prevEnd, kids: []*node{arg}}
 }
 
-// parseYieldExpr is parse_yield_expr.
 func (p *parser) parseYieldExpr() *node {
 	start := p.cur.start
 	p.bump()
@@ -1563,7 +1516,6 @@ func (p *parser) parseYieldExpr() *node {
 	return &node{kind: nYield, start: start, end: p.prevEnd, kids: []*node{arg}}
 }
 
-// parseLhsExpr is parse_lhs_expr.
 func (p *parser) parseLhsExpr() *node {
 	start := p.cur.start
 	if p.cur.is("super") {
@@ -1592,7 +1544,6 @@ func (p *parser) parseLhsExpr() *node {
 	return p.parseSubscripts(call, false, false)
 }
 
-// parseArgs is parse_args.
 func (p *parser) parseArgs() []*node {
 	p.expect(tLParen)
 	var args []*node
@@ -1625,7 +1576,6 @@ func (p *parser) parseSubscripts(e *node, noCall, noComputedMember bool) *node {
 
 func isOptChain(e *node) bool { return e.kind == nOptChain && !e.paren }
 
-// parseSubscript is parse_subscript.
 func (p *parser) parseSubscript(start int, callee *node, noCall, noComputedMember bool) (*node, bool) {
 	questionDot := false
 	if p.cur.kind == tQuestion && p.peek().kind == tDot {
@@ -1662,7 +1612,6 @@ func (p *parser) parseSubscript(start int, callee *node, noCall, noComputedMembe
 	return callee, false
 }
 
-// parseMaybePrivateName is parse_maybe_private_name.
 func (p *parser) parseMaybePrivateName() *node {
 	if p.cur.kind == tHash {
 		return p.parsePrivateName()
@@ -1719,7 +1668,6 @@ func (p *parser) parseDynamicImportOrImportMeta(start int, noCall bool) *node {
 	return p.parseSubscripts(&node{kind: nCall, start: start, end: p.prevEnd, kids: args}, false, false)
 }
 
-// parseMemberExprOrNewExpr is parse_member_expr_or_new_expr.
 func (p *parser) parseMemberExprOrNewExpr(isNew bool) *node {
 	start := p.cur.start
 	if p.eatKw("new") {
@@ -1761,7 +1709,6 @@ func (p *parser) parseMemberExprOrNewExpr(isNew bool) *node {
 	return p.parseSubscripts(obj, true, false)
 }
 
-// parsePrimaryExpr is parse_primary_expr.
 func (p *parser) parsePrimaryExpr() *node {
 	start := p.cur.start
 	canBeArrow := p.potentialArrowStart == start
@@ -1801,7 +1748,6 @@ func (p *parser) parsePrimaryExpr() *node {
 	return p.parsePrimaryExprRest(start, canBeArrow)
 }
 
-// parseLit is parse_lit.
 func (p *parser) parseLit() *node {
 	t := p.cur
 	lit := &litValue{}
@@ -1840,7 +1786,6 @@ func (p *parser) tryParseRegexp(start int) *node {
 	return &node{kind: nLit, start: start, end: p.prevEnd, lit: &litValue{kind: litRegex, str: t.word, flags: t.flags}}
 }
 
-// tryParseAsyncStart is try_parse_async_start.
 func (p *parser) tryParseAsyncStart(canBeArrow bool) *node {
 	if p.peek().is("function") && !p.linebreakBeforePeeked() {
 		asyncStart := p.cur.start
@@ -1855,7 +1800,6 @@ func (p *parser) tryParseAsyncStart(canBeArrow bool) *node {
 	return nil
 }
 
-// parsePrimaryExprRest is parse_primary_expr_rest.
 func (p *parser) parsePrimaryExprRest(start int, canBeArrow bool) *node {
 	t := p.cur
 	switch {
@@ -1907,7 +1851,6 @@ func (p *parser) tryParseArrowExpr(start int, id *node, idIsAsync, canBeArrow bo
 	return id
 }
 
-// parseArrayLit is parse_array_lit.
 func (p *parser) parseArrayLit() *node {
 	start := p.cur.start
 	p.bump()
@@ -1928,7 +1871,6 @@ func (p *parser) parseArrayLit() *node {
 	return n
 }
 
-// parseObjectExpr is parse_object_expr.
 func (p *parser) parseObjectExpr() *node {
 	start := p.cur.start
 	p.bump()
@@ -1943,7 +1885,6 @@ func (p *parser) parseObjectExpr() *node {
 	return n
 }
 
-// parseExprObjectProp is parse_expr_object_prop.
 func (p *parser) parseExprObjectProp() *node {
 	start := p.cur.start
 	if p.eat(tDotDotDot) {
@@ -2012,7 +1953,6 @@ func (p *parser) parseExprObjectProp() *node {
 	return &node{kind: nSetterProp, start: start, end: p.prevEnd, key: key2, kids: append(kids, body)}
 }
 
-// parseNoSubTpl is parse_no_substitution_template_literal.
 func (p *parser) parseNoSubTpl(tagged bool) *node {
 	t := p.cur
 	if t.badCooked && !tagged {
@@ -2056,7 +1996,6 @@ func (p *parser) parseTpl(tagged bool) *node {
 	}
 }
 
-// parseTaggedTpl is parse_tagged_tpl.
 func (p *parser) parseTaggedTpl(tag *node) *node {
 	var tpl *node
 	if p.cur.kind == tNoSubTpl {
@@ -2156,7 +2095,6 @@ func (p *parser) parseArgsOrPats() []*node {
 	return items
 }
 
-// parseParenItemsAsParams is parse_paren_items_as_params.
 func (p *parser) parseParenItemsAsParams(items []*node) []*node {
 	var params []*node
 	for i, item := range items {
@@ -2175,7 +2113,7 @@ func (p *parser) parseParenItemsAsParams(items []*node) []*node {
 	return params
 }
 
-// --- Patterns (parser/pat.rs) ---
+// --- Patterns ---
 
 // patType is PatType.
 type patType uint8

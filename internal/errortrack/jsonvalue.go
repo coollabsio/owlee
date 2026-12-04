@@ -18,15 +18,15 @@ import (
 )
 
 // A decoded JSON value is nil, bool, json.Number, string, []any, or
-// map[string]any. Numbers keep the text serde_json would print, so a stored
-// payload has the same bytes as one the Rust server wrote.
+// map[string]any. Numbers keep the canonical text of canonicalNumber, so the
+// same payload always stores the same bytes.
 
 var errNotJSON = errors.New("not valid JSON")
 
-// serde_json refuses input nested deeper than this.
+// Input nested deeper than this is refused.
 const maxJSONDepth = 128
 
-// decodeValue parses one JSON document the way serde_json::from_slice does:
+// decodeValue parses one JSON document strictly:
 // valid UTF-8, paired surrogate escapes, nothing after the value, and a
 // bounded depth.
 func decodeValue(data []byte) (any, error) {
@@ -69,7 +69,7 @@ func canonical(value any) (any, error) {
 	return value, nil
 }
 
-// canonicalNumber prints a number literal as serde_json does: an integer that
+// canonicalNumber prints a number literal in canonical form: an integer that
 // fits u64 or i64 as it is, anything else as the shortest float.
 func canonicalNumber(literal string) (json.Number, error) {
 	if !strings.ContainsAny(literal, ".eE") {
@@ -88,8 +88,7 @@ func canonicalNumber(literal string) (json.Number, error) {
 	return json.Number(platform.FormatF64(float)), nil
 }
 
-// marshalValue prints compact JSON with sorted object keys, as
-// serde_json::to_string prints a Value.
+// marshalValue prints compact JSON with sorted object keys.
 func marshalValue(value any) string {
 	encoded, err := app.MarshalJSON(value)
 	if err != nil {
@@ -98,7 +97,7 @@ func marshalValue(value any) string {
 	return string(encoded)
 }
 
-// toValue is serde_json::to_value: the JSON of value as a decoded value, so
+// toValue is the JSON of value as a decoded value, so
 // that it prints with sorted keys.
 func toValue(value any) any {
 	encoded, err := json.Marshal(value)
@@ -216,7 +215,7 @@ func truncate(value string, max int) string {
 	return string(runes[:max-1]) + "…"
 }
 
-// lowercase is Rust's str::to_lowercase: the full Unicode mapping, with the
+// lowercase applies the full Unicode mapping, with the
 // final sigma and the dotted capital I that strings.ToLower gets wrong.
 func lowercase(text string) string {
 	return cases.Lower(language.Und).String(text)

@@ -2,7 +2,7 @@
 // database, and the mover takes them to the bucket while `blobs_in_s3` is on,
 // or back while it is off. A row's `location` says where its blob is; the
 // object key comes from the row. See
-// docs/specs/2026-12-03-object-storage-design.md. (storage.rs, s3.rs)
+// docs/specs/2026-12-03-object-storage-design.md.
 package storage
 
 import (

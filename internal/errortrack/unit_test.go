@@ -114,19 +114,19 @@ func TestReplayURLsAreScrubbedDeduplicatedAndCapped(t *testing.T) {
 	equal(t, len([]rune(cleanURLs([]string{strings.Repeat("é", 3000)})[0])), maxURLChars)
 }
 
-func TestTheUserHashMatchesTheRustServer(t *testing.T) {
-	// The values the Rust tests pin for the development key.
+func TestTheUserHashIsPinned(t *testing.T) {
+	// The pinned values for the development key.
 	equal(t, hashUserKey(platform.DevelopmentAppKey, "ada@example.com"), "957c08a814973a92f58c6fde7b473f56")
 	equal(t, hashUserKey(platform.DevelopmentAppKey, "203.0.113.9"), "3175967edba216098b979bd5862a67fb")
 	equal(t, hashUserKey(platform.DevelopmentAppKey, "  Ada@Example.COM "), "957c08a814973a92f58c6fde7b473f56")
-	// Rust lowercases a final sigma to `ς` and the dotted capital I to `i̇`.
+	// lowercase maps a final sigma to `ς` and the dotted capital I to `i̇`.
 	equal(t, lowercase("ΌΔΟΣ ΣΑΣ İ"), "όδος σας i̇")
 	hashes := identityHashes(platform.DevelopmentAppKey,
 		map[string]any{"id": " 9 ", "email": "{{auto}}", "username": "9", "ip_address": ""}, "id", "email", "username", "ip_address")
 	equal(t, len(hashes), 1)
 }
 
-func TestSentryKeysAreReadAsTheRustServerReadsThem(t *testing.T) {
+func TestReadsSentryKeysFromHeadersAndDSNs(t *testing.T) {
 	for header, key := range map[string]string{
 		"Sentry sentry_key=abc, sentry_version=7":    "abc",
 		"Sentry sentry_version=7,sentry_key=\"abc\"": "abc",

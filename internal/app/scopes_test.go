@@ -9,9 +9,9 @@ import (
 	"github.com/coollabsio/owlee/internal/platform"
 )
 
-// The scope names are stored in api_tokens.scopes_json, so they are the Rust
-// names in the Rust order (api_tokens::PRODUCTS).
-func TestGrantableScopesAreTheRustScopes(t *testing.T) {
+// The scope names are stored in api_tokens.scopes_json, so stored tokens need
+// them unchanged. The test also pins their canonical order.
+func TestGrantableScopesKeepTheirStoredNames(t *testing.T) {
 	want := "errors:read errors:write errors:delete replays:read sourcemaps:write " +
 		"projects:read projects:write projects:delete status:read status:write status:delete " +
 		"agents:read agents:write agents:delete notifications:read notifications:write notifications:delete " +
@@ -108,7 +108,7 @@ func TestProjectsSQL(t *testing.T) {
 	}
 }
 
-// MCP reaches the product routes only, as Rust's product_routes router.
+// MCP reaches the product routes only.
 func TestServeProductSkipsOtherRoutes(t *testing.T) {
 	routes := NewRoutes(&App{Config: &platform.Config{}})
 	ok := func(w http.ResponseWriter, _ *http.Request) error {

@@ -289,8 +289,8 @@ func redisCommand(conn net.Conn, reader *bufio.Reader, args []string, expected s
 
 func elapsedMs(started time.Time) int64 { return time.Since(started).Milliseconds() }
 
-// ioError words a network failure as the Rust server did, because stored
-// check errors are shown next to older ones: `Connection refused (os error 111)`.
+// ioError words a network failure in the format of older stored check errors,
+// because they are shown next to each other: `Connection refused (os error 111)`.
 func ioError(err error) string {
 	var errno syscall.Errno
 	if errors.As(err, &errno) {
@@ -323,7 +323,7 @@ func errorChain(err error) string {
 	if errors.As(err, &dnsError) {
 		return "error sending request: client error (Connect): dns error: " + ioError(err)
 	}
-	// The Rust server refused private addresses in its resolver.
+	// A private address is refused at name resolution, so it reads as a DNS error.
 	if errors.Is(err, app.ErrPrivateAddress) {
 		return "error sending request: client error (Connect): dns error: " + app.PrivateRefused
 	}

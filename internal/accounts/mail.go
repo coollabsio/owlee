@@ -15,7 +15,7 @@ import (
 	"github.com/coollabsio/owlee/internal/platform"
 )
 
-// lettre's default network timeout.
+// smtpTimeout is the network timeout of an SMTP connection.
 const smtpTimeout = 60 * time.Second
 
 // effectiveSMTP is the saved mail server, else OWLEE_SMTP_*.
@@ -69,7 +69,7 @@ func sendEmail(ctx context.Context, smtp platform.SMTPConfig, to, subject, text 
 	}
 	if smtp.Username != nil && smtp.Password != nil {
 		options = append(options,
-			gomail.WithSMTPAuthCustom(&lettreAuth{smtp.Host, *smtp.Username, *smtp.Password, nil}))
+			gomail.WithSMTPAuthCustom(&plainLoginAuth{smtp.Host, *smtp.Username, *smtp.Password, nil}))
 	}
 	client, err := gomail.NewClient(smtp.Host, options...)
 	if err != nil {
@@ -81,16 +81,15 @@ func sendEmail(ctx context.Context, smtp platform.SMTPConfig, to, subject, text 
 	return nil
 }
 
-// lettreAuth uses the first of PLAIN and LOGIN that the server offers, as
-// lettre's DEFAULT_MECHANISMS, with names matched exactly as lettre parses
-// EHLO. go-mail's auto-discovery may pick SCRAM or CRAM-MD5, which the Rust
-// server never used.
-type lettreAuth struct {
+// plainLoginAuth uses the first of PLAIN and LOGIN that the server offers,
+// with the names in the EHLO reply matched exactly. It never picks SCRAM or
+// CRAM-MD5, which go-mail's auto-discovery may pick.
+type plainLoginAuth struct {
 	host, username, password string
 	chosen                   gomailsmtp.Auth
 }
 
-func (l *lettreAuth) Start(server *gomailsmtp.ServerInfo) (string, []byte, error) {
+func (l *plainLoginAuth) Start(server *gomailsmtp.ServerInfo) (string, []byte, error) {
 	switch {
 	case slices.Contains(server.Auth, "PLAIN"):
 		l.chosen = gomailsmtp.PlainAuth("", l.username, l.password, l.host, false)
@@ -102,11 +101,11 @@ func (l *lettreAuth) Start(server *gomailsmtp.ServerInfo) (string, []byte, error
 	return l.chosen.Start(server)
 }
 
-func (l *lettreAuth) Next(fromServer []byte, more bool) ([]byte, error) {
+func (l *plainLoginAuth) Next(fromServer []byte, more bool) ([]byte, error) {
 	return l.chosen.Next(fromServer, more)
 }
 
-// permanentSMTP is a 5xx reply, which lettre calls permanent. Connection,
+// permanentSMTP is a 5xx reply, which is permanent. Connection,
 // TLS, and 4xx failures may pass on a later attempt.
 func permanentSMTP(err error) bool {
 	var send *gomail.SendError

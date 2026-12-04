@@ -150,7 +150,7 @@ func hexID() string {
 	return strings.ReplaceAll(platform.NewID().String(), "-", "")
 }
 
-// sample is the event of the Rust tests, with the given fields replaced.
+// sample is a PHP error event, with the given fields replaced.
 func sample(changes map[string]any) map[string]any {
 	var event map[string]any
 	json.Unmarshal([]byte(`{
@@ -299,7 +299,7 @@ func postEvent(t *testing.T, env *apptest.Env, target errorApp, body []byte, hea
 	return send(t, env, nil, "POST", "/api/"+target.id+"/envelope/?sentry_key="+target.key, body, headers...)
 }
 
-// failure is a small JavaScript event, as the ingest guard tests of the Rust server send.
+// failure is a small JavaScript event for the ingest guard tests.
 func failure(id, message string) map[string]any {
 	return map[string]any{
 		"event_id": id,

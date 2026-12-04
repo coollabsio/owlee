@@ -26,13 +26,13 @@ func WriteJSON(w http.ResponseWriter, status int, value any) {
 		status = http.StatusInternalServerError
 		encoded, _ = json.Marshal(platform.ProblemInternal())
 	}
-	// Above net/http's buffer the body would go chunked; axum sends the length.
+	// Above net/http's buffer the body would go chunked, so set the length.
 	w.Header().Set("Content-Length", strconv.Itoa(len(encoded)))
 	w.WriteHeader(status)
 	w.Write(encoded)
 }
 
-// MarshalJSON prints value as serde_json does: compact, no trailing newline,
+// MarshalJSON prints value compact, with no trailing newline,
 // <, >, and & unescaped, and U+2028 and U+2029 raw. encoding/json escapes the
 // last two in every string, also inside a json.RawMessage.
 func MarshalJSON(value any) (json.RawMessage, error) {
@@ -73,13 +73,12 @@ func rawLineSeparators(encoded []byte) []byte {
 	return out
 }
 
-// DecodeJSON reads a JSON body into target with the status codes and texts of
-// axum's Json extractor, as plain text: 415 without a JSON Content-Type, 413
-// over the route's body limit, 400 for text that is not JSON, 422 for JSON of
-// the wrong shape. checkSerde words the 400 and 422 as serde_json does; see
-// serde.go for how a Go type stands for the Rust type. Keys match field names
-// exactly, as serde matches them; encoding/json alone would also take `Name`
-// for `name`.
+// DecodeJSON reads a JSON body into target and answers a bad body in plain
+// text: 415 without a JSON Content-Type, 413 over the route's body limit, 400
+// for text that is not JSON, 422 for JSON of the wrong shape. checkSerde words
+// the 400 and 422; see serde.go for how a Go type describes the body it
+// accepts. Keys match field names exactly; encoding/json alone would also take
+// `Name` for `name`.
 func DecodeJSON(r *http.Request, target any) error {
 	if !jsonContentType(r.Header.Get("Content-Type")) {
 		return Plain(http.StatusUnsupportedMediaType, "Expected request with `Content-Type: application/json`")
@@ -123,7 +122,7 @@ func jsonContentType(header string) bool {
 }
 
 // PathID parses the path value as an ID. A value that is not a canonical
-// UUIDv7 is 400 in plain text, as axum's Path<Id> rejects it.
+// UUIDv7 is 400 in plain text.
 func PathID(r *http.Request, name string) (platform.ID, error) {
 	id, err := platform.ParseID(r.PathValue(name))
 	if err != nil {
@@ -132,7 +131,7 @@ func PathID(r *http.Request, name string) (platform.ID, error) {
 	return id, nil
 }
 
-// BadQuery is the 400 of a query string that does not parse, as axum's Query rejects it.
+// BadQuery is the 400 of a query string that does not parse, in plain text.
 func BadQuery(detail string) *Error {
 	return Plain(http.StatusBadRequest, "Failed to deserialize query string: "+detail)
 }

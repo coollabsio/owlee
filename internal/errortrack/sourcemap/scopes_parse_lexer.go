@@ -92,12 +92,10 @@ const (
 	tWord
 )
 
-// isBinOp is Token::is_bin_op.
 func (k tokKind) isBinOp() bool {
 	return (k >= tEqEq && k <= tNullish) || (k >= tPlus && k <= tAmp)
 }
 
-// isAssignOp is Token::is_assign_op.
 func (k tokKind) isAssignOp() bool {
 	return k == tEq || (k >= tPlusEq && k <= tNullishEq)
 }
@@ -181,7 +179,6 @@ func init() {
 	}
 }
 
-// isKnownIdent is Token::is_known_ident.
 func (t *jsToken) isKnownIdent() bool {
 	return t.kind == tWord && t.kw != "" && !hardKeywords[t.kw]
 }
@@ -201,7 +198,6 @@ func (t *jsToken) is(kw string) bool {
 	return t.kind == tWord && t.kw == kw
 }
 
-// startsExpr is Token::starts_expr.
 func (t *jsToken) startsExpr() bool {
 	switch t.kind {
 	case tPlus, tMinus, tBang, tLParen, tLBrace, tLBracket, tTplHead, tNoSubTpl, tPlusPlus, tMinusMinus,
@@ -218,7 +214,6 @@ func (t *jsToken) startsExpr() bool {
 	return false
 }
 
-// followsKeywordLet is Token::follows_keyword_let.
 func (t *jsToken) followsKeywordLet() bool {
 	switch t.kind {
 	case tLBrace, tLBracket:
@@ -334,7 +329,6 @@ func isLineTerminator(r rune) bool {
 	return r == '\n' || r == '\r' || r == 0x2028 || r == 0x2029
 }
 
-// isIrregularWhitespace is whitespace::is_irregular_whitespace.
 func isIrregularWhitespace(r rune) bool {
 	switch {
 	case r == 0x0b, r == 0x0c, r == 0xa0, r == 0xfeff, r == 0x85, r == 0x1680, r >= 0x2000 && r <= 0x200b,
@@ -344,7 +338,6 @@ func isIrregularWhitespace(r rune) bool {
 	return false
 }
 
-// isIdentStart is CharExt::is_ident_start.
 func isIdentStart(r rune) bool {
 	if r < utf8.RuneSelf {
 		return r == '$' || r == '_' || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z')
@@ -352,7 +345,6 @@ func isIdentStart(r rune) bool {
 	return unicode.Is(idStartTable, r)
 }
 
-// isIdentPart is CharExt::is_ident_part.
 func isIdentPart(r rune) bool {
 	if r < utf8.RuneSelf {
 		return r == '$' || r == '_' || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9')
@@ -435,7 +427,7 @@ func (l *jsLexer) skipBlockComment() {
 	// UnterminatedBlockComment is a recoverable error.
 }
 
-// readToken is Lexer::read_token: the byte handlers of lexer/table.rs.
+// readToken reads one token with the handler for its first byte.
 func (l *jsLexer) readToken() jsToken {
 	c := l.src[l.pos]
 	switch {
@@ -1201,7 +1193,6 @@ func (l *jsLexer) readRadixNumber(radix int) jsToken {
 	return jsToken{kind: tNum, num: v}
 }
 
-// parseInteger is number::parse_integer.
 func parseInteger(s string, radix int) float64 {
 	// MAX_FAST_INT_LEN: the digits of MAX_SAFE_INT in the radix, minus one.
 	fast := 15

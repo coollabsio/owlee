@@ -649,8 +649,7 @@ func applyIngestEnv(ingest *IngestConfig) error {
 	return nil
 }
 
-// parseUnsigned accepts what Rust's unsigned `parse` accepts: digits with an
-// optional leading plus sign.
+// parseUnsigned accepts digits with an optional leading plus sign.
 func parseUnsigned(text string, bits int) (uint64, error) {
 	return strconv.ParseUint(strings.TrimPrefix(text, "+"), 10, bits)
 }

@@ -21,7 +21,7 @@ const (
 
 // Seed creates the demo account, monitors, status page, and incident history.
 // It reports false, and changes nothing, when the database already has an
-// account. (seed::seed)
+// account.
 func Seed(ctx context.Context, a *app.App) (bool, error) {
 	var users int64
 	if err := a.DB.QueryRowContext(ctx, "SELECT COUNT(*) AS n FROM users").Scan(&users); err != nil {
@@ -176,7 +176,8 @@ func newDemoMonitor(projectID platform.ID, name, description string, jobType sta
 }
 
 // insertDemoMonitor writes an HTTP GET every 20 seconds with no headers and
-// no body, sealed as repo::SealedRequest seals them. (repo::insert_monitor)
+// no body, each sealed under its column and the monitor id as the status
+// package seals them.
 func insertDemoMonitor(ctx context.Context, db *platform.Database, key platform.AppKey, m *demoMonitor) error {
 	now := m.now.Millis()
 	// Matches fillDays: healthy since the degraded day 12 days ago, down for the last day.
@@ -263,7 +264,7 @@ func fillRecent(ctx context.Context, db *platform.Database, m *demoMonitor, up b
 	return nil
 }
 
-// replaceComponents lists the monitors on the page in order. (repo::replace_components)
+// replaceComponents lists the monitors on the page in order.
 func replaceComponents(ctx context.Context, db *platform.Database, pageID platform.ID, monitors []*demoMonitor, now platform.TimestampMillis) error {
 	tx, err := db.Begin(ctx)
 	if err != nil {
@@ -302,7 +303,6 @@ type demoUpdate struct {
 }
 
 // insertIncident writes the incident and its updates in one transaction.
-// (repo::insert_incident, repo::insert_update)
 func insertIncident(ctx context.Context, db *platform.Database, incident demoIncident, updates []demoUpdate) error {
 	tx, err := db.Begin(ctx)
 	if err != nil {
@@ -357,7 +357,7 @@ func insertOpen(ctx context.Context, db *platform.Database, worker *demoMonitor,
 	})
 }
 
-// insertDemoMaintenance plans a failover drill on the database monitor. (repo::insert_maintenance)
+// insertDemoMaintenance plans a failover drill on the database monitor.
 func insertDemoMaintenance(ctx context.Context, db *platform.Database, database *demoMonitor, pageID platform.ID, now int64) error {
 	tx, err := db.Begin(ctx)
 	if err != nil {
@@ -381,7 +381,7 @@ func insertDemoMaintenance(ctx context.Context, db *platform.Database, database 
 }
 
 // insertDemoChannel adds an email channel to the demo address, its config
-// sealed as repo::seal_channel_config seals it. (repo::insert_channel)
+// sealed as the status package seals a channel config.
 func insertDemoChannel(ctx context.Context, db *platform.Database, key platform.AppKey, workspaceID platform.ID, now platform.TimestampMillis) error {
 	id := platform.NewID().String()
 	config, err := app.MarshalJSON(object{"to": app.DemoEmail})

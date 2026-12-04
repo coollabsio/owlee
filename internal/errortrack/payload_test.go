@@ -103,7 +103,7 @@ func TestNumbersPrintAsSerdeJSONPrintsThem(t *testing.T) {
 		equal(t, marshalValue(mustValue(t, literal)), want)
 	}
 	equal(t, marshalValue(mustValue(t, `{"b":"<a&b>","a":[1,null,true]}`)), `{"a":[1,null,true],"b":"<a&b>"}`)
-	// serde_json leaves U+2028 and U+2029 raw. A backslash before `u2028` is not that character.
+	// marshalValue leaves U+2028 and U+2029 raw. A backslash before `u2028` is not that character.
 	equal(t, marshalValue(mustValue(t, `"a\u2028b\u2029c \\u2028 \\\u2029 \b\f\u001f\u007f"`)), "\"a\u2028b\u2029c \\\\u2028 \\\\\u2029 \\b\\f\\u001f\u007f\"")
 	for _, bad := range []string{"", "{} x", "[1,]", "\xff", "1e999", strings.Repeat("[", 128) + strings.Repeat("]", 128)} {
 		if _, err := decodeValue([]byte(bad)); err == nil {
@@ -176,7 +176,7 @@ func TestNormalizesExceptionStackAndGroupsWithoutNumbers(t *testing.T) {
 	firstException(other)["value"] = "disk full on volume 99"
 	other["event_id"] = "ffff"
 	equal(t, normalizeEvent(other).Fingerprint, event.Fingerprint)
-	// The Rust server stores this fingerprint for the same event.
+	// The fingerprint is pinned, so stored issues keep grouping new events.
 	equal(t, event.Fingerprint, fingerprintHex("RuntimeException\nsave@Store.php"))
 }
 

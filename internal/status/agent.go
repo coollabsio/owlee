@@ -454,13 +454,13 @@ func sleep(ctx context.Context, wait time.Duration) bool {
 
 // RunAgent runs checks from this network and reports them to an Owlee server,
 // until ctx ends. configPath "" means the checks come from the environment
-// only. targets are the connectivity targets. (agent::run)
+// only. targets are the connectivity targets.
 func RunAgent(ctx context.Context, serverURL, token, configPath string, targets []string) error {
 	checks, err := loadChecks(configPath)
 	if err != nil {
 		return err
 	}
-	// reqwest without its gzip feature sends no Accept-Encoding.
+	// Requests to the server carry no Accept-Encoding.
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.DisableCompression = true
 	server := &agentServer{
