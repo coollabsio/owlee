@@ -1,0 +1,9 @@
+TypeError: Cannot read property 'reduce' of null
+    at sumPrices (address at index.android.bundle:1:2048)
+    at parseOrderTotal (address at index.android.bundle:1:2122)
+    at main (address at index.android.bundle:1:2003)
+    at anonymous (address at index.android.bundle:1:1962)
+    at loadModuleImplementation (address at index.android.bundle:1:1747)
+    at guardedLoadModule (address at index.android.bundle:1:1288)
+    at metroRequire (address at index.android.bundle:1:890)
+    at global (address at index.android.bundle:1:421)
