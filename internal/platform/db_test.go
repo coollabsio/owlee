@@ -11,6 +11,16 @@ import (
 	"github.com/coollabsio/owlee/internal/platform"
 )
 
+func openSQLite(t *testing.T, path string) *platform.Database {
+	t.Helper()
+	database, err := platform.Connect(context.Background(), platform.SQLiteConfig(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { database.Close() })
+	return database
+}
+
 // engines is SQLite, plus Postgres when OWLEE_TEST_POSTGRES_URL is set.
 func engines(t *testing.T) map[string]*platform.Database {
 	t.Helper()

@@ -1,6 +1,6 @@
 # Owlee
 
-Owlee is a self-hosted uptime monitor, status page, incident desk, error tracker, and cookieless web analytics tool from [coolLabs](https://github.com/coollabsio), the team behind [Coolify](https://github.com/coollabsio/coolify). One Rust binary serves the API, runs the checks, and hosts the React app. SQLite is the default database. Postgres is the same schema and the same queries, selected with a URL.
+Owlee is a self-hosted uptime monitor, status page, incident desk, error tracker, and cookieless web analytics tool from [coolLabs](https://github.com/coollabsio), the team behind [Coolify](https://github.com/coollabsio/coolify). One Go binary serves the API, runs the checks, and hosts the React app. SQLite is the default database. Postgres is the same schema and the same queries, selected with a URL.
 
 > [!WARNING]
 > Owlee is early software, and 0.1.0 is its first release. Do not use it for systems where a failure can cause a large financial loss. From 0.1.0 on, each release migrates the database forward when it starts. There is no downgrade. A binary refuses to start on a database that a newer release migrated. Back up before you upgrade, and pin a version tag such as `ghcr.io/coollabsio/owlee:0.1.0` instead of `latest`. The API and the configuration can still change between releases. [Upgrading](#upgrading) has the steps.
@@ -33,13 +33,13 @@ These features are not built yet. The idea for metrics, logs, and traces comes f
 
 ## Run it
 
-You need Rust 1.99 (see `rust-toolchain.toml`) and [Bun](https://bun.sh) 1.2 or newer.
+You need Go 1.27 (the `go` line of `go.mod`) and [Bun](https://bun.sh) 1.2 or newer.
 
 ```bash
 cd apps/web && bun install && bun run build
 export OWLEE_ENV=development   # unset means production
-cargo run -p owlee-server -- seed
-cargo run -p owlee-server -- serve --listen 127.0.0.1:43123
+go run ./cmd/owlee seed
+go run ./cmd/owlee serve --listen 127.0.0.1:43123
 ```
 
 Open http://127.0.0.1:43123.
@@ -54,7 +54,7 @@ Open http://127.0.0.1:43123.
 
 The database file is `data/owlee.sqlite`. The Docker default is `/var/lib/owlee/owlee.sqlite`. A custom `OWLEE_DATABASE_PATH` is used as written. Migrations run on startup.
 
-Without Bun on the PATH, `cargo test` still works. `apps/server/build.rs` writes a placeholder page when `apps/web/dist` is missing, so the binary compiles before the UI is built.
+Without Bun on the PATH, `go test ./...` still works. The binary embeds a placeholder page when `apps/web/dist` is missing, so it compiles before the UI is built.
 
 ### Postgres
 
@@ -62,10 +62,10 @@ Leave the SQLite path in place (it is unused for data) and set `OWLEE_DATABASE_U
 
 ```bash
 export OWLEE_DATABASE_URL=postgres://owlee:owlee@127.0.0.1:5432/owlee
-cargo run -p owlee-server -- serve --listen 127.0.0.1:43123
+go run ./cmd/owlee serve --listen 127.0.0.1:43123
 ```
 
-The URL must start with `postgres://` or `postgresql://`. Integer columns are `BIGINT` so one SQL file decodes as `i64` on both engines. A migration is applied once, inside a transaction, and its SHA-256 is stored in `schema_migrations`. A later binary with different SQL for that version refuses to start. Make a new migration with `just new-migration <name>`. It makes `apps/server/migrations/<UTC timestamp>_<name>.sql`, so parallel branches do not collide. `apps/server/build.rs` finds the files and refuses a version that is not a timestamp or a duplicate version. Do not edit a migration after it is merged.
+The URL must start with `postgres://` or `postgresql://`. Integer columns are `BIGINT` so one SQL file decodes as a 64-bit integer on both engines. A migration is applied once, inside a transaction, and its SHA-256 is stored in `schema_migrations`. A later binary with different SQL for that version refuses to start. Make a new migration with `just new-migration <name>`. It makes `migrations/<UTC timestamp>_<name>.sql`, so parallel branches do not collide. The binary embeds the files and refuses a version that is not a timestamp or a duplicate version. Do not edit a migration after it is merged.
 
 Copy `.env.example` to `.env.local` if you want the variables written down. The process reads the environment directly. `just dev` sources `.env.local` when that file exists.
 
@@ -138,26 +138,26 @@ just test
 just build    # release binary with the UI embedded
 ```
 
-`just` is optional. The same commands are `bun install --frozen-lockfile` in `apps/web`, `cargo test --workspace`, and `cargo build --release -p owlee-server` after `bun run build`.
+`just` is optional. The same commands are `bun install --frozen-lockfile` in `apps/web`, `go test ./...`, and `CGO_ENABLED=0 go build -o target/owlee ./cmd/owlee` after `bun run build`. `just conformance` runs the black-box suite in [`conformance/`](conformance/README.md) against the binary.
 
-Frontend dev proxies `/api` to the Rust process. Production does not proxy: the binary serves both.
+Frontend dev proxies `/api` to the Go process. Production does not proxy: the binary serves both.
 
 ## Tests
 
 ```bash
-cargo test --workspace
+just test             # go vet ./... and go test ./...
+just conformance      # the black-box suite against target/owlee
 ```
 
-Domain tests cover assertions, the failure threshold, uptime math (maintenance is excluded), slugs, and incident resolution. Server tests create the owner with a setup token, run an HTTP check against a local server, open an incident after a failure, publish a status page, skip a check during maintenance, deliver a signed webhook, skip checks when the host is offline, and sync agent checks. Other server tests cover setup tokens, registration and SMTP settings, read-only members, email links for registration and password reset, sessions, the origin check, error ingest, API tokens and their scopes, the MCP endpoint, and analytics with short links.
+Unit tests in `internal/` cover assertions, the failure threshold, uptime math (maintenance is excluded), slugs, incident resolution, and the migration runner. The [conformance suite](conformance/README.md) starts the binary and drives it over HTTP and the CLI: setup tokens, registration and SMTP settings, read-only members, email links for registration and password reset, sessions, the origin check, checks, incidents, status pages, signed webhooks, agents, error ingest, API tokens and their scopes, the MCP endpoint, and analytics with short links.
 
-Postgres tests run only when these are set:
+Postgres tests run only when `OWLEE_TEST_POSTGRES_URL` is set:
 
 ```bash
-export OWLEE_TEST_POSTGRES_URL=postgres://status:status@127.0.0.1:5432/status_platform
-export OWLEE_APP_POSTGRES_URL=postgres://status:status@127.0.0.1:5432/status_app
+export OWLEE_TEST_POSTGRES_URL=postgres://owlee:owlee@127.0.0.1:5432/owlee_unit
 ```
 
-`OWLEE_TEST_POSTGRES_URL` runs the migration runner test in `crates/platform`. `OWLEE_APP_POSTGRES_URL` starts the server on Postgres in the `flow`, `errors`, `insights`, and `api_tokens` tests. Use two empty databases. The platform test resets its own schema.
+The `internal/` packages share that database, and `just test` migrates it first. For the conformance suite, the URL names a server whose user can create databases: each test gets a database of its own.
 
 ## Docker
 
@@ -363,7 +363,7 @@ Send the token as a bearer token. The token sets the workspace, so `X-Owlee-Work
 curl -H "Authorization: Bearer $OWLEE_TOKEN" "https://owlee.example.com/api/error-issues?status=unresolved"
 ```
 
-The token API has an OpenAPI 3.1 document at `<origin>/api/v1/openapi.json`. Anyone can read it without a token, and its `servers` entry is this instance's `OWLEE_PUBLIC_ORIGIN` plus `/api`. `/api/openapi.json` serves the newest version. The source is [`apps/server/openapi/v1.json`](apps/server/openapi/v1.json). Each operation names the scope it needs in `x-required-scope`, and its `operationId` is the MCP tool name where a tool exists. The `v1` in the URL is the API version. A new field or route raises the minor number of `info.version` (`1.0.0` to `1.1.0`). A removed or changed field or route makes a `v2` document at a new URL, and `v1` stays while its routes exist. A server test calls every operation in the document with a token and checks the status and the response body against its schema.
+The token API has an OpenAPI 3.1 document at `<origin>/api/v1/openapi.json`. Anyone can read it without a token, and its `servers` entry is this instance's `OWLEE_PUBLIC_ORIGIN` plus `/api`. `/api/openapi.json` serves the newest version. The source is [`openapi/v1.json`](openapi/v1.json). Each operation names the scope it needs in `x-required-scope`, and its `operationId` is the MCP tool name where a tool exists. The `v1` in the URL is the API version. A new field or route raises the minor number of `info.version` (`1.0.0` to `1.1.0`). A removed or changed field or route makes a `v2` document at a new URL, and `v1` stays while its routes exist. A server test calls every operation in the document with a token and checks the status and the response body against its schema.
 
 The MCP endpoint is `<origin>/api/mcp` (Streamable HTTP, JSON responses, no sessions). It takes the same bearer token and not the cookie. A request with an `Origin` other than `OWLEE_PUBLIC_ORIGIN` gets `403`. The tools are `list_error_apps`, `list_issues`, `get_issue`, `list_issue_events`, `get_event`, and `update_issue_status`, and a client sees only the tools that its token's scopes allow. Claude Code:
 
@@ -513,9 +513,9 @@ Owlee follows [Orbit](https://github.com/coollabsio/orbit)'s layout and leaves o
 
 | Orbit | Owlee |
 | --- | --- |
-| `apps/server` binary embeds the web app | `apps/server`, binary name `owlee` |
-| `crates/platform` (config, db, auth, migrations) | `crates/platform` |
-| `crates/orbit` domain rules | `crates/status` |
+| `apps/server` binary embeds the web app | `cmd/owlee`, binary name `owlee` |
+| `crates/platform` (config, db, auth, migrations) | `internal/platform` |
+| `crates/orbit` domain rules | `internal/status` |
 | `apps/web` Vite, React, Tailwind | `apps/web` |
 | SQLite file, or Postgres via `ORBIT_DATABASE_URL` | SQLite file, or Postgres via `OWLEE_DATABASE_URL` |
 | `MigrationRunner`, checksums in `schema_migrations` | same |
@@ -531,13 +531,12 @@ The interface takes Coolify's dark shell with a blue accent in place of Coolify'
 ## Layout
 
 ```
-apps/server     API, scheduler, checker, agent mode, error ingest, analytics, short links, repositories, migrations
+cmd/owlee       The owlee binary: serve, agent mode, and the CLI commands
+internal        API, scheduler, checker, error ingest, analytics, short links, repositories; see internal/README.md
+migrations      SQL migrations for SQLite and Postgres
+openapi         The OpenAPI document of the token API
+conformance     Black-box test suite that runs the binary
 apps/web        React dashboard, public status page, and public share pages
-crates/platform Config, SQLite/Postgres pool, migrations, passwords, ids
-crates/status   Assertions, state machine, uptime, slugs, notification signing
-crates/insights Cookieless visitor ids, URL parsing, user-agent classification, short-link rules
-crates/errors   Sentry envelope parsing, event normalization, issue fingerprinting
-crates/telemetry OTLP decoding, log normalization, the log search language
 deploy          Docker Compose
 docs            README screenshots
 examples        PHP, JavaScript, and Rust programs that send errors
@@ -549,7 +548,7 @@ examples        PHP, JavaScript, and Rust programs that send errors
 
 ## Attribution
 
-Cookieless analytics and the link shortener reimplement [Beacon](https://github.com/ShadowArcanist/beacons) by ShadowArcanist, which is MIT licensed. Copyright (c) 2026 ShadowArcanist. The tracker in `apps/server/src/insights/tracker.js` is wire-compatible with Beacon's tracker and also defines `window.owleeEvent`. See [NOTICE](NOTICE).
+Cookieless analytics and the link shortener reimplement [Beacon](https://github.com/ShadowArcanist/beacons) by ShadowArcanist, which is MIT licensed. Copyright (c) 2026 ShadowArcanist. The tracker in `internal/insights/tracker.js` is wire-compatible with Beacon's tracker and also defines `window.owleeEvent`. See [NOTICE](NOTICE).
 
 Point Coolify at `ghcr.io/coollabsio/owlee:0.1.0`. `OWLEE_IMAGE` is the compose override. The source repository is `https://github.com/coollabsio/owlee`. API problem URLs use `https://owlee.io/problems/...`.
 

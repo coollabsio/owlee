@@ -23,12 +23,12 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      # scripts/release.sh tags the commit that sets the version in Cargo.toml.
-      - name: Check the tag against Cargo.toml
+      # scripts/release.sh tags the commit that sets the version in internal/platform/version.go.
+      - name: Check the tag against the version
         run: |
           version="$(bash scripts/version.sh)"
           [ "${GITHUB_REF_NAME}" = "v${version}" ] || {
-            echo "the tag is ${GITHUB_REF_NAME}, but Cargo.toml sets ${version}" >&2
+            echo "the tag is ${GITHUB_REF_NAME}, but internal/platform/version.go sets ${version}" >&2
             exit 1
           }
 

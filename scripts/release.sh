@@ -6,7 +6,7 @@ set -euo pipefail
 
 OPTION="$*"
 CHANGE_DIRECTORY=.changes
-RELEASE_FILES=(CHANGELOG.md "$CHANGE_DIRECTORY" Cargo.toml Cargo.lock apps/web/package.json)
+RELEASE_FILES=(CHANGELOG.md "$CHANGE_DIRECTORY" internal/platform/version.go apps/web/package.json)
 WORK_DIR="$(mktemp -d)"
 
 BOLD=$'\033[1m' BLUE=$'\033[34m' GREEN=$'\033[32m' YELLOW=$'\033[33m' RED=$'\033[31m' DIM=$'\033[2m' RESET=$'\033[0m'
@@ -42,7 +42,7 @@ main() {
 	ok "$CHANGE_DIRECTORY is empty, CHANGELOG.md lists the changes now"
 	if [ "$new_version" != "$version" ]; then
 		bash scripts/version.sh "$new_version" > /dev/null
-		ok "Cargo.toml, Cargo.lock and apps/web/package.json set $version → $BOLD$new_version$RESET"
+		ok "internal/platform/version.go and apps/web/package.json set $version → $BOLD$new_version$RESET"
 	fi
 	commit
 	push
@@ -68,13 +68,13 @@ read_version() {
 	version="$(bash scripts/version.sh)"
 	first=''
 	if [ -z "$(git tag --list 'v*')" ]; then
-		# no release yet: the first one releases the version in Cargo.toml as it is
+		# no release yet: the first one releases the version in internal/platform/version.go as it is
 		first=true
 		ok "Owlee has no release yet, ${BOLD}v$version$RESET is the first one"
 		return
 	fi
 	git rev-parse --quiet --verify "refs/tags/v$version" > /dev/null \
-		|| die "Cargo.toml sets $version, which has no tag v$version yet: release it first (push the tag v$version)"
+		|| die "internal/platform/version.go sets $version, which has no tag v$version yet: release it first (push the tag v$version)"
 	ok "Owlee $BOLD$version$RESET is the latest release"
 }
 

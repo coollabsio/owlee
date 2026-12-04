@@ -12,48 +12,7 @@ permissions:
   contents: read
 
 jobs:
-  test:
-    runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_USER: status
-          POSTGRES_PASSWORD: status
-          POSTGRES_DB: status
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd "pg_isready -U status -d status"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 12
-    env:
-      OWLEE_TEST_POSTGRES_URL: postgres://status:status@127.0.0.1:5432/status_platform
-      OWLEE_APP_POSTGRES_URL: postgres://status:status@127.0.0.1:5432/status_app
-    steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@1.99.1
-        with:
-          components: rustfmt
-      - uses: Swatinem/rust-cache@v2
-        with:
-          # Branches restore the cache from main but do not write their own.
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - uses: oven-sh/setup-bun@v2
-      - name: Create test databases
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y postgresql-client
-          PGPASSWORD=status psql -h 127.0.0.1 -U status -d status -c "CREATE DATABASE status_platform"
-          PGPASSWORD=status psql -h 127.0.0.1 -U status -d status -c "CREATE DATABASE status_app"
-      # Build the UI first, so the server tests check the real embedded index.html.
-      - name: Frontend build
-        run: cd apps/web && bun install --frozen-lockfile && bun run build
-      - name: Backend tests
-        run: cargo test --workspace
-
   # image.yml and release.yml publish these binaries, so they do not compile again.
-  # They are the Go port. The Rust server stays tested above until it is removed.
   static:
     name: static release build (${{ matrix.arch }})
     strategy:
@@ -76,7 +35,7 @@ jobs:
       - name: Build static binary
         run: |
           CGO_ENABLED=0 go build -trimpath \
-            -ldflags="-s -w -X github.com/coollabsio/owlee/internal/platform.Version=$(scripts/version.sh)" \
+            -ldflags="-s -w" \
             -o owlee-${{ matrix.arch }}-linux ./cmd/owlee
       - name: Smoke-run the binary
         run: |
@@ -89,8 +48,8 @@ jobs:
           path: owlee-${{ matrix.arch }}-linux
           retention-days: 7
 
-  go:
-    name: go build, vet, test, conformance
+  test:
+    name: build, vet, test, conformance
     runs-on: ubuntu-24.04
     env:
       # internal/ tests share this database. The conformance suite makes and

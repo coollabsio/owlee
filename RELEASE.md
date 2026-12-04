@@ -1,7 +1,7 @@
 # Releases
 
-Every release is tagged `v<version>`, such as `v0.1.0`. `[workspace.package] version` in `Cargo.toml` is the Owlee
-version. Only `main` releases.
+Every release is tagged `v<version>`, such as `v0.1.0`. `const Version` in `internal/platform/version.go` is the
+Owlee version, and `scripts/version.sh` prints it. Only `main` releases.
 
 > [!IMPORTANT]
 > A pushed `v*` tag releases its version. `scripts/release.sh` makes the tag; do not push one by hand.
@@ -22,7 +22,7 @@ version. Only `main` releases.
     scripts/release.sh
     ```
 
-    The first release takes the version in `Cargo.toml` (`0.1.0`) as it is.
+    The first release takes the version in `internal/platform/version.go` (`0.1.0`) as it is.
 
 4. The tag push runs two workflows. Both run the CI tests first:
     - `.github/workflows/image.yml` tags the image `<version>`, `<major>.<minor>` and `latest` on ghcr.io

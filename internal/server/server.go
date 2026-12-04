@@ -13,7 +13,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/coollabsio/owlee/apps/server/migrations"
 	"github.com/coollabsio/owlee/apps/web"
 	"github.com/coollabsio/owlee/internal/accounts"
 	"github.com/coollabsio/owlee/internal/app"
@@ -24,6 +23,7 @@ import (
 	"github.com/coollabsio/owlee/internal/status"
 	"github.com/coollabsio/owlee/internal/storage"
 	"github.com/coollabsio/owlee/internal/telemetry"
+	"github.com/coollabsio/owlee/migrations"
 )
 
 // No route streams, so a request that runs longer than this is stuck.

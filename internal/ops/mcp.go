@@ -12,9 +12,9 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/coollabsio/owlee/apps/server/openapi"
 	"github.com/coollabsio/owlee/internal/app"
 	"github.com/coollabsio/owlee/internal/platform"
+	"github.com/coollabsio/owlee/openapi"
 )
 
 // MCP is a remote MCP server over Streamable HTTP. Every reply is one JSON

@@ -1,11 +1,11 @@
 version: 2
 updates:
-  - package-ecosystem: cargo
-    directory: /
+  - package-ecosystem: gomod
+    directories: [/, /conformance]
     schedule:
       interval: weekly
     groups:
-      cargo:
+      go:
         update-types: [minor, patch]
     ignore:
       # Major versions need their own change and testing; do them by hand.
@@ -32,14 +32,11 @@ updates:
     groups:
       actions:
         patterns: ["*"]
-    ignore:
-      # The CI toolchain follows rust-toolchain.toml. Bump both together.
-      - dependency-name: dtolnay/rust-toolchain
 
   - package-ecosystem: docker
     directory: /
     schedule:
       interval: weekly
     ignore:
-      # The rust image follows rust-toolchain.toml. Bump both together.
-      - dependency-name: rust
+      # The golang image follows the go directive in go.mod. Bump both together.
+      - dependency-name: golang

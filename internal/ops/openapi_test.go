@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/coollabsio/owlee/apps/server/openapi"
 	"github.com/coollabsio/owlee/internal/apptest"
+	"github.com/coollabsio/owlee/openapi"
 )
 
 func TestOpenAPIDocumentIsPublicAndNamesThisInstance(t *testing.T) {

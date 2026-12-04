@@ -9,24 +9,21 @@ RUN bun install --frozen-lockfile
 COPY apps/web/ ./
 RUN bun run build
 
-# Matches rust-toolchain.toml, so rustup does not download a second toolchain.
-FROM rust:1.99.1-bookworm AS build
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends pkg-config \
-    && rm -rf /var/lib/apt/lists/*
+# Matches the go directive in go.mod, so the toolchain is not downloaded again.
+FROM golang:1.27.3-bookworm AS build
 WORKDIR /src
-COPY rust-toolchain.toml Cargo.toml Cargo.lock ./
-COPY crates/ crates/
-COPY apps/server/ apps/server/
+COPY go.mod go.sum ./
+RUN go mod download
+COPY cmd/ cmd/
+COPY internal/ internal/
+COPY migrations/ migrations/
+COPY openapi/ openapi/
+COPY apps/web/embed.go apps/web/
+COPY apps/web/dist-placeholder/ apps/web/dist-placeholder/
 COPY --from=web /src/apps/web/dist/ apps/web/dist/
-# The cache mounts keep the registry and compiled dependencies between local
-# builds. They are not in the image, so copy the binary out.
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    --mount=type=cache,target=/src/target \
-    cargo build --locked --release -p owlee-server \
-    && cp target/release/owlee /owlee
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /owlee ./cmd/owlee
 
-# Holds only /owlee. CI replaces this stage with its static musl binary:
+# Holds only /owlee. CI replaces this stage with its static binary:
 # --build-context server=<directory with owlee>.
 FROM scratch AS server
 COPY --from=build /owlee /owlee
