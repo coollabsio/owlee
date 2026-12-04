@@ -16,9 +16,10 @@ func Boot(ctx context.Context, a *app.App) error {
 	return privatizeEvents(ctx, a.DB, a.Config.AppKey)
 }
 
-// Register adds the routes of this package.
+// Register adds the routes of this package and sets a.Hooks.PosthogException.
 func Register(r *app.Routes, a *app.App) {
 	h := &handlers{a: a}
+	a.Hooks.PosthogException = h.posthogException
 
 	r.Product(app.ProductErrors, "GET /error-apps", h.listApps)
 	r.Product(app.ProductErrors, "POST /error-apps", h.createApp)

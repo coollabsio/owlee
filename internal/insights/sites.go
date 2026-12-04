@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/coollabsio/owlee/internal/accounts"
@@ -56,7 +57,7 @@ type quotaBody struct {
 // index, so the list stays one statement.
 const siteColumns = "s.id, s.project_id, s.public_id, s.name, s.domain, s.color, s.public_slug, " +
 	"s.public_enabled, s.public_threshold, s.public_sections, s.created_at, s.daily_quota, " +
-	"s.accept_without_origin, " +
+	"s.accept_without_origin, s.posthog_error_app_id, " +
 	"(SELECT wp.workspace_id FROM projects wp WHERE wp.id = s.project_id) AS workspace_id, " +
 	"(SELECT MAX(e.timestamp) FROM insight_events e WHERE e.site_id = s.id) AS last_event_at, " +
 	"(SELECT CAST(COUNT(DISTINCT e.session_id) AS BIGINT) FROM insight_events e " +
@@ -71,6 +72,7 @@ type siteRow struct {
 	createdAt                                                int64
 	dailyQuota                                               *int64
 	acceptWithoutOrigin                                      int64
+	posthogErrorAppID                                        *string
 	workspaceID                                              string
 	lastEventAt                                              *int64
 	visitors24h, pageviews24h                                int64
@@ -80,7 +82,7 @@ func scanSite(rows interface{ Scan(...any) error }) (siteRow, error) {
 	var row siteRow
 	err := rows.Scan(&row.id, &row.projectID, &row.publicID, &row.name, &row.domain, &row.color, &row.publicSlug,
 		&row.publicEnabled, &row.publicThreshold, &row.publicSections, &row.createdAt, &row.dailyQuota,
-		&row.acceptWithoutOrigin, &row.workspaceID, &row.lastEventAt, &row.visitors24h, &row.pageviews24h)
+		&row.acceptWithoutOrigin, &row.posthogErrorAppID, &row.workspaceID, &row.lastEventAt, &row.visitors24h, &row.pageviews24h)
 	return row, err
 }
 
@@ -401,6 +403,44 @@ func (s *service) setSiteOrigin(w http.ResponseWriter, r *http.Request) error {
 	return s.writeSite(w, r, member.WorkspaceID, id)
 }
 
+type posthogErrorsBody struct {
+	PosthogErrorAppID *string `json:"posthog_error_app_id"`
+}
+
+// setSitePosthogErrors names the error app that takes the `$exception` events
+// of the site's PostHog SDKs, or none.
+func (s *service) setSitePosthogErrors(w http.ResponseWriter, r *http.Request) error {
+	member, err := s.a.RequireMember(r)
+	if err != nil {
+		return err
+	}
+	var body posthogErrorsBody
+	if err := app.DecodeJSON(r, &body); err != nil {
+		return err
+	}
+	if err := member.RequireEditor(); err != nil {
+		return err
+	}
+	ctx := r.Context()
+	id := r.PathValue("id")
+	if err := requireSite(ctx, s.a.DB, member, id); err != nil {
+		return err
+	}
+	if body.PosthogErrorAppID != nil {
+		if err := requireErrorApp(ctx, s.a.DB, member, *body.PosthogErrorAppID); err != nil {
+			return err
+		}
+	}
+	result, err := s.a.DB.ExecContext(ctx,
+		"UPDATE insight_sites SET posthog_error_app_id = $1 WHERE id = $2 "+
+			"AND project_id IN (SELECT id FROM projects WHERE workspace_id = $3)",
+		body.PosthogErrorAppID, id, member.WorkspaceID.String())
+	if err := changedOne(result, err); err != nil {
+		return err
+	}
+	return s.writeSite(w, r, member.WorkspaceID, id)
+}
+
 func (s *service) fetchSite(ctx context.Context, workspaceID platform.ID, id string) (obj, error) {
 	site, err := scanSite(s.a.DB.QueryRowContext(ctx, "SELECT "+siteColumns+" FROM insight_sites s WHERE s.id = $2 "+
 		"AND s.project_id IN (SELECT id FROM projects WHERE workspace_id = $3)",
@@ -446,6 +486,7 @@ func (s *service) siteJSON(ctx context.Context, site siteRow) (obj, error) {
 		"tracker_url":           origin + "/data.js",
 		"posthog_host":          origin + "/api/posthog",
 		"accept_without_origin": site.acceptWithoutOrigin != 0,
+		"posthog_error_app_id":  site.posthogErrorAppID,
 		"last_event_at":         site.lastEventAt,
 		"visitors_24h":          site.visitors24h,
 		"pageviews_24h":         site.pageviews24h,
@@ -486,6 +527,25 @@ type requireFunc func(ctx context.Context, db platform.Querier, member *app.Memb
 func requireSite(ctx context.Context, db platform.Querier, member *app.Member, id string) error {
 	return requireOwned(ctx, db, "SELECT s.project_id FROM insight_sites s JOIN projects p ON p.id = s.project_id "+
 		"WHERE s.id = $1 AND p.workspace_id = $2", member, id)
+}
+
+// requireErrorApp is 404 unless the error app is in the workspace and the
+// token's limit shows it, by its project or by the app itself, as the errors
+// API shows apps.
+func requireErrorApp(ctx context.Context, db platform.Querier, member *app.Member, id string) error {
+	var projectID platform.ID
+	err := db.QueryRowContext(ctx, "SELECT a.project_id FROM error_apps a JOIN projects p ON p.id = a.project_id "+
+		"WHERE a.id = $1 AND p.workspace_id = $2", id, member.WorkspaceID.String()).Scan(&projectID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return app.NotFound()
+	}
+	if err != nil {
+		return err
+	}
+	if member.Limit != nil && !slices.Contains(member.Limit.ErrorApps, id) && !slices.Contains(member.Limit.Projects, projectID) {
+		return app.NotFound()
+	}
+	return nil
 }
 
 // requireLink is 404 unless the link is in the workspace and the token's limit

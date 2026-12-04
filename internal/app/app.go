@@ -6,6 +6,7 @@ package app
 
 import (
 	"context"
+	"net/http"
 	"reflect"
 	"runtime"
 	"sync"
@@ -132,6 +133,11 @@ type Hooks struct {
 	// whether it wrote the response. Called for GET and HEAD requests that
 	// match no route, before the web app is served.
 	HostRedirect HostRedirect
+	// Set by errortrack. The PostHog intake hands it a `$exception` event of a
+	// site that names the error app appID, and the app's own rules apply. at
+	// is the event time in unix seconds. It reports whether the event is
+	// stored. A refusal by the app's rules is no error: ErrorIntake counts it.
+	PosthogException func(r *http.Request, appID string, event map[string]any, at int64) (bool, error)
 }
 
 // App is the state every handler and background job shares. Fields are set at

@@ -1862,6 +1862,32 @@
         }
       }
     },
+    "/sites/{id}/posthog-errors": {
+      "parameters": [{ "$ref": "#/components/parameters/SiteId" }],
+      "put": {
+        "operationId": "set_site_posthog_errors",
+        "summary": "Send errors from PostHog SDKs to an error app",
+        "tags": ["Sites"],
+        "x-required-scope": "insights:write",
+        "description": "The error app that takes the `$exception` events of the site's PostHog SDKs, or `null` to drop them. The app's own rules apply to them. The app must be in the same workspace, and a token with a resource limit must reach it.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": { "schema": { "$ref": "#/components/schemas/SitePosthogErrors" } }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The site.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Site" } } }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "422": { "$ref": "#/components/responses/ValidationFailed" }
+        }
+      }
+    },
     "/sites/{id}/public": {
       "parameters": [{ "$ref": "#/components/parameters/SiteId" }],
       "put": {
@@ -5116,7 +5142,7 @@
       },
       "Site": {
         "type": "object",
-        "required": ["id", "project_id", "public_id", "name", "domain", "color", "public_slug", "public_enabled", "public_threshold", "public_sections", "created_at", "verified", "tracker_url", "posthog_host", "accept_without_origin", "last_event_at", "visitors_24h", "pageviews_24h", "ingest_open", "intake", "daily_quota", "quota_override", "used_today", "quota_exceeded", "resets_at"],
+        "required": ["id", "project_id", "public_id", "name", "domain", "color", "public_slug", "public_enabled", "public_threshold", "public_sections", "created_at", "verified", "tracker_url", "posthog_host", "accept_without_origin", "posthog_error_app_id", "last_event_at", "visitors_24h", "pageviews_24h", "ingest_open", "intake", "daily_quota", "quota_override", "used_today", "quota_exceeded", "resets_at"],
         "properties": {
           "id": { "type": "string" },
           "project_id": { "type": "string", "format": "uuid" },
@@ -5137,6 +5163,10 @@
           "tracker_url": { "type": "string", "description": "The URL of the tracker script." },
           "posthog_host": { "type": "string", "description": "The host to configure in a PostHog SDK." },
           "accept_without_origin": { "type": "boolean" },
+          "posthog_error_app_id": {
+            "type": ["string", "null"],
+            "description": "The error app that takes the `$exception` events of PostHog SDKs, or `null` when they are dropped."
+          },
           "last_event_at": { "type": ["integer", "null"], "description": "Unix seconds." },
           "visitors_24h": { "type": "integer" },
           "pageviews_24h": { "type": "integer" },
@@ -5187,6 +5217,16 @@
         "type": "object",
         "required": ["accept_without_origin"],
         "properties": { "accept_without_origin": { "type": "boolean" } }
+      },
+      "SitePosthogErrors": {
+        "type": "object",
+        "required": ["posthog_error_app_id"],
+        "properties": {
+          "posthog_error_app_id": {
+            "type": ["string", "null"],
+            "description": "An error app id, or `null` to drop the events."
+          }
+        }
       },
       "InsightsPublicSettings": {
         "type": "object",

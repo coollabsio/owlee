@@ -5,7 +5,7 @@ import { BarList, DailyBars, Stat } from "@/components/charts";
 import { CodeBlock, GuideStep } from "@/components/setup-guide";
 import { type Column, DataTable } from "@/components/data-table";
 import { Button, ConfirmDialog, Dialog, Empty, ErrorText, Field, Input, LayerCard, PageHeader, Select, Skeleton, Spinner, StatusBadge } from "@/components/ui";
-import { api, type InsightOverview, type InsightRow, type InsightSite } from "@/lib/api";
+import { api, type ErrorApp, type InsightOverview, type InsightRow, type InsightSite } from "@/lib/api";
 import { ProjectField, ProjectTag } from "@/components/project";
 import { useCanEdit } from "@/lib/me";
 import { cleanHost, siteName } from "@/lib/site-host";
@@ -651,7 +651,7 @@ function SettingsPanel({ site }: { site: InsightSite }) {
         </div>
       </LayerCard>
       <SiteQuota key={String(site.quota_override ?? "inherit")} site={site} />
-      <PostHogCard key={String(site.accept_without_origin)} site={site} />
+      <PostHogCard key={`${site.accept_without_origin}:${site.posthog_error_app_id}`} site={site} />
       <PublicCard site={site} />
       <DangerCard site={site} />
     </div>
@@ -786,12 +786,23 @@ function PostHogCard({ site }: { site: InsightSite }) {
   const client = useQueryClient();
   const canEdit = useCanEdit();
   const [enabled, setEnabled] = useState(site.accept_without_origin);
+  const [errorApp, setErrorApp] = useState(site.posthog_error_app_id ?? "");
+  const apps = useQuery({ queryKey: ["apps", "posthog"], queryFn: () => api<ErrorApp[]>("/api/error-apps") });
   const save = useMutation({
-    mutationFn: () =>
-      api<InsightSite>(`/api/sites/${site.id}/origin`, {
-        method: "PUT",
-        body: JSON.stringify({ accept_without_origin: enabled }),
-      }),
+    mutationFn: async () => {
+      if (enabled !== site.accept_without_origin) {
+        await api<InsightSite>(`/api/sites/${site.id}/origin`, {
+          method: "PUT",
+          body: JSON.stringify({ accept_without_origin: enabled }),
+        });
+      }
+      if (errorApp !== (site.posthog_error_app_id ?? "")) {
+        await api<InsightSite>(`/api/sites/${site.id}/posthog-errors`, {
+          method: "PUT",
+          body: JSON.stringify({ posthog_error_app_id: errorApp || null }),
+        });
+      }
+    },
     onSuccess: () => client.invalidateQueries({ queryKey: ["sites"] }),
   });
   const code = `posthog.init("${site.public_id}", {\n  api_host: "${site.posthog_host}",\n  cookieless_mode: "always",\n})`;
@@ -808,6 +819,20 @@ function PostHogCard({ site }: { site: InsightSite }) {
         </label>
         <p className="text-[0.8125rem] text-[var(--ui-fg-faint)]">
           Mobile apps and servers send no Origin. The token is public, so the rate limits and the daily cap protect the site.
+        </p>
+        <div className="sm:w-72">
+          <Field label="Send errors to">
+            <Select
+              aria-label="Send errors to"
+              disabled={!canEdit}
+              value={errorApp}
+              options={[{ value: "", label: "None" }, ...(apps.data ?? []).map((app) => ({ value: app.id, label: app.name }))]}
+              onChange={setErrorApp}
+            />
+          </Field>
+        </div>
+        <p className="text-[0.8125rem] text-[var(--ui-fg-faint)]">
+          Errors that PostHog SDKs capture go to this error app, under its rules, and the SDKs report uncaught errors. None drops them.
         </p>
         <ErrorText error={save.error} />
         {canEdit ? <Button type="submit" variant="primary" disabled={save.isPending}>Save</Button> : null}
