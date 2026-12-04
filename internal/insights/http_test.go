@@ -741,9 +741,10 @@ func TestOneVerifiedDomainCoversItsSitesAndLinkHosts(t *testing.T) {
 		}
 
 		dns.Set("_owlee-verify."+brand, nil)
-		// A reused Postgres database also holds the verified domains of earlier tests.
+		// A shared Postgres database also holds other tests' domains, and their
+		// servers may clear this one first, so only SQLite has an exact count.
 		cleared, err := accounts.RecheckVerified(ctx, env.App)
-		if err != nil || cleared < 1 || cleared != 1 && env.App.DB.Backend() == platform.SQLite {
+		if err != nil || cleared != 1 && env.App.DB.Backend() == platform.SQLite {
 			t.Fatalf("%d %v", cleared, err)
 		}
 		if got := call(t, env, nil, "GET", "/"+slug, nil, "Host", "go."+brand); got.status/100 == 3 || got.header.Get("Location") != "" {
@@ -884,9 +885,10 @@ func TestTxtVerification(t *testing.T) {
 		}
 
 		dns.Set(name, nil)
-		// A reused Postgres database also holds the verified domains of earlier tests.
+		// A shared Postgres database also holds other tests' domains, and their
+		// servers may clear this one first, so only SQLite has an exact count.
 		cleared, err := accounts.RecheckVerified(context.Background(), env.App)
-		if err != nil || cleared < 1 || cleared != 1 && env.App.DB.Backend() == platform.SQLite {
+		if err != nil || cleared != 1 && env.App.DB.Backend() == platform.SQLite {
 			t.Fatalf("%d %v", cleared, err)
 		}
 		if got := siteVerified(); got != false {
