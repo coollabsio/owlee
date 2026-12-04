@@ -392,6 +392,10 @@ func posthogEventType(name string) (string, bool) {
 // platformOf: mobile and server SDKs report the device, as their user agent
 // does not describe it. posthog-js (`$lib` is `web`) keeps the user agent, as
 // the tracker does, so both name an OS the same way.
+//
+// A native SDK's user agent is its own name and version, the same on every
+// device, so the visitor hash takes the device properties in its place.
+// Server SDKs send none of them and keep the user agent.
 func platformOf(props map[string]any) sdkPlatform {
 	if lib, _ := props["$lib"].(string); lib == "web" {
 		return sdkPlatform{}
@@ -408,5 +412,20 @@ func platformOf(props map[string]any) sdkPlatform {
 	if os == nil {
 		os = text("$os")
 	}
-	return sdkPlatform{os: os, device: text("$device_type")}
+	platform := sdkPlatform{os: os, device: text("$device_type")}
+	var parts []string
+	for _, key := range []string{"$device_manufacturer", "$device_model", "$os_name", "$os_version", "$locale", "$timezone"} {
+		value := propText(props, key)
+		if value != nil {
+			parts = append(parts, key+"="+*value)
+		}
+	}
+	if screen := screenSize(props); screen != nil {
+		parts = append(parts, "$screen="+*screen)
+	}
+	if len(parts) > 0 {
+		description := strings.Join(parts, "\n")
+		platform.description = &description
+	}
+	return platform
 }
