@@ -1,8 +1,10 @@
 package errortrack
 
 import (
+	"encoding/json"
 	"log/slog"
 	"net/http"
+	"strconv"
 
 	"github.com/coollabsio/owlee/internal/app"
 )
@@ -174,8 +176,12 @@ func posthogExceptions(props map[string]any) ([]any, string, []any) {
 				seen[path] = true
 				images = append(images, map[string]any{"type": "sourcemap", "code_file": path, "debug_id": chunk})
 			}
-			frames = append(frames, pick(frame, "function", "filename", "abs_path", "module", "lineno", "colno",
-				"in_app", "context_line", "pre_context", "post_context", "instruction_addr", "image_addr", "symbol_addr", "package"))
+			out := pick(frame, "function", "filename", "abs_path", "module", "lineno", "colno",
+				"in_app", "context_line", "pre_context", "post_context", "instruction_addr", "image_addr", "symbol_addr", "package")
+			if frame["platform"] == "hermes" {
+				hermesColumn(out)
+			}
+			frames = append(frames, out)
 		}
 		if len(frames) > 0 {
 			exception["stacktrace"] = map[string]any{"frames": frames}
@@ -196,6 +202,18 @@ func posthogExceptions(props map[string]any) ([]any, string, []any) {
 		}
 	}
 	return values, platform, images
+}
+
+// hermesColumn makes the column of a Hermes bytecode frame 1-based. Such a
+// frame is on line 1 and its column is the 0-based bytecode offset, which
+// posthog-react-native sends as it is. @sentry/react-native adds 1 to it in
+// the same case, and source map lookup subtracts 1 from every column.
+func hermesColumn(frame map[string]any) {
+	line, _ := asU64(frame["lineno"])
+	column, ok := asU64(frame["colno"])
+	if line == 1 && ok {
+		frame["colno"] = json.Number(strconv.FormatUint(column+1, 10))
+	}
 }
 
 // sentryPlatform is the Sentry platform of a PostHog frame's `platform`.
