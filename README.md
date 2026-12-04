@@ -386,18 +386,19 @@ Cursor, in `mcp.json`:
 
 ## Which SDK to use
 
-Owlee has no SDK of its own. It accepts the protocols of existing SDKs: Sentry for errors and replays, PostHog for analytics, and OpenTelemetry for logs and traces.
+Owlee has no SDK of its own. It accepts the protocols of existing SDKs: Sentry for errors and replays, PostHog for analytics, errors, and logs, and OpenTelemetry for logs and traces.
 
 | App | Analytics | Errors | Replays | Logs and traces |
 | --- | --- | --- | --- | --- |
 | Website | [`/data.js`](#analytics) | Sentry browser SDK | Sentry browser SDK | - |
-| Web app | `/data.js` or [posthog-js](#posthog-sdks) | Sentry browser SDK | Sentry browser SDK | OpenTelemetry |
-| Mobile app | [PostHog mobile SDK](#posthog-sdks) | Sentry mobile SDK | Not supported | OpenTelemetry |
-| Server | PostHog server SDK | Sentry server SDK | - | OpenTelemetry SDK or Collector |
+| Web app | `/data.js` or [posthog-js](#posthog-sdks) | Sentry browser SDK or posthog-js | Sentry browser SDK | OpenTelemetry, or posthog-js for logs |
+| Mobile app | [PostHog mobile SDK](#posthog-sdks) | PostHog mobile SDK or Sentry mobile SDK | Not supported | PostHog mobile SDK for logs, or OpenTelemetry |
+| Server | PostHog server SDK | Sentry server SDK or posthog-node | - | OpenTelemetry SDK or Collector |
 
 - Owlee stores only the `event` items of a Sentry envelope, and replays from the browser SDK. Sentry transactions, spans, and logs are ignored: send traces and logs with OpenTelemetry.
 - Owlee does not read debug files. Frames of a stripped iOS build show addresses only, and frames of an Android build shrunk by R8 show obfuscated names. Build without shrinking, or keep the symbols, to read them ([#49](https://github.com/coollabsio/owlee/issues/49)).
-- A mobile app needs two SDKs today, PostHog's and Sentry's. Errors, replays, and logs from the PostHog SDKs are planned, so that one SDK is enough: [#48](https://github.com/coollabsio/owlee/issues/48), [#50](https://github.com/coollabsio/owlee/issues/50), [#51](https://github.com/coollabsio/owlee/issues/51).
+- One PostHog SDK can send a site's analytics, errors, and logs. Errors and logs are off until an editor names an error app and a telemetry source for the site ([PostHog SDKs](#posthog-sdks)). Turn on error capture in one SDK only, or each error is stored twice.
+- Recordings from the PostHog SDKs are not supported yet ([#50](https://github.com/coollabsio/owlee/issues/50)), so a web app that wants replays uses the Sentry browser SDK.
 
 ## Errors
 
@@ -453,6 +454,7 @@ OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer <token>"
 - Owlee answers after the rows are committed. A crash after the answer loses nothing.
 - A record keeps at most 64 attributes, keys of 128 characters, values of 1 KiB, and a body of 16 KiB. Longer parts are cut. Secrets are filtered as for errors, and `client.address`, `source.address`, and `net.peer.ip` are removed.
 - Logs are deleted after `OWLEE_LOG_RETENTION_DAYS` (7). Deleting a source stops its intake at once. The hourly retention pass then deletes its logs in batches.
+- PostHog's SDKs can send logs to a source through a site: see [PostHog SDKs](#posthog-sdks).
 
 The search box takes `timeout` or `"connection reset"` (body text, any case), `service:`, `env:`, `host:`, `trace:`, `level:error` or `level:>=warn`, an attribute such as `http.route:/checkout`, and `-` before a term for "not". Terms are joined with AND. A search covers at most 7 days and shows 200 rows a page, newest first. Live tail asks for new rows every 2 seconds.
 
@@ -503,6 +505,8 @@ The SDKs post to `/e/`, `/i/v0/e/`, `/batch/`, `/capture/`, and `/i/v1/analytics
 Mobile apps and servers send no `Origin` or `Referer`, so the site refuses them until an editor turns on **Accept events without an Origin** in **PostHog SDKs** on the site's **Settings** tab (`PUT /api/sites/{id}/origin`). A request with a foreign `Origin` is still refused. The token is public, so the rate limits and the daily cap are the guard. Events from a native or server SDK take their OS (`$os_name`, or `$os`) and device type (`$device_type`) from the event, as their user agent does not describe the device. The user agent of an app SDK (`posthog-ios/<version>`, `posthog-android/<version>`) is the same on every device, so the visitor id of its events hashes `$device_manufacturer`, `$device_model`, `$os_name`, `$os_version`, `$screen_width` x `$screen_height`, `$locale`, and `$timezone` in place of the user agent. A server SDK sends from the server's address, so its events share one visitor id unless the user agent differs. Events keep the time they happened, as PostHog computes it, so events that an app queued offline count on the day and in the visit when they happened. The SDK's `timestamp` is moved by the device's clock skew: the difference between the time the SDK sent the request (the `PostHog-Request-Timestamp` header or the body's `created_at` or `sent_at`) and the receive time. An `offset` counts back from the receive time. An event without a `timestamp`, more than 23 hours ahead, or older than 7 days (or the analytics retention, when it is shorter) gets the receive time. The visitor id still changes with the month of the receive time. `/flags` answers an empty flag set. `/array/<token>/config` answers the remote config that the SDKs fetch at start-up, so posthog-js keeps gzip on and leaves feature flags, autocapture, web vitals, recordings, surveys, and heatmaps off. Session recordings, surveys, feature flags, and person properties are not supported.
 
 PostHog's SDKs report errors as `$exception` events. To keep them, an editor picks an error app under **Send errors to** in **PostHog SDKs** on the site's **Settings** tab (`PUT /api/sites/{id}/posthog-errors` with `{"posthog_error_app_id": "<app id>"}`, or `null` to turn it off). The app must be in the site's workspace. The remote config then answers `autocaptureExceptions: true` and `errorTracking.autocaptureExceptions: true`, so posthog-js and the mobile SDKs report uncaught errors without code. Each event becomes an error event of that app and passes the app's rules: allowed domains, its rate limit, inbound filters, daily cap, spike protection, sampling, scrubbing, and retention. Nothing of it lands in analytics. `$exception_list` becomes the exceptions, the thrown error last as Sentry orders them, with their frames and `mechanism.handled`. `$exception_level` is the level, `$exception_fingerprint` the fingerprint, `distinct_id` the user id, `$app_version` the release, `$lib` the SDK, `$current_url` the request URL, and `$os`, `$browser`, and `$device_type` the contexts. `$session_id` is the `posthog_replay_id` tag. The frame `platform` sets the event platform (`javascript`, `node`, `java`, `dart`, or `cocoa` for `apple`). A frame's `chunk_id` is used as the debug id of its source map. An event that the app refuses is counted in the app's dropped events and does not fail the request: the SDK gets `200`, so it does not send the batch with its analytics again.
+
+PostHog's SDKs send an app's logs as OTLP to `/i/v1/logs` under the same host, with the token as `Authorization: Bearer <token>` or `?token=`. Owlee stores them in the telemetry source that an editor picks in **Send logs to** in **PostHog SDKs** on the site's **Settings** tab (`PUT /api/sites/{id}/posthog-logs`, a source of the same workspace). Until then, and for an unknown token, the route answers `401`. Then `/api/posthog/i/v1/logs` works as `/otlp/v1/logs` for that source: protobuf or JSON, gzip with or without `Content-Encoding`, and the same answers, rate limits, body limit, daily cap, and filters. The site's public id is public, so anyone who has it can then write logs to the source. Deleting the source turns the route off.
 
 Raw `insight_events` rows, including link clicks, older than `OWLEE_ANALYTICS_RETENTION_DAYS` (90) are deleted in batches, with their visits and per-day visitor ids. Daily rollups (`insight_daily`, `insight_link_daily`, and the dimension tables) stay, and those are what the overview reads. `insight_events(timestamp)` is indexed for the delete.
 

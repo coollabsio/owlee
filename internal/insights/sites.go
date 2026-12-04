@@ -57,7 +57,7 @@ type quotaBody struct {
 // index, so the list stays one statement.
 const siteColumns = "s.id, s.project_id, s.public_id, s.name, s.domain, s.color, s.public_slug, " +
 	"s.public_enabled, s.public_threshold, s.public_sections, s.created_at, s.daily_quota, " +
-	"s.accept_without_origin, s.posthog_error_app_id, " +
+	"s.accept_without_origin, s.posthog_error_app_id, s.posthog_log_source_id, " +
 	"(SELECT wp.workspace_id FROM projects wp WHERE wp.id = s.project_id) AS workspace_id, " +
 	"(SELECT MAX(e.timestamp) FROM insight_events e WHERE e.site_id = s.id) AS last_event_at, " +
 	"(SELECT CAST(COUNT(DISTINCT e.session_id) AS BIGINT) FROM insight_events e " +
@@ -73,6 +73,7 @@ type siteRow struct {
 	dailyQuota                                               *int64
 	acceptWithoutOrigin                                      int64
 	posthogErrorAppID                                        *string
+	posthogLogSourceID                                       *string
 	workspaceID                                              string
 	lastEventAt                                              *int64
 	visitors24h, pageviews24h                                int64
@@ -82,7 +83,7 @@ func scanSite(rows interface{ Scan(...any) error }) (siteRow, error) {
 	var row siteRow
 	err := rows.Scan(&row.id, &row.projectID, &row.publicID, &row.name, &row.domain, &row.color, &row.publicSlug,
 		&row.publicEnabled, &row.publicThreshold, &row.publicSections, &row.createdAt, &row.dailyQuota,
-		&row.acceptWithoutOrigin, &row.posthogErrorAppID, &row.workspaceID, &row.lastEventAt, &row.visitors24h, &row.pageviews24h)
+		&row.acceptWithoutOrigin, &row.posthogErrorAppID, &row.posthogLogSourceID, &row.workspaceID, &row.lastEventAt, &row.visitors24h, &row.pageviews24h)
 	return row, err
 }
 
@@ -441,6 +442,46 @@ func (s *service) setSitePosthogErrors(w http.ResponseWriter, r *http.Request) e
 	return s.writeSite(w, r, member.WorkspaceID, id)
 }
 
+type posthogLogsBody struct {
+	PosthogLogSourceID *string `json:"posthog_log_source_id"`
+}
+
+// setSitePosthogLogs names the telemetry source that stores the logs PostHog
+// SDKs send with the site's public id, or none. The source must be live, in
+// the workspace, and in a project the member sees.
+func (s *service) setSitePosthogLogs(w http.ResponseWriter, r *http.Request) error {
+	member, err := s.a.RequireMember(r)
+	if err != nil {
+		return err
+	}
+	var body posthogLogsBody
+	if err := app.DecodeJSON(r, &body); err != nil {
+		return err
+	}
+	if err := member.RequireEditor(); err != nil {
+		return err
+	}
+	ctx := r.Context()
+	id := r.PathValue("id")
+	if err := requireSite(ctx, s.a.DB, member, id); err != nil {
+		return err
+	}
+	if body.PosthogLogSourceID != nil {
+		if err := requireOwned(ctx, s.a.DB, "SELECT t.project_id FROM telemetry_sources t JOIN projects p ON p.id = t.project_id "+
+			"WHERE t.id = $1 AND p.workspace_id = $2 AND t.deleted_at IS NULL", member, *body.PosthogLogSourceID); err != nil {
+			return err
+		}
+	}
+	result, err := s.a.DB.ExecContext(ctx,
+		"UPDATE insight_sites SET posthog_log_source_id = $1 WHERE id = $2 "+
+			"AND project_id IN (SELECT id FROM projects WHERE workspace_id = $3)",
+		body.PosthogLogSourceID, id, member.WorkspaceID.String())
+	if err := changedOne(result, err); err != nil {
+		return err
+	}
+	return s.writeSite(w, r, member.WorkspaceID, id)
+}
+
 func (s *service) fetchSite(ctx context.Context, workspaceID platform.ID, id string) (obj, error) {
 	site, err := scanSite(s.a.DB.QueryRowContext(ctx, "SELECT "+siteColumns+" FROM insight_sites s WHERE s.id = $2 "+
 		"AND s.project_id IN (SELECT id FROM projects WHERE workspace_id = $3)",
@@ -487,6 +528,7 @@ func (s *service) siteJSON(ctx context.Context, site siteRow) (obj, error) {
 		"posthog_host":          origin + "/api/posthog",
 		"accept_without_origin": site.acceptWithoutOrigin != 0,
 		"posthog_error_app_id":  site.posthogErrorAppID,
+		"posthog_log_source_id": site.posthogLogSourceID,
 		"last_event_at":         site.lastEventAt,
 		"visitors_24h":          site.visitors24h,
 		"pageviews_24h":         site.pageviews24h,

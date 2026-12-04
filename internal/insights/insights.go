@@ -25,6 +25,7 @@ func Register(r *app.Routes, a *app.App) {
 	r.Product(app.ProductInsights, "PUT /sites/{id}/quota", s.setSiteQuota)
 	r.Product(app.ProductInsights, "PUT /sites/{id}/origin", s.setSiteOrigin)
 	r.Product(app.ProductInsights, "PUT /sites/{id}/posthog-errors", s.setSitePosthogErrors)
+	r.Product(app.ProductInsights, "PUT /sites/{id}/posthog-logs", s.setSitePosthogLogs)
 	r.Product(app.ProductInsights, "PUT /sites/{id}/public", s.updateSitePublic)
 	r.Product(app.ProductInsights, "GET /sites/{id}/overview", s.siteOverview)
 	r.Product(app.ProductInsights, "GET /sites/{id}/breakdown/{dimension}", s.siteBreakdown)

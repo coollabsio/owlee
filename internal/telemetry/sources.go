@@ -97,6 +97,18 @@ func requireVisible(member *app.Member, projectID string) error {
 	return member.RequireVisible(id)
 }
 
+// liveSource is the source of id unless it is deleted, or nil.
+func liveSource(ctx context.Context, db platform.Querier, id string) (*source, error) {
+	s, err := scanSource(db.QueryRowContext(ctx, "SELECT "+sourceColumns+" FROM telemetry_sources s WHERE s.id = $1 AND s.deleted_at IS NULL", id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &s, nil
+}
+
 // sourceForToken is the live source a bearer token belongs to, or nil.
 func sourceForToken(ctx context.Context, db platform.Querier, token string) (*source, error) {
 	s, err := scanSource(db.QueryRowContext(ctx, "SELECT "+sourceColumns+" FROM telemetry_sources s WHERE s.token_hash = $1 AND s.deleted_at IS NULL",
@@ -312,6 +324,11 @@ func deleteSource(a *app.App) app.Handler {
 		}
 		if _, err := a.DB.ExecContext(ctx, "UPDATE telemetry_sources SET deleted_at = $1 WHERE id = $2 AND deleted_at IS NULL",
 			platform.Now().Millis(), s.id); err != nil {
+			return err
+		}
+		// The row stays until its logs are pruned, so the sites that send PostHog logs to it let go now.
+		if _, err := a.DB.ExecContext(ctx, "UPDATE insight_sites SET posthog_log_source_id = NULL WHERE posthog_log_source_id = $1",
+			s.id); err != nil {
 			return err
 		}
 		w.WriteHeader(http.StatusNoContent)

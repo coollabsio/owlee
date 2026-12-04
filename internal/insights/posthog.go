@@ -1,8 +1,11 @@
 package insights
 
 import (
+	"context"
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"net/http"
@@ -14,6 +17,7 @@ import (
 
 	"github.com/coollabsio/owlee/internal/app"
 	"github.com/coollabsio/owlee/internal/strictjson"
+	"github.com/coollabsio/owlee/internal/telemetry"
 )
 
 // A PostHog-compatible capture intake, so PostHog's SDKs for browsers, mobile
@@ -54,6 +58,46 @@ func registerPosthog(r *app.Routes, s *service) {
 	r.Ingest("GET /posthog/array/{token}/config", s.remoteConfig)
 	r.Ingest("OPTIONS /posthog/array/{token}/config", preflight)
 	r.Ingest("GET /posthog/static/{path...}", posthogStatic)
+	for _, path := range []string{"/posthog/i/v1/logs", "/posthog/i/v1/logs/"} {
+		r.Ingest("POST "+path, s.logs)
+		r.Ingest("OPTIONS "+path, logsPreflight)
+	}
+}
+
+// logs takes the OTLP logs that PostHog's SDKs send, with the site's public id
+// as a Bearer token or `?token=`, and stores them in the telemetry source the
+// site names. The source's limits, quota and answers apply as at
+// `/otlp/v1/logs`. A site that names no source answers as an unknown token.
+func (s *service) logs(w http.ResponseWriter, r *http.Request) error {
+	withLogsCORS(w)
+	telemetry.IntakeLogs(s.a, w, r, func(ctx context.Context) (string, error) {
+		token, ok := app.BearerToken(r.Header)
+		if !ok {
+			token = r.URL.Query().Get("token")
+		}
+		if token == "" {
+			return "", nil
+		}
+		var sourceID sql.NullString
+		err := s.a.DB.QueryRowContext(ctx, "SELECT posthog_log_source_id FROM insight_sites WHERE public_id = $1", token).Scan(&sourceID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", nil
+		}
+		return sourceID.String, err
+	})
+	return nil
+}
+
+// withLogsCORS: posthog-js sends its logs with the token in Authorization.
+func withLogsCORS(w http.ResponseWriter) {
+	withCORS(w)
+	w.Header().Set("Access-Control-Allow-Headers", "authorization, content-type, content-encoding")
+}
+
+func logsPreflight(w http.ResponseWriter, _ *http.Request) error {
+	withLogsCORS(w)
+	w.WriteHeader(http.StatusNoContent)
+	return nil
 }
 
 // remoteConfig is the config that PostHog's SDKs fetch at start-up. Without it

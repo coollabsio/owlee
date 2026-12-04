@@ -705,6 +705,8 @@ export type InsightSite = {
   accept_without_origin: boolean;
   /** The error app that takes `$exception` events from PostHog SDKs. Null drops them. */
   posthog_error_app_id: string | null;
+  /** The telemetry source that stores logs from PostHog SDKs. Null refuses them. */
+  posthog_log_source_id: string | null;
   /** Unix seconds. Null until the site records its first event. */
   last_event_at: number | null;
   visitors_24h: number;

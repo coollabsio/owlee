@@ -31,14 +31,34 @@ const (
 
 func intakeHandler(a *app.App, signal Signal) app.Handler {
 	return func(w http.ResponseWriter, r *http.Request) error {
-		intake(a, w, r, signal)
+		intake(a, w, r, signal, func(ctx context.Context) (*source, error) {
+			token, ok := app.BearerToken(r.Header)
+			if !ok {
+				return nil, nil
+			}
+			return sourceForToken(ctx, a.DB, token)
+		})
 		return nil
 	}
 }
 
+// IntakeLogs answers an OTLP logs request as `POST /otlp/v1/logs` does, for
+// the source that sourceOf names in place of the bearer token. sourceOf runs
+// after the client bucket. An empty id, or a deleted source, is 401.
+func IntakeLogs(a *app.App, w http.ResponseWriter, r *http.Request, sourceOf func(context.Context) (string, error)) {
+	intake(a, w, r, Logs, func(ctx context.Context) (*source, error) {
+		id, err := sourceOf(ctx)
+		if err != nil || id == "" {
+			return nil, err
+		}
+		return liveSource(ctx, a.DB, id)
+	})
+}
+
 // intake runs the guards in order of cost: client bucket, token, source
-// bucket, body size, body format, quota.
-func intake(a *app.App, w http.ResponseWriter, r *http.Request, signal Signal) {
+// bucket, body size, body format, quota. find is the token step: the source
+// of the request, or nil.
+func intake(a *app.App, w http.ResponseWriter, r *http.Request, signal Signal, find func(context.Context) (*source, error)) {
 	contentType, _ := app.HeaderText(r.Header, "Content-Type")
 	encoding, ok := encodingOf(contentType)
 	if !ok {
@@ -51,14 +71,11 @@ func intake(a *app.App, w http.ResponseWriter, r *http.Request, signal Signal) {
 		return
 	}
 	ctx := r.Context()
-	var s *source
-	if token, ok := app.BearerToken(r.Header); ok {
-		var err error
-		if s, err = sourceForToken(ctx, a.DB, token); err != nil {
-			slog.Error("failed to read telemetry source", "error", err)
-			otlpError(w, encoding, http.StatusInternalServerError, "internal error")
-			return
-		}
+	s, err := find(ctx)
+	if err != nil {
+		slog.Error("failed to read telemetry source", "error", err)
+		otlpError(w, encoding, http.StatusInternalServerError, "internal error")
+		return
 	}
 	if s == nil {
 		otlpError(w, encoding, http.StatusUnauthorized, "invalid or missing bearer token")
