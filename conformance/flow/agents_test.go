@@ -316,7 +316,7 @@ func agentEnv(server, token string, checks ...map[string]string) []string {
 		"OWLEE_AGENT_SERVER=" + server,
 		"OWLEE_AGENT_TOKEN=" + token,
 		"OWLEE_CONNECTIVITY_TARGETS=off",
-		"RUST_LOG=warn",
+		"OWLEE_LOG=warn",
 	}
 	for i, check := range checks {
 		for k, v := range check {

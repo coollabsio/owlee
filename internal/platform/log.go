@@ -15,16 +15,15 @@ import (
 	"sync"
 )
 
-// InitLogging installs the process logger on stdout in the layout of the Rust
-// server's tracing-subscriber: its compact text in development, JSON
-// otherwise. RUST_LOG filters it; see parseRustLog.
+// InitLogging installs the process logger on stdout: compact text in
+// development, JSON otherwise. OWLEE_LOG filters it; see parseLogFilter.
 func InitLogging(development bool) {
-	value, set := os.LookupEnv("RUST_LOG")
-	directives, ok := parseRustLog(value)
+	value, set := os.LookupEnv("OWLEE_LOG")
+	directives, ok := parseLogFilter(value)
 	if !set || !ok {
 		directives = []logDirective{{level: slog.LevelInfo}}
 	}
-	slog.SetDefault(slog.New(&rustHandler{
+	slog.SetDefault(slog.New(&logHandler{
 		out:        os.Stdout,
 		mu:         &sync.Mutex{},
 		json:       !development,
@@ -45,14 +44,13 @@ type logDirective struct {
 	level  slog.Level
 }
 
-// parseRustLog reads the subset of tracing's EnvFilter syntax that applies to
-// Owlee's own records: comma-separated `level` and `target=level` directives,
+// parseLogFilter reads comma-separated `level` and `target=level` directives,
 // with levels trace, debug, info, warn, error, off (any case) or 0-5. A bare
 // word that is no level is a target at trace, and the most specific matching
 // target wins, the later one on a tie. Span and field directives (`[...]`,
 // `{...}`) never match, as no record is inside a span. ok is false when a
 // directive is invalid, and the caller then uses the default `info`.
-func parseRustLog(value string) (directives []logDirective, ok bool) {
+func parseLogFilter(value string) (directives []logDirective, ok bool) {
 	for _, part := range strings.Split(value, ",") {
 		if part == "" {
 			continue
@@ -113,7 +111,7 @@ func enabledFor(directives []logDirective, target string, level slog.Level) bool
 	return best >= 0 && level >= directives[best].level
 }
 
-type rustHandler struct {
+type logHandler struct {
 	out        io.Writer
 	mu         *sync.Mutex
 	json, ansi bool
@@ -122,7 +120,7 @@ type rustHandler struct {
 	group      string
 }
 
-func (h *rustHandler) Enabled(_ context.Context, level slog.Level) bool {
+func (h *logHandler) Enabled(_ context.Context, level slog.Level) bool {
 	for _, directive := range h.directives {
 		if level >= directive.level {
 			return true
@@ -131,19 +129,19 @@ func (h *rustHandler) Enabled(_ context.Context, level slog.Level) bool {
 	return false
 }
 
-func (h *rustHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
+func (h *logHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
 	clone := *h
 	clone.attrs = append(append([]slog.Attr{}, h.attrs...), h.prefixed(attrs)...)
 	return &clone
 }
 
-func (h *rustHandler) WithGroup(name string) slog.Handler {
+func (h *logHandler) WithGroup(name string) slog.Handler {
 	clone := *h
 	clone.group = h.group + name + "."
 	return &clone
 }
 
-func (h *rustHandler) prefixed(attrs []slog.Attr) []slog.Attr {
+func (h *logHandler) prefixed(attrs []slog.Attr) []slog.Attr {
 	if h.group == "" {
 		return attrs
 	}
@@ -154,7 +152,7 @@ func (h *rustHandler) prefixed(attrs []slog.Attr) []slog.Attr {
 	return out
 }
 
-func (h *rustHandler) Handle(_ context.Context, record slog.Record) error {
+func (h *logHandler) Handle(_ context.Context, record slog.Record) error {
 	target := logTarget(record.PC)
 	if !enabledFor(h.directives, target, record.Level) {
 		return nil
@@ -203,37 +201,16 @@ func (h *rustHandler) Handle(_ context.Context, record slog.Record) error {
 	return err
 }
 
-// logTarget stands in for the Rust module path of the calling code:
-// owlee_platform::<file> for internal/platform, owlee_server::errors::<file>
-// and owlee_server::insights::<file> for those features, and
-// owlee_server::<file> for the rest, except the files in renamedTargets.
-// RUST_LOG targets such as `owlee`, `owlee_server`, and
-// `owlee_platform::config` match it by prefix.
+// logTarget is the package and file of the calling code, such as
+// `platform/config` or `errortrack/ingest`. OWLEE_LOG targets such as
+// `platform` and `platform/config` match it by prefix.
 func logTarget(pc uintptr) string {
 	if pc == 0 {
-		return "owlee_server"
+		return "owlee"
 	}
 	frame, _ := runtime.CallersFrames([]uintptr{pc}).Next()
 	file := strings.TrimSuffix(path.Base(frame.File), ".go")
-	pkg := path.Base(path.Dir(frame.File))
-	if target, ok := renamedTargets[pkg+"/"+file]; ok {
-		return target
-	}
-	switch pkg {
-	case "platform":
-		return "owlee_platform::" + file
-	case "errortrack":
-		return "owlee_server::errors::" + file
-	case "insights":
-		return "owlee_server::insights::" + file
-	}
-	return "owlee_server::" + file
-}
-
-// renamedTargets are Go files whose Rust module has another name.
-var renamedTargets = map[string]string{
-	"platform/migrate": "owlee_platform::db",
-	"server/server":    "owlee_server::state",
+	return path.Base(path.Dir(frame.File)) + "/" + file
 }
 
 func levelName(level slog.Level) string {
@@ -264,8 +241,8 @@ func levelColor(level slog.Level) string {
 	return "\x1b[35m"
 }
 
-// textValue is a field as tracing prints it: a string quoted, as a plain
-// `&str` field, and an error as its message, as `%error`.
+// textValue is a field in the text layout: a string quoted, an error as its
+// message.
 func textValue(value slog.Value) string {
 	if value.Kind() == slog.KindString {
 		return strconv.Quote(value.String())
@@ -286,7 +263,7 @@ func jsonValue(value slog.Value) any {
 	return textValue(value)
 }
 
-// writeJSON encodes as serde_json does: no HTML escaping.
+// writeJSON encodes JSON without HTML escaping.
 func writeJSON(buffer *bytes.Buffer, value any) {
 	encoder := json.NewEncoder(buffer)
 	encoder.SetEscapeHTML(false)

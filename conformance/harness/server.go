@@ -92,7 +92,7 @@ func Start(t testing.TB, opts ...Option) *Server {
 		"OWLEE_ALLOW_PRIVATE_WEBHOOKS": "true",
 		// Tests do not ask the CDN for the latest release.
 		"OWLEE_UPDATE_CHECK": "false",
-		"RUST_LOG":           "warn",
+		"OWLEE_LOG":          "warn",
 	}
 	s.DBPath = filepath.Join(s.Dir, "owlee.sqlite")
 	s.env["OWLEE_DATABASE_PATH"] = s.DBPath
