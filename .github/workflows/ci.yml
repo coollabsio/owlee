@@ -53,8 +53,9 @@ jobs:
         run: cargo test --workspace
 
   # image.yml and release.yml publish these binaries, so they do not compile again.
-  musl:
-    name: musl release build (${{ matrix.arch }})
+  # They are the Go port. The Rust server stays tested above until it is removed.
+  static:
+    name: static release build (${{ matrix.arch }})
     strategy:
       matrix:
         include:
@@ -65,29 +66,73 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@1.99.1
+      - uses: actions/setup-go@v7
         with:
-          targets: ${{ matrix.arch }}-unknown-linux-musl
-      - uses: Swatinem/rust-cache@v2
-        with:
-          key: ${{ matrix.arch }}-musl
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          go-version-file: go.mod
       - uses: oven-sh/setup-bun@v2
       # The binary embeds the UI.
       - name: Frontend build
         run: cd apps/web && bun install --frozen-lockfile && bun run build
       - name: Build static binary
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends musl-tools
-          cargo build --locked --release -p owlee-server --target ${{ matrix.arch }}-unknown-linux-musl
-          cp target/${{ matrix.arch }}-unknown-linux-musl/release/owlee owlee-${{ matrix.arch }}-linux
-          strip owlee-${{ matrix.arch }}-linux
+          CGO_ENABLED=0 go build -trimpath \
+            -ldflags="-s -w -X github.com/coollabsio/owlee/internal/platform.Version=$(scripts/version.sh)" \
+            -o owlee-${{ matrix.arch }}-linux ./cmd/owlee
       - name: Smoke-run the binary
-        run: ./owlee-${{ matrix.arch }}-linux --version
+        run: |
+          ./owlee-${{ matrix.arch }}-linux --version
+          test "$(./owlee-${{ matrix.arch }}-linux --version)" = "owlee $(scripts/version.sh)"
       - name: Upload binary
         uses: actions/upload-artifact@v7
         with:
           name: owlee-${{ matrix.arch }}-linux
           path: owlee-${{ matrix.arch }}-linux
           retention-days: 7
+
+  go:
+    name: go build, vet, test, conformance
+    runs-on: ubuntu-24.04
+    env:
+      # internal/ tests share this database. The conformance suite makes and
+      # drops one database per test from the server URL instead.
+      OWLEE_TEST_POSTGRES_URL: postgres://owlee:owlee@127.0.0.1:5432/owlee_unit?sslmode=disable
+      CONFORMANCE_POSTGRES_URL: postgres://owlee:owlee@127.0.0.1:5432/postgres?sslmode=disable
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            conformance/go.sum
+      - uses: oven-sh/setup-bun@v2
+      # A service container cannot pass server flags, and the conformance suite
+      # opens one pool per parallel test, past the default 100 connections.
+      - name: Start Postgres
+        run: |
+          docker run -d --name pg -p 127.0.0.1:5432:5432 \
+            -e POSTGRES_USER=owlee -e POSTGRES_PASSWORD=owlee \
+            postgres:16 -c max_connections=2000
+          for _ in $(seq 1 60); do docker exec pg pg_isready -U owlee && break; sleep 1; done
+          docker exec pg psql -U owlee -c "CREATE DATABASE owlee_unit"
+      # Build the UI first, so the binary embeds the real index.html.
+      - name: Frontend build
+        run: cd apps/web && bun install --frozen-lockfile && bun run build
+      - name: Build
+        run: CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/owlee" ./cmd/owlee
+      - name: Vet
+        run: |
+          go vet ./...
+          cd conformance && go vet ./...
+      # Test packages run in parallel on one shared database. Migrating it first
+      # keeps them from applying the same migration at once.
+      - name: Migrate the unit-test database
+        run: OWLEE_ENV=development OWLEE_DATABASE_URL="$OWLEE_TEST_POSTGRES_URL" "$RUNNER_TEMP/owlee" migrate
+      - name: Unit tests
+        run: go test ./...
+      - name: Conformance on SQLite
+        working-directory: conformance
+        run: OWLEE_BIN="$RUNNER_TEMP/owlee" go test ./...
+      - name: Conformance on Postgres
+        working-directory: conformance
+        run: OWLEE_BIN="$RUNNER_TEMP/owlee" OWLEE_TEST_POSTGRES_URL="$CONFORMANCE_POSTGRES_URL" go test ./...
