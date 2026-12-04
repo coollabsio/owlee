@@ -13,6 +13,10 @@ import (
 // The SDK ends a replay after 60 minutes, about 720 segments of 5 seconds.
 const maxSegmentID = 999
 
+// nextSegment is the segment id of a PostHog recording: one past the last
+// segment the store holds.
+const nextSegment = -1
+
 // replayError is a replay item the store refuses. It prints as
 // `malformed replay: <reason>`.
 type replayError string
@@ -28,7 +32,8 @@ const (
 
 type replaySegment struct {
 	// 32 lowercase hex characters.
-	replayID   string
+	replayID string
+	// nextSegment for a PostHog recording.
 	segmentID  int64
 	replayType string
 	// Client clock in Unix milliseconds, not clamped.

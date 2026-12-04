@@ -73,18 +73,30 @@ export type TimelineItem = {
   error?: ReplayError;
 };
 
+const META_EVENT = 4;
 const CUSTOM_EVENT = 5;
 
 type BreadcrumbPayload = { timestamp?: number; category?: string; message?: string };
 type SpanPayload = { op?: string; description?: string; startTimestamp?: number };
 
-/** Breadcrumbs and navigations from the SDK's custom rrweb events, plus the linked errors, by time. */
+/**
+ * Breadcrumbs and navigations from the SDK's custom rrweb events, plus the linked errors, by time. Page loads (Meta events) and
+ * posthog-js's `$pageview` and `$url_changed` events are navigations too. A navigation to the page shown just before is left out.
+ */
 export function replayTimeline(events: RrwebEvent[], errors: ReplayError[]): TimelineItem[] {
   const items: TimelineItem[] = errors.map((error) => ({ kind: "error", atMs: error.timestampMs, label: error.title, detail: null, error }));
   for (const event of events) {
+    if (event.type === META_EVENT) {
+      const href = (event.data as { href?: unknown } | undefined)?.href;
+      if (typeof href === "string" && href) items.push({ kind: "navigation", atMs: event.timestamp, label: href, detail: null });
+      continue;
+    }
     if (event.type !== CUSTOM_EVENT) continue;
     const data = event.data as { tag?: string; payload?: unknown } | undefined;
-    if (data?.tag === "breadcrumb") {
+    if (data?.tag === "$pageview" || data?.tag === "$url_changed") {
+      const href = (data.payload as { href?: unknown } | undefined)?.href;
+      if (typeof href === "string" && href) items.push({ kind: "navigation", atMs: event.timestamp, label: href, detail: null });
+    } else if (data?.tag === "breadcrumb") {
       const crumb = (data.payload ?? {}) as BreadcrumbPayload;
       // The replay SDK records each history change as a navigation.push span too, with the full URL.
       if (crumb.category === "navigation") continue;
@@ -97,7 +109,15 @@ export function replayTimeline(events: RrwebEvent[], errors: ReplayError[]): Tim
       items.push({ kind: "navigation", atMs, label: span.description, detail: null });
     }
   }
-  return items.sort((a, b) => a.atMs - b.atMs);
+  let page: string | null = null;
+  return items
+    .sort((a, b) => a.atMs - b.atMs)
+    .filter((item) => {
+      if (item.kind !== "navigation") return true;
+      const repeated = item.label === page;
+      page = item.label;
+      return !repeated;
+    });
 }
 
 /** The replay page for an event, opened 5 seconds before the error. */

@@ -12,7 +12,8 @@ import (
 )
 
 // posthog-js loads its own scripts from `<api_host>/static/`: the HTML snippet
-// loads array.js, and the SDK loads the web vitals observers lazily. Owlee
+// loads array.js, and the SDK loads the web vitals observers and the session
+// recorder lazily. Owlee
 // serves copies of one posthog-js release, so no visitor loads a script from a
 // third-party CDN. scripts/update-posthog-js.sh replaces them.
 const posthogJSVersion = "1.457.10"
@@ -24,11 +25,14 @@ var (
 	posthogWebVitalsJS string
 	//go:embed posthog-js/web-vitals-with-attribution.js
 	posthogWebVitalsAttributionJS string
+	//go:embed posthog-js/lazy-recorder.js
+	posthogLazyRecorderJS string
 
 	posthogScripts = map[string]string{
 		"array.js":                       posthogArrayJS,
 		"web-vitals.js":                  posthogWebVitalsJS,
 		"web-vitals-with-attribution.js": posthogWebVitalsAttributionJS,
+		"lazy-recorder.js":               posthogLazyRecorderJS,
 	}
 	posthogScriptName    = regexp.MustCompile(`^[A-Za-z0-9._-]+\.js$`)
 	posthogScriptVersion = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$`)

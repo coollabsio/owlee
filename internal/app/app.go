@@ -138,6 +138,10 @@ type Hooks struct {
 	// is the event time in unix seconds. It reports whether the event is
 	// stored. A refusal by the app's rules is no error: ErrorIntake counts it.
 	PosthogException func(r *http.Request, appID string, event map[string]any, at int64) (bool, error)
+	// Set by errortrack. The PostHog intake hands it the `$snapshot` events of
+	// one `/s/` request of a site that names the error app appID, and the app's
+	// replay rules apply. A refusal is an app error, such as app.Limited.
+	PosthogRecording func(r *http.Request, appID string, snapshots []map[string]any) error
 }
 
 // App is the state every handler and background job shares. Fields are set at
