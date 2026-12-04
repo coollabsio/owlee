@@ -1,0 +1,704 @@
+package telemetry
+
+import (
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"math"
+	"math/bits"
+	"strconv"
+	"strings"
+	"unicode"
+
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
+
+	"github.com/coollabsio/owlee/internal/platform"
+	"github.com/coollabsio/owlee/internal/serdejson"
+)
+
+// OTLP/JSON is read as the Rust server reads it: serde_json::from_slice into a
+// Value, invalid ids emptied, then serde_json::from_value into the serde
+// derives of opentelemetry-proto 0.33. This file mirrors those derives: field
+// names in camelCase only, integers as JSON numbers (u64 and i64 fields also as
+// decimal strings), no enum names, structs also as arrays of their fields, and
+// the first error in sorted key order.
+
+// Messages whose derive has no `#[serde(default)]`: a missing field that is
+// not an Option is an error.
+var serdeRequired = map[protoreflect.Name]bool{
+	"AnyValue": true, "ArrayValue": true, "KeyValueList": true, "KeyValue": true, "EntityRef": true,
+}
+
+// Messages with a `#[serde(flatten)]` field: they read only from a JSON object,
+// and their oneof is chosen by the first variant key in sorted order. A
+// variant that does not deserialize leaves the oneof empty without an error.
+var serdeFlattened = map[protoreflect.Name]bool{
+	"AnyValue": true, "Metric": true, "NumberDataPoint": true, "Exemplar": true,
+}
+
+func decodeOTLPJSON(body []byte, message proto.Message) error {
+	root, err := serdejson.Parse(body)
+	if err != nil {
+		return err
+	}
+	clearInvalidIDs(&root)
+	return decodeStruct(message.ProtoReflect(), root, false)
+}
+
+// clearInvalidIDs empties a trace or span id that is not even-length hex, as
+// the OTLP specification says an invalid id means "no id".
+func clearInvalidIDs(value *serdejson.Value) {
+	switch value.Kind {
+	case serdejson.Object:
+		for i := range value.Members {
+			member := &value.Members[i]
+			switch member.Key {
+			case "traceId", "spanId", "parentSpanId":
+				if member.Value.Kind != serdejson.String || !validHexID(member.Value.Str) {
+					member.Value = serdejson.Value{Kind: serdejson.String}
+				}
+			default:
+				clearInvalidIDs(&member.Value)
+			}
+		}
+	case serdejson.Array:
+		for i := range value.Items {
+			clearInvalidIDs(&value.Items[i])
+		}
+	}
+}
+
+func validHexID(text string) bool {
+	_, err := hex.DecodeString(text)
+	return err == nil
+}
+
+// regularFields are the fields of the Rust struct in declaration order: all
+// but the members of a real oneof, which is one flattened field.
+func regularFields(md protoreflect.MessageDescriptor) []protoreflect.FieldDescriptor {
+	var out []protoreflect.FieldDescriptor
+	fields := md.Fields()
+	for i := 0; i < fields.Len(); i++ {
+		fd := fields.Get(i)
+		if oneof := fd.ContainingOneof(); oneof == nil || oneof.IsSynthetic() {
+			out = append(out, fd)
+		}
+	}
+	return out
+}
+
+func serdeError(format string, args ...any) error { return fmt.Errorf(format, args...) }
+
+func invalidType(value serdejson.Value, expected string) error {
+	return serdeError("invalid type: %s, expected %s", unexpected(value), expected)
+}
+
+func invalidValue(value serdejson.Value, expected string) error {
+	return serdeError("invalid value: %s, expected %s", unexpected(value), expected)
+}
+
+// unexpected is serde's Unexpected as serde_json prints it.
+func unexpected(value serdejson.Value) string {
+	switch value.Kind {
+	case serdejson.Null:
+		return "null"
+	case serdejson.Bool:
+		return fmt.Sprintf("boolean `%t`", value.Bool)
+	case serdejson.U64:
+		return fmt.Sprintf("integer `%d`", value.U64)
+	case serdejson.I64:
+		return fmt.Sprintf("integer `%d`", value.I64)
+	case serdejson.F64:
+		return "floating point `" + platform.FormatF64(value.F64) + "`"
+	case serdejson.String:
+		return "string " + rustDebug(value.Str)
+	case serdejson.Array:
+		return "sequence"
+	}
+	return "map"
+}
+
+// rustDebug quotes a string as Rust's `{:?}` does.
+func rustDebug(text string) string {
+	var out strings.Builder
+	out.WriteByte('"')
+	for _, r := range text {
+		switch r {
+		case 0:
+			out.WriteString(`\0`)
+		case '\t':
+			out.WriteString(`\t`)
+		case '\r':
+			out.WriteString(`\r`)
+		case '\n':
+			out.WriteString(`\n`)
+		case '\\':
+			out.WriteString(`\\`)
+		case '"':
+			out.WriteString(`\"`)
+		default:
+			if unicode.IsPrint(r) || r == ' ' {
+				out.WriteRune(r)
+			} else {
+				fmt.Fprintf(&out, `\u{%x}`, r)
+			}
+		}
+	}
+	out.WriteByte('"')
+	return out.String()
+}
+
+func structName(md protoreflect.MessageDescriptor) string { return "struct " + string(md.Name()) }
+
+// decodeStruct fills m from value. content is true below a flattened field,
+// where serde reads from its buffered Content and words a too-long array
+// differently.
+func decodeStruct(m protoreflect.Message, value serdejson.Value, content bool) error {
+	md := m.Descriptor()
+	switch {
+	case value.Kind == serdejson.Object:
+		return decodeObject(m, value.Members, content)
+	case value.Kind == serdejson.Array && !serdeFlattened[md.Name()]:
+		return decodeSeq(m, value.Items, content)
+	}
+	return invalidType(value, structName(md))
+}
+
+func decodeObject(m protoreflect.Message, members []serdejson.Member, content bool) error {
+	md := m.Descriptor()
+	if md.Name() == "AnyValue" {
+		return decodeAnyValue(m, members)
+	}
+	fields := regularFields(md)
+	byName := make(map[string]protoreflect.FieldDescriptor, len(fields))
+	for _, fd := range fields {
+		byName[fd.JSONName()] = fd
+	}
+	seen := map[protoreflect.FieldDescriptor]bool{}
+	var rest []serdejson.Member
+	for _, member := range members {
+		fd, ok := byName[member.Key]
+		if !ok {
+			rest = append(rest, member)
+			continue
+		}
+		seen[fd] = true
+		if err := decodeField(m, fd, member.Value, content); err != nil {
+			return err
+		}
+	}
+	if serdeFlattened[md.Name()] {
+		decodeFlattenedOneof(m, rest)
+	}
+	if serdeRequired[md.Name()] {
+		for _, fd := range fields {
+			if !seen[fd] && !optionalInSerde(fd) {
+				return serdeError("missing field `%s`", fd.JSONName())
+			}
+		}
+	}
+	return nil
+}
+
+// optionalInSerde is a field that may be missing in a struct without
+// `#[serde(default)]`: an Option, or a field with its own default.
+func optionalInSerde(fd protoreflect.FieldDescriptor) bool {
+	return (fd.Message() != nil && !fd.IsList()) || fd.HasOptionalKeyword() || fd.Name() == "key_strindex"
+}
+
+func decodeSeq(m protoreflect.Message, items []serdejson.Value, content bool) error {
+	md := m.Descriptor()
+	fields := regularFields(md)
+	for i, fd := range fields {
+		if i >= len(items) {
+			if serdeRequired[md.Name()] && fd.Name() != "key_strindex" {
+				plural := "s"
+				if len(fields) == 1 {
+					plural = ""
+				}
+				return serdeError("invalid length %d, expected %s with %d element%s", i, structName(md), len(fields), plural)
+			}
+			continue
+		}
+		if err := decodeField(m, fd, items[i], content); err != nil {
+			return err
+		}
+	}
+	if len(items) > len(fields) {
+		if content {
+			plural := "s"
+			if len(fields) == 1 {
+				plural = ""
+			}
+			return serdeError("invalid length %d, expected %d element%s in sequence", len(items), len(fields), plural)
+		}
+		return serdeError("invalid length %d, expected fewer elements in array", len(items))
+	}
+	return nil
+}
+
+// decodeFlattenedOneof sets the oneof of a Metric, NumberDataPoint, or
+// Exemplar from the first key that names a variant. serde reads a flattened
+// Option as None when the variant does not deserialize.
+func decodeFlattenedOneof(m protoreflect.Message, rest []serdejson.Member) {
+	oneofs := m.Descriptor().Oneofs()
+	for i := 0; i < oneofs.Len(); i++ {
+		oneof := oneofs.Get(i)
+		if oneof.IsSynthetic() {
+			continue
+		}
+		for _, member := range rest {
+			fd := oneof.Fields().ByJSONName(member.Key)
+			if fd == nil {
+				continue
+			}
+			if value, err := decodeSingle(m, fd, member.Value, true); err == nil {
+				m.Set(fd, value)
+			}
+			break
+		}
+	}
+}
+
+func decodeField(m protoreflect.Message, fd protoreflect.FieldDescriptor, value serdejson.Value, content bool) error {
+	if fd.IsList() {
+		expected := "a sequence"
+		if fd.Kind() == protoreflect.Fixed64Kind || fd.Kind() == protoreflect.Uint64Kind {
+			expected = "a sequence of u64 integers or strings containing u64 integers"
+		}
+		if value.Kind != serdejson.Array {
+			return invalidType(value, expected)
+		}
+		list := m.Mutable(fd).List()
+		for _, item := range value.Items {
+			element, err := decodeSingle(m, fd, item, content)
+			if err != nil {
+				return err
+			}
+			list.Append(element)
+		}
+		return nil
+	}
+	if value.Kind == serdejson.Null && optionalInSerde(fd) && fd.Name() != "key_strindex" {
+		return nil
+	}
+	element, err := decodeSingle(m, fd, value, content)
+	if err != nil {
+		return err
+	}
+	m.Set(fd, element)
+	return nil
+}
+
+// decodeSingle reads one value of fd, an element when fd is a list.
+func decodeSingle(m protoreflect.Message, fd protoreflect.FieldDescriptor, value serdejson.Value, content bool) (protoreflect.Value, error) {
+	switch fd.Kind() {
+	case protoreflect.MessageKind:
+		var sub protoreflect.Value
+		if fd.IsList() {
+			sub = m.Mutable(fd).List().NewElement()
+		} else {
+			sub = m.NewField(fd)
+		}
+		return sub, decodeStruct(sub.Message(), value, content)
+	case protoreflect.Int32Kind, protoreflect.Sint32Kind:
+		n, err := serdeI32(value)
+		return protoreflect.ValueOfInt32(n), err
+	case protoreflect.EnumKind:
+		n, err := serdeI32(value)
+		return protoreflect.ValueOfEnum(protoreflect.EnumNumber(n)), err
+	case protoreflect.Uint32Kind, protoreflect.Fixed32Kind:
+		n, err := serdeU32(value)
+		return protoreflect.ValueOfUint32(n), err
+	case protoreflect.BoolKind:
+		if value.Kind != serdejson.Bool {
+			return protoreflect.Value{}, invalidType(value, "a boolean")
+		}
+		return protoreflect.ValueOfBool(value.Bool), nil
+	case protoreflect.StringKind:
+		if value.Kind != serdejson.String {
+			return protoreflect.Value{}, invalidType(value, "a string")
+		}
+		return protoreflect.ValueOfString(value.Str), nil
+	case protoreflect.DoubleKind:
+		if fd.ContainingMessage().Name() == "ValueAtQuantile" {
+			f, err := serdeF64Special(value)
+			return protoreflect.ValueOfFloat64(f), err
+		}
+		f, err := serdeF64(value)
+		return protoreflect.ValueOfFloat64(f), err
+	case protoreflect.Fixed64Kind, protoreflect.Uint64Kind:
+		n, err := serdeU64OrString(value)
+		return protoreflect.ValueOfUint64(n), err
+	case protoreflect.Sfixed64Kind:
+		n, err := serdeI64OrString(value)
+		return protoreflect.ValueOfInt64(n), err
+	case protoreflect.BytesKind:
+		if value.Kind != serdejson.String {
+			return protoreflect.Value{}, invalidType(value, "a string representing hex-encoded bytes")
+		}
+		id, err := decodeHexID(value.Str)
+		return protoreflect.ValueOfBytes(id), err
+	}
+	panic("telemetry: no serde rule for " + string(fd.FullName()))
+}
+
+func serdeI32(value serdejson.Value) (int32, error) {
+	switch value.Kind {
+	case serdejson.U64:
+		if value.U64 <= math.MaxInt32 {
+			return int32(value.U64), nil
+		}
+		return 0, invalidValue(value, "i32")
+	case serdejson.I64:
+		if value.I64 >= math.MinInt32 {
+			return int32(value.I64), nil
+		}
+		return 0, invalidValue(value, "i32")
+	}
+	return 0, invalidType(value, "i32")
+}
+
+func serdeU32(value serdejson.Value) (uint32, error) {
+	switch value.Kind {
+	case serdejson.U64:
+		if value.U64 <= math.MaxUint32 {
+			return uint32(value.U64), nil
+		}
+		return 0, invalidValue(value, "u32")
+	case serdejson.I64:
+		return 0, invalidValue(value, "u32")
+	}
+	return 0, invalidType(value, "u32")
+}
+
+func serdeF64(value serdejson.Value) (float64, error) {
+	switch value.Kind {
+	case serdejson.U64:
+		return float64(value.U64), nil
+	case serdejson.I64:
+		return float64(value.I64), nil
+	case serdejson.F64:
+		return value.F64, nil
+	}
+	return 0, invalidType(value, "f64")
+}
+
+// serdeF64Special is deserialize_f64_special: a number, or a string with a
+// number, "NaN", "Infinity" or "-Infinity".
+func serdeF64Special(value serdejson.Value) (float64, error) {
+	if value.Kind != serdejson.String {
+		if value.Kind == serdejson.U64 || value.Kind == serdejson.I64 || value.Kind == serdejson.F64 {
+			return serdeF64(value)
+		}
+		return 0, invalidType(value, "a float or a string representing NaN, Infinity, or -Infinity")
+	}
+	switch value.Str {
+	case "NaN":
+		return math.NaN(), nil
+	case "Infinity":
+		return math.Inf(1), nil
+	case "-Infinity":
+		return math.Inf(-1), nil
+	}
+	if f, ok := rustParseF64(value.Str); ok {
+		return f, nil
+	}
+	return 0, serdeError("invalid string for f64: expected a number, NaN, Infinity, or -Infinity but got '%s'", value.Str)
+}
+
+// rustParseF64 is Rust's f64::from_str: an optional sign, then inf,
+// infinity or nan in any case, or digits with an optional fraction and
+// exponent, at least one digit before the exponent.
+func rustParseF64(text string) (float64, bool) {
+	body := text
+	if body != "" && (body[0] == '+' || body[0] == '-') {
+		body = body[1:]
+	}
+	switch strings.ToLower(body) {
+	case "inf", "infinity", "nan":
+		f, err := strconv.ParseFloat(text, 64)
+		return f, err == nil
+	}
+	mantissa, exponent, hasExponent := strings.Cut(strings.ToLower(body), "e")
+	whole, fraction, _ := strings.Cut(mantissa, ".")
+	if !allDigits(whole) || !allDigits(fraction) || whole+fraction == "" {
+		return 0, false
+	}
+	if hasExponent {
+		if exponent != "" && (exponent[0] == '+' || exponent[0] == '-') {
+			exponent = exponent[1:]
+		}
+		if exponent == "" || !allDigits(exponent) {
+			return 0, false
+		}
+	}
+	f, err := strconv.ParseFloat(text, 64)
+	if err != nil && !errors.Is(err, strconv.ErrRange) {
+		return 0, false
+	}
+	return f, true
+}
+
+func allDigits(text string) bool {
+	for i := 0; i < len(text); i++ {
+		if text[i] < '0' || text[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func serdeU64OrString(value serdejson.Value) (uint64, error) {
+	switch value.Kind {
+	case serdejson.U64:
+		return value.U64, nil
+	case serdejson.I64:
+		return 0, serdeError("i64 value %d is out of range for u64", value.I64)
+	case serdejson.String:
+		n, err := rustParseInt(value.Str, false)
+		return uint64(n), err
+	}
+	return 0, invalidType(value, "a u64 integer or a string containing a u64 integer")
+}
+
+func serdeI64OrString(value serdejson.Value) (int64, error) {
+	switch value.Kind {
+	case serdejson.I64:
+		return value.I64, nil
+	case serdejson.U64:
+		if value.U64 > math.MaxInt64 {
+			return 0, serdeError("u64 value %d is out of range for i64", value.U64)
+		}
+		return int64(value.U64), nil
+	case serdejson.String:
+		n, err := rustParseInt(value.Str, true)
+		return int64(n), err
+	}
+	return 0, invalidType(value, "an i64 integer or a string containing an i64 integer")
+}
+
+// rustParseInt is Rust's str::parse for u64, or for i64 when signed, with its
+// error text. The result is the bits of the value.
+func rustParseInt(text string, signed bool) (uint64, error) {
+	invalid := errors.New("invalid digit found in string")
+	if text == "" {
+		return 0, errors.New("cannot parse integer from empty string")
+	}
+	if (text[0] == '+' || text[0] == '-') && len(text) == 1 {
+		return 0, invalid
+	}
+	negative := false
+	digits := text
+	switch {
+	case text[0] == '+':
+		digits = text[1:]
+	case text[0] == '-' && signed:
+		negative, digits = true, text[1:]
+	}
+	limit := uint64(math.MaxUint64)
+	if signed {
+		limit = math.MaxInt64
+		if negative {
+			limit = 1 << 63
+		}
+	}
+	var result uint64
+	for i := 0; i < len(digits); i++ {
+		c := digits[i]
+		if c < '0' || c > '9' {
+			return 0, invalid
+		}
+		hi, lo := bits.Mul64(result, 10)
+		sum, carry := bits.Add64(lo, uint64(c-'0'), 0)
+		if hi != 0 || carry != 0 || sum > limit {
+			if negative {
+				return 0, errors.New("number too small to fit in target type")
+			}
+			return 0, errors.New("number too large to fit in target type")
+		}
+		result = sum
+	}
+	if negative {
+		return -result, nil
+	}
+	return result, nil
+}
+
+// decodeHexID is const_hex::decode, which reads ids given as struct arrays;
+// ids in objects were checked by clearInvalidIDs.
+func decodeHexID(text string) ([]byte, error) {
+	text = strings.TrimPrefix(text, "0x")
+	if len(text)%2 != 0 {
+		return nil, errors.New("odd number of digits")
+	}
+	out, err := hex.DecodeString(text)
+	if err != nil {
+		var invalid hex.InvalidByteError
+		if errors.As(err, &invalid) {
+			index := strings.IndexByte(text, byte(invalid))
+			return nil, fmt.Errorf("invalid character %s at position %d", rustCharDebug(rune(invalid)), index)
+		}
+		return nil, err
+	}
+	return out, nil
+}
+
+func rustCharDebug(r rune) string {
+	quoted := rustDebug(string(r))
+	return "'" + strings.ReplaceAll(quoted[1:len(quoted)-1], `\"`, `"`) + "'"
+}
+
+// decodeAnyValue is deserialize_from_value: the keys in sorted order, a null
+// skipped, unknown keys ignored, and the last variant wins.
+func decodeAnyValue(m protoreflect.Message, members []serdejson.Member) error {
+	fields := m.Descriptor().Fields()
+	var chosen protoreflect.FieldDescriptor
+	var chosenValue protoreflect.Value
+	for _, member := range members {
+		value := member.Value
+		var fd protoreflect.FieldDescriptor
+		var out protoreflect.Value
+		switch member.Key {
+		case "stringValue", "boolValue", "doubleValue", "arrayValue", "kvlistValue":
+			if value.Kind == serdejson.Null {
+				continue
+			}
+			fd = fields.ByJSONName(member.Key)
+			var err error
+			if out, err = decodeSingle(m, fd, value, true); err != nil {
+				return err
+			}
+		case "intValue":
+			if value.Kind == serdejson.Null {
+				continue
+			}
+			fd = fields.ByJSONName(member.Key)
+			n, err := stringOrInt(value)
+			if err != nil {
+				return err
+			}
+			out = protoreflect.ValueOfInt64(n)
+		case "bytesValue":
+			if value.Kind == serdejson.Null {
+				continue
+			}
+			if value.Kind != serdejson.String {
+				return invalidType(value, "a string")
+			}
+			decoded, err := decodeBase64Standard(value.Str)
+			if err != nil {
+				return err
+			}
+			fd, out = fields.ByJSONName(member.Key), protoreflect.ValueOfBytes(decoded)
+		default:
+			continue
+		}
+		chosen, chosenValue = fd, out
+	}
+	if chosen != nil {
+		m.Set(chosen, chosenValue)
+	}
+	return nil
+}
+
+// stringOrInt is the untagged enum StringOrInt of opentelemetry-proto: an i64
+// number, or a string parsed as i64.
+func stringOrInt(value serdejson.Value) (int64, error) {
+	switch {
+	case value.Kind == serdejson.I64:
+		return value.I64, nil
+	case value.Kind == serdejson.U64 && value.U64 <= math.MaxInt64:
+		return int64(value.U64), nil
+	case value.Kind == serdejson.String:
+		n, err := rustParseInt(value.Str, true)
+		return int64(n), err
+	}
+	return 0, errors.New("data did not match any variant of untagged enum StringOrInt")
+}
+
+const base64Alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+
+var base64Table = func() [256]byte {
+	var table [256]byte
+	for i := range table {
+		table[i] = 0xFF
+	}
+	for i := 0; i < len(base64Alphabet); i++ {
+		table[base64Alphabet[i]] = byte(i)
+	}
+	return table
+}()
+
+// decodeBase64Standard is base64 0.22's STANDARD engine: padding required,
+// no trailing bits, and its error text.
+func decodeBase64Standard(text string) ([]byte, error) {
+	input := []byte(text)
+	invalidByte := func(index int, b byte) error {
+		return fmt.Errorf("Invalid symbol %d, offset %d.", b, index)
+	}
+	rem := len(input) % 4
+	if rem == 1 {
+		last := input[len(input)-1]
+		if last != '=' && base64Table[last] == 0xFF {
+			return nil, invalidByte(len(input)-1, last)
+		}
+	}
+	quads := len(input) - rem
+	if rem == 0 {
+		quads = max(0, quads-4)
+	}
+	out := make([]byte, 0, len(input)/4*3+3)
+	for start := 0; start < quads; start += 4 {
+		var n uint32
+		for i := 0; i < 4; i++ {
+			b := input[start+i]
+			if base64Table[b] == 0xFF {
+				return nil, invalidByte(start+i, b)
+			}
+			n = n<<6 | uint32(base64Table[b])
+		}
+		out = append(out, byte(n>>16), byte(n>>8), byte(n))
+	}
+	var morsels [4]byte
+	count, padding, firstPadding := 0, 0, 0
+	var last byte
+	for i, b := range input[quads:] {
+		if b == '=' {
+			if i < 2 {
+				return nil, invalidByte(quads+i, b)
+			}
+			if padding == 0 {
+				firstPadding = i
+			}
+			padding++
+			continue
+		}
+		if padding > 0 {
+			return nil, invalidByte(quads+firstPadding, '=')
+		}
+		last = b
+		if base64Table[b] == 0xFF {
+			return nil, invalidByte(quads+i, b)
+		}
+		morsels[count] = base64Table[b]
+		count++
+	}
+	if len(input) > 0 && count < 2 {
+		return nil, fmt.Errorf("Invalid input length: %d", quads+count)
+	}
+	if (padding+count)%4 != 0 {
+		return nil, errors.New("Invalid padding")
+	}
+	n := uint32(morsels[0])<<26 | uint32(morsels[1])<<20 | uint32(morsels[2])<<14 | uint32(morsels[3])<<8
+	bytesOut := count * 6 / 8
+	if mask := ^uint32(0) >> (bytesOut * 8); n&mask != 0 {
+		return nil, fmt.Errorf("Invalid last symbol %d, offset %d.", last, quads+count-1)
+	}
+	for i := 0; i < bytesOut; i++ {
+		out = append(out, byte(n>>24))
+		n <<= 8
+	}
+	return out, nil
+}

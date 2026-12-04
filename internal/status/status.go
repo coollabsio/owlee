@@ -1,0 +1,183 @@
+// Package status owns monitors, the checker and its scheduler, agents,
+// incidents, maintenances, status pages, banners, and notification channels.
+// See ../README.md for the Rust modules it ports.
+package status
+
+import (
+	"context"
+	"log/slog"
+	"time"
+
+	"github.com/coollabsio/owlee/internal/accounts"
+	"github.com/coollabsio/owlee/internal/app"
+	"github.com/coollabsio/owlee/internal/platform"
+	"github.com/coollabsio/owlee/internal/storage"
+)
+
+// Register adds the routes of this package.
+func Register(r *app.Routes, a *app.App) {
+	h := handlers{a}
+	// Cross-product summaries with the audit log stay with the session.
+	r.Cookie("GET /overview", h.overview)
+
+	status := func(pattern string, handler app.Handler) { r.Product(app.ProductStatus, pattern, handler) }
+	status("GET /monitors", h.listMonitors)
+	status("POST /monitors", h.createMonitor)
+	status("POST /monitors/test", h.testMonitor)
+	status("GET /monitors/{id}", h.getMonitor)
+	status("PUT /monitors/{id}", h.updateMonitor)
+	status("DELETE /monitors/{id}", h.deleteRoute(visible(h.workspaceMonitor), deleteFrom("monitors"), "monitor.deleted", "monitor"))
+	status("POST /monitors/{id}/checks", h.runCheck)
+	status("POST /monitors/{id}/active", h.setActive)
+
+	status("GET /pages", h.listPages)
+	status("POST /pages", h.createPage)
+	status("GET /pages/{id}", h.getPage)
+	status("PUT /pages/{id}", h.updatePage)
+	status("DELETE /pages/{id}", h.deleteRoute(visible(h.workspacePage), deleteFrom("status_pages"), "page.deleted", "page"))
+
+	status("GET /incidents", h.listIncidents)
+	status("POST /incidents", h.createIncident)
+	status("GET /incidents/{id}", h.getIncident)
+	status("PUT /incidents/{id}", h.editIncident)
+	status("DELETE /incidents/{id}", h.deleteRoute(visible(h.workspaceIncident), deleteFrom("incidents"), "incident.deleted", "incident"))
+	status("POST /incidents/{id}/updates", h.addUpdate)
+	status("PUT /incidents/{id}/updates/{update_id}", h.editUpdate)
+
+	status("GET /maintenances", h.listMaintenances)
+	status("POST /maintenances", h.createMaintenance)
+	status("PUT /maintenances/{id}", h.updateMaintenance)
+	status("DELETE /maintenances/{id}", h.deleteRoute(visible(h.workspaceMaintenance), deleteFrom("maintenances"), "maintenance.deleted", "maintenance"))
+
+	// Private agents. Create and rotate return the agent's secret.
+	agents := func(pattern string, handler app.Handler) { r.Product(app.ProductAgents, pattern, handler) }
+	agents("GET /agents", h.listAgents)
+	agents("POST /agents", h.createAgent)
+	agents("PUT /agents/{id}", h.renameAgent)
+	agents("DELETE /agents/{id}", h.deleteAgent)
+	agents("POST /agents/{id}/token", h.rotateAgentToken)
+
+	notifications := func(pattern string, handler app.Handler) { r.Product(app.ProductNotifications, pattern, handler) }
+	notifications("GET /notifications", h.listChannels)
+	notifications("POST /notifications", h.createChannel)
+	notifications("PUT /notifications/{id}", h.updateChannel)
+	notifications("DELETE /notifications/{id}", h.deleteRoute(unlimited, deleteChannel, "notification.deleted", "notification"))
+	notifications("POST /notifications/{id}/test", h.testChannel)
+
+	// No auth, so a bearer header changes nothing. Each handler rate limits.
+	r.Open("GET /public/{slug}", h.publicPage)
+	r.Open("GET /public/{slug}/incidents", h.publicPageIncidents)
+
+	r.Open("POST /agent/checks", h.agentChecks)
+	r.Open("POST /agent/heartbeat", h.agentHeartbeat)
+	r.Open("POST /agent/results", h.agentResult)
+}
+
+const pruneEveryMs = 3_600_000
+
+// scheduler is what the loop remembers between ticks.
+type scheduler struct {
+	started     platform.TimestampMillis
+	lastPruned  int64
+	lastRecheck int64
+}
+
+func newScheduler(started platform.TimestampMillis) *scheduler {
+	return &scheduler{started: started, lastRecheck: started.Millis()}
+}
+
+// Start runs the scheduler loop until ctx ends. `serve` calls it once, in its
+// own goroutine. (scheduler::spawn)
+func Start(ctx context.Context, a *app.App) {
+	state := newScheduler(platform.Now())
+	for {
+		state.guardedTick(ctx, a, platform.Now())
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(time.Second):
+		}
+	}
+}
+
+// guardedTick keeps the loop alive when a tick panics: the next tick runs a second later.
+func (s *scheduler) guardedTick(ctx context.Context, a *app.App, at platform.TimestampMillis) {
+	defer app.Recover("scheduler tick")
+	if err := s.tick(ctx, a, at); err != nil && ctx.Err() == nil {
+		logError("scheduler tick failed", err)
+	}
+}
+
+// The longest probe is the 120 s a monitor may set as its timeout. The rest
+// is for the queries around it.
+const probeLimit = 3 * time.Minute
+
+// tick does one round of scheduler work when this process holds the leader
+// lock. Probes and delivery retries run detached, so a slow target does not
+// delay the next tick. They do not end with ctx: a probe that is cut off
+// would be recorded as a failed check.
+func (s *scheduler) tick(ctx context.Context, a *app.App, at platform.TimestampMillis) error {
+	now := at.Millis()
+	leader, err := trySchedulerLock(ctx, a.DB, a.SchedulerID, now)
+	if err != nil || !leader {
+		return err
+	}
+	due, err := dueMonitors(ctx, a.DB, now, 20)
+	if err != nil {
+		return err
+	}
+	for _, monitor := range due {
+		claimed, err := claimMonitor(ctx, a.DB, monitor.ID, now, now+saturatingMul(monitor.IntervalSeconds, 1000))
+		if err != nil {
+			return err
+		}
+		if !claimed {
+			continue
+		}
+		id := monitor.ID
+		app.Go("monitor check", func() {
+			detached, cancel := app.Detached(ctx, probeLimit)
+			defer cancel()
+			err := execute(detached, a, id)
+			if err != nil && !app.Is(err, app.KindBusy) && !app.Is(err, app.KindNotFound) && !app.Is(err, app.KindOffline) {
+				slog.Error("monitor check failed", "error", err, "id", id.String())
+			}
+		})
+	}
+	if err := reconcileAgents(ctx, a, at, s.started); err != nil {
+		logError("agent liveness check failed", err)
+	}
+	// Claims keep two overlapping runs off the same delivery.
+	app.Go("notification retry", func() {
+		if _, err := retryDue(ctx, a, at); err != nil {
+			logError("notification retry failed", err)
+		}
+	})
+	storage.Tick(ctx, a, now)
+	if now-s.lastPruned >= pruneEveryMs {
+		retentionMs := saturatingMul(a.Config.Ingest.CheckRetentionDays, 86_400_000)
+		if err := prune(ctx, a.DB, now-retentionMs); err != nil {
+			return err
+		}
+		if a.Hooks.PruneExpired != nil {
+			if err := a.Hooks.PruneExpired(ctx); err != nil {
+				logError("ingest retention failed", err)
+			}
+		}
+		if err := a.DB.ReclaimFreePages(ctx); err != nil {
+			logError("incremental vacuum failed", err)
+		}
+		s.lastPruned = now
+	}
+	if now-s.lastRecheck >= saturatingMul(a.Config.Ingest.DomainRecheckSecs, 1000) {
+		cleared, err := accounts.RecheckVerified(ctx, a)
+		switch {
+		case err != nil:
+			logError("domain re-check failed", err)
+		case cleared > 0:
+			slog.Info("domains lost TXT verification", "cleared", cleared)
+		}
+		s.lastRecheck = now
+	}
+	return nil
+}
