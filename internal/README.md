@@ -1,6 +1,8 @@
 # Go packages and what each one ports
 
-Every Rust module has one Go owner, listed below. `go.mod`,
+The Rust server was removed; the Go packages are the implementation. The tables
+below say which Rust module each package ported, for reading the history.
+The Rust tree is in git history before the commit that removed it. `go.mod`,
 `internal/platform`, `internal/app`, `internal/quota`, `internal/server`,
 `internal/apptest`, and `cmd/owlee` are the shared base: a change there reaches
 every package, so run all of `go test ./...` and the conformance suite after
@@ -34,7 +36,7 @@ A call that goes up this list is a field of `app.Hooks`. The owner sets it in `R
 |---|---|
 | `crates/platform/src/*` | `internal/platform` |
 | `apps/server/src/secret_box.rs` | `internal/platform/secretbox` |
-| `apps/server/src/migrations.rs`, the catalog of `build.rs` | `apps/server/migrations/embed.go`, `server.Migrations` |
+| `apps/server/src/migrations.rs`, the catalog of `build.rs` | `migrations/embed.go`, `server.Migrations` |
 | `state.rs` | `app.App`, `app.Limits`, `server.Boot`, `apptest` |
 | `error.rs` | `app.Error` |
 | `limit.rs`, `intake.rs`, `headers.rs`, `peer.rs`, `paging.rs`, `outbound.rs` | `internal/app` |
@@ -82,8 +84,8 @@ Notes on the split:
 - `errortrack` imports `insights` for `browser.rs` (`HostOf`, `IsBot`, `IsLocalHost`, `RequestHost`, `HostAllowed`), `clean_host` (`CleanHost`), `parse_user_agent` (`ParseUserAgent`), and the header reading of axum's `to_str` (`HeaderText`). It imports `status` for `notify::deliver` and `telemetry` for `trace_has_spans`.
 - `ops` imports `status` for `PageBanner` and `WithoutSecrets` (the dashboard), and calls `App.AuthenticateToken` for MCP.
 - `internal/scrub` is called by `errortrack`, `telemetry`, and `insights`. Its three signatures are fixed.
-- `ops` embeds the OpenAPI document through `apps/server/openapi` (`openapi.V1`).
-- Files a package embeds from the Rust tree (`insights/tracker.js`, the `isbot` patterns) are copied into the Go package, because the Rust tree is deleted at cutover.
+- `ops` embeds the OpenAPI document through `openapi` (`openapi.V1`).
+- Files a package embeds from the Rust tree (`insights/tracker.js`, the `isbot` patterns) are copied into the Go package, because the Rust tree was deleted.
 
 ## Fixed entry points
 

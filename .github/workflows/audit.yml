@@ -16,10 +16,20 @@ jobs:
     name: dependency audit
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7
-      - uses: EmbarkStudios/cargo-deny-action@v2
+      # https://github.com/golang/govulncheck-action: checks out the repository,
+      # sets up Go and reports the vulnerabilities the code can reach.
+      - name: Go audit
+        uses: golang/govulncheck-action@v1
         with:
-          command: check
+          go-version-file: go.mod
+          go-package: ./...
+      - name: Go audit of the conformance suite
+        uses: golang/govulncheck-action@v1
+        with:
+          go-version-file: go.mod
+          work-dir: conformance
+          go-package: ./...
+          repo-checkout: false
       - uses: oven-sh/setup-bun@v2
       - name: Frontend audit
         working-directory: apps/web

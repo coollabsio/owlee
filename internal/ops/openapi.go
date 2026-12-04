@@ -7,8 +7,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/coollabsio/owlee/apps/server/openapi"
 	"github.com/coollabsio/owlee/internal/app"
+	"github.com/coollabsio/owlee/openapi"
 )
 
 // openAPIDocument is v1.json with `servers` naming this instance. Rust parses

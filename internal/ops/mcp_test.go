@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/coollabsio/owlee/apps/server/openapi"
 	"github.com/coollabsio/owlee/internal/apptest"
 	"github.com/coollabsio/owlee/internal/platform"
+	"github.com/coollabsio/owlee/openapi"
 )
 
 func rpc(t *testing.T, env *apptest.Env, token, message string) reply {

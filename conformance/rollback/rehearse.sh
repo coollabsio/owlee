@@ -7,7 +7,8 @@
 #
 #   RUST_IMAGE  Rust image tag. Built from RUST_REF when missing. Default owlee:rust.
 #   RUST_REF    Commit whose tree builds the Rust image. Default: the newest
-#               commit (HEAD first) whose Dockerfile runs `cargo build`.
+#               commit whose Dockerfile runs `cargo build`, the last one before
+#               the Rust server was removed.
 #   GO_IMAGE    Go image tag. Built from the working tree when missing. Default owlee:go.
 #   PORT        Host port for the server. Default 18080.
 #   OUT         Directory for logs and snapshots. Default: a new temp directory.
@@ -55,7 +56,7 @@ build_images() {
     local ref=${RUST_REF:-}
     if [ -z "$ref" ]; then
       for commit in $(git -C "$repo" rev-list HEAD); do
-        if git -C "$repo" show "$commit:Dockerfile" | grep -q 'cargo build'; then ref=$commit; break; fi
+        if git -C "$repo" show "$commit:Dockerfile" 2>/dev/null | grep -q 'cargo build'; then ref=$commit; break; fi
       done
     fi
     [ -n "$ref" ] || die "no commit has a Rust Dockerfile; set RUST_REF"
@@ -65,7 +66,7 @@ build_images() {
   fi
   if ! docker image inspect "$GO_IMAGE" >/dev/null 2>&1; then
     say "build $GO_IMAGE from the working tree"
-    docker build -f "$repo/go.Dockerfile" -t "$GO_IMAGE" "$repo" >"$OUT/build-go.log" 2>&1 || die "Go image build, see $OUT/build-go.log"
+    docker build -f "$repo/Dockerfile" -t "$GO_IMAGE" "$repo" >"$OUT/build-go.log" 2>&1 || die "Go image build, see $OUT/build-go.log"
   fi
 }
 
