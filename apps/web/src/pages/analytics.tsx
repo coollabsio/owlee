@@ -6,6 +6,7 @@ import { CodeBlock, GuideStep } from "@/components/setup-guide";
 import { type Column, DataTable } from "@/components/data-table";
 import { Button, ConfirmDialog, Dialog, Empty, ErrorText, Field, Input, LayerCard, PageHeader, Select, Skeleton, Spinner, StatusBadge } from "@/components/ui";
 import { api, type ErrorApp, type InsightOverview, type InsightRow, type InsightSite } from "@/lib/api";
+import type { TelemetrySource } from "@/lib/logs";
 import { ProjectField, ProjectTag } from "@/components/project";
 import { useCanEdit } from "@/lib/me";
 import { cleanHost, siteName } from "@/lib/site-host";
@@ -651,7 +652,7 @@ function SettingsPanel({ site }: { site: InsightSite }) {
         </div>
       </LayerCard>
       <SiteQuota key={String(site.quota_override ?? "inherit")} site={site} />
-      <PostHogCard key={`${site.accept_without_origin}:${site.posthog_error_app_id}`} site={site} />
+      <PostHogCard key={`${site.accept_without_origin}:${site.posthog_error_app_id}:${site.posthog_log_source_id}`} site={site} />
       <PublicCard site={site} />
       <DangerCard site={site} />
     </div>
@@ -787,7 +788,10 @@ function PostHogCard({ site }: { site: InsightSite }) {
   const canEdit = useCanEdit();
   const [enabled, setEnabled] = useState(site.accept_without_origin);
   const [errorApp, setErrorApp] = useState(site.posthog_error_app_id ?? "");
+  const [logSource, setLogSource] = useState(site.posthog_log_source_id ?? "");
   const apps = useQuery({ queryKey: ["apps", "posthog"], queryFn: () => api<ErrorApp[]>("/api/error-apps") });
+  const scope = useListScope({ allProjects: true });
+  const sources = useQuery({ queryKey: scope.key("telemetry-sources"), queryFn: () => api<TelemetrySource[]>(scope.path("/api/telemetry-sources")) });
   const save = useMutation({
     mutationFn: async () => {
       if (enabled !== site.accept_without_origin) {
@@ -802,12 +806,18 @@ function PostHogCard({ site }: { site: InsightSite }) {
           body: JSON.stringify({ posthog_error_app_id: errorApp || null }),
         });
       }
+      if (logSource !== (site.posthog_log_source_id ?? "")) {
+        await api<InsightSite>(`/api/sites/${site.id}/posthog-logs`, {
+          method: "PUT",
+          body: JSON.stringify({ posthog_log_source_id: logSource || null }),
+        });
+      }
     },
     onSuccess: () => client.invalidateQueries({ queryKey: ["sites"] }),
   });
   const code = `posthog.init("${site.public_id}", {\n  api_host: "${site.posthog_host}",\n  cookieless_mode: "always",\n})`;
   return (
-    <LayerCard title="PostHog SDKs" description="Send page views, screens and custom events from PostHog's SDKs for web, mobile and servers.">
+    <LayerCard title="PostHog SDKs" description="Send page views, screens, custom events, errors and logs from PostHog's SDKs for web, mobile and servers.">
       <form className="space-y-4" onSubmit={(event: FormEvent) => { event.preventDefault(); save.mutate(); }}>
         <p className="text-[0.8125rem] text-[var(--ui-fg-dim)]">
           Use the site's public id as the project token and this server as the host. Feature flags, recordings and surveys are not supported.
@@ -833,6 +843,20 @@ function PostHogCard({ site }: { site: InsightSite }) {
         </div>
         <p className="text-[0.8125rem] text-[var(--ui-fg-faint)]">
           Errors that PostHog SDKs capture go to this error app, under its rules, and the SDKs report uncaught errors. None drops them.
+        </p>
+        <div className="sm:w-72">
+          <Field label="Send logs to">
+            <Select
+              aria-label="Send logs to"
+              disabled={!canEdit}
+              value={logSource}
+              options={[{ value: "", label: "None" }, ...(sources.data ?? []).map((source) => ({ value: source.id, label: source.name }))]}
+              onChange={setLogSource}
+            />
+          </Field>
+        </div>
+        <p className="text-[0.8125rem] text-[var(--ui-fg-faint)]">
+          Logs that PostHog SDKs send go to this telemetry source. The site's public id is public, so anyone who has it can then write logs to the source.
         </p>
         <ErrorText error={save.error} />
         {canEdit ? <Button type="submit" variant="primary" disabled={save.isPending}>Save</Button> : null}
