@@ -140,6 +140,71 @@ func TestAnAppWithoutOriginNeedsTheSiteSwitch(t *testing.T) {
 	send(s, "/api/posthog/flags/?v=2", nil, []byte("{}")).Expect(200).Eq("featureFlags", map[string]any{})
 }
 
+// TestANativeSDKIsHashedByItsDeviceProperties: an app SDK's user agent is the
+// same on every device, so two phones behind one address must still be two
+// visitors. A server SDK sends no device properties and keeps the user agent.
+func TestANativeSDKIsHashedByItsDeviceProperties(t *testing.T) {
+	t.Parallel()
+	s := harness.Start(t)
+	editor := s.Editor()
+	site := editor.Post("/api/sites", map[string]any{"project_id": editor.Project, "name": "App", "domain": "app.test"}).Expect(201)
+	siteID, token := site.Str("id"), site.Str("public_id")
+	editor.Put("/api/sites/"+siteID+"/origin", map[string]any{"accept_without_origin": true}).Expect(200)
+	screen := func(ua, name string, props map[string]any) {
+		t.Helper()
+		props["$screen_name"] = name
+		body, err := json.Marshal(map[string]any{"api_key": token, "batch": []any{map[string]any{"event": "$screen", "properties": props}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		send(s, "/api/posthog/batch", map[string]string{"Content-Type": "application/json", "User-Agent": ua}, body).Expect(200)
+	}
+	iPhone := func(model string) map[string]any {
+		return map[string]any{
+			"$lib": "posthog-ios", "$device_manufacturer": "Apple", "$device_model": model, "$os_name": "iOS",
+			"$os_version": "18.1", "$screen_width": 393, "$screen_height": 852, "$locale": "en-US", "$timezone": "Europe/Berlin",
+		}
+	}
+	screen("posthog-ios/3.0.0", "Home", iPhone("iPhone15,2"))
+	screen("posthog-ios/3.0.0", "Other", iPhone("iPhone16,1"))
+	screen("posthog-ios/3.0.0", "Settings", iPhone("iPhone15,2"))
+	screen("posthog-python/3.0.0", "Server", map[string]any{"$lib": "posthog-python"})
+	screen("posthog-python/3.0.0", "Server2", map[string]any{"$lib": "posthog-python"})
+	screen("posthog-python/4.0.0", "Server3", map[string]any{"$lib": "posthog-python"})
+
+	// hook: sql the visitor id of each event has no HTTP reader
+	rows, err := s.DB().Query("SELECT pathname, session_id FROM insight_events WHERE site_id = $1", siteID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	visitor := map[string]string{}
+	for rows.Next() {
+		var path, session string
+		if err := rows.Scan(&path, &session); err != nil {
+			t.Fatal(err)
+		}
+		visitor[path] = session
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if len(visitor) != 6 {
+		t.Fatalf("visitors = %v", visitor)
+	}
+	if visitor["/Home"] != visitor["/Settings"] || visitor["/Home"] == visitor["/Other"] {
+		t.Fatalf("iPhones are not told apart: %v", visitor)
+	}
+	distinct := map[string]bool{}
+	for _, session := range visitor {
+		distinct[session] = true
+	}
+	// Two iPhones, posthog-python/3.0.0 (twice) and posthog-python/4.0.0.
+	if visitor["/Server"] != visitor["/Server2"] || len(distinct) != 4 {
+		t.Fatalf("visitors = %v", visitor)
+	}
+}
+
 // TestBodiesTokensAndAnswers pins the parts of the intake that an SDK sees:
 // base64 and form bodies, where the token comes from, the exact answers, and
 // CORS. It has no Rust counterpart; posthog.rs unit-tests the same parsing.
