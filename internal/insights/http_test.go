@@ -1519,3 +1519,55 @@ func TestALatePostHogEventLandsOnItsOwnDayAndVisit(t *testing.T) {
 		}
 	})
 }
+
+// An SDK resends a batch whose answer it did not get, with the same uuids.
+func TestAResentPostHogBatchIsCountedOnce(t *testing.T) {
+	apptest.Each(t, func(t *testing.T, env *apptest.Env) {
+		editor := env.EditorSession(t)
+		domain := unique("resend") + ".test"
+		site := createSite(t, env, &editor, domain)
+		siteID := site["id"].(string)
+		send := func(batch ...any) {
+			expect(t, call(t, env, nil, "POST", "/api/posthog/i/v1/analytics/events", m{"batch": batch},
+				"Origin", "https://"+domain, "Authorization", "Bearer "+site["public_id"].(string)), 200)
+		}
+		event := func(name, uuid string) m {
+			return m{"event": name, "uuid": uuid, "properties": m{"$current_url": "https://" + domain + "/"}}
+		}
+		pageview := event("$pageview", "0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b")
+		signup := event("signup", "0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c")
+		send(pageview, signup)
+		send(pageview, signup)
+		// A repeat inside one batch, and in another case than the first.
+		again := event("$pageview", "0193A1B2-C3D4-7E5F-8A9B-0C1D2E3F4A5D")
+		send(again, again, event("$pageview", "0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5d"))
+		// Without a valid uuid an event is always new.
+		send(event("$pageview", "not-a-uuid"), event("$pageview", "not-a-uuid"))
+
+		ctx := context.Background()
+		var events, uuids, pageviews, customs, visits, visitPageviews, visitEvents int64
+		if err := env.App.DB.QueryRowContext(ctx,
+			"SELECT CAST(COUNT(*) AS BIGINT), CAST(COUNT(uuid) AS BIGINT) FROM insight_events WHERE site_id = $1",
+			siteID).Scan(&events, &uuids); err != nil {
+			t.Fatal(err)
+		}
+		if err := env.App.DB.QueryRowContext(ctx,
+			"SELECT CAST(SUM(pageviews) AS BIGINT), CAST(SUM(events) AS BIGINT), CAST(SUM(visits) AS BIGINT) FROM insight_daily WHERE site_id = $1",
+			siteID).Scan(&pageviews, &customs, &visits); err != nil {
+			t.Fatal(err)
+		}
+		if err := env.App.DB.QueryRowContext(ctx,
+			"SELECT CAST(SUM(pageviews) AS BIGINT), CAST(SUM(events) AS BIGINT) FROM insight_visits WHERE site_id = $1",
+			siteID).Scan(&visitPageviews, &visitEvents); err != nil {
+			t.Fatal(err)
+		}
+		if events != 5 || uuids != 3 || pageviews != 4 || customs != 1 || visits != 1 || visitPageviews != 4 || visitEvents != 1 {
+			t.Fatalf("events = %d, uuids = %d, daily = %d/%d/%d, visit = %d/%d",
+				events, uuids, pageviews, customs, visits, visitPageviews, visitEvents)
+		}
+		counts := expect(t, call(t, env, &editor, "GET", "/api/sites/"+siteID, nil), 200).object(t)["intake"].(map[string]any)
+		if counts["stored"] != 5.0 || counts["dropped"] != 0.0 {
+			t.Fatalf("%v", counts)
+		}
+	})
+}

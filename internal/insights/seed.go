@@ -68,7 +68,7 @@ func SeedDemo(ctx context.Context, a *app.App, scope app.DemoScope) error {
 			browser := browsers[visitor%len(browsers)]
 			timestamp := base - 4*3_600 + int64(index)*1_800
 			session := sessionID(salt, siteID, visitors[visitor], agents[visitor%len(agents)], timestamp)
-			if err := record(ctx, db, incoming{
+			if _, err := record(ctx, db, incoming{
 				siteID: &siteID, timestamp: timestamp, eventType: "pageview", sessionID: ptr(session),
 				pathname: ptr(path), title: ptr("coolLabs " + path), hostname: ptr("coolify.io"),
 				utm:      [5]*string{ptr("github")},
@@ -81,7 +81,7 @@ func SeedDemo(ctx context.Context, a *app.App, scope app.DemoScope) error {
 			if index != 0 {
 				continue
 			}
-			if err := record(ctx, db, incoming{
+			if _, err := record(ctx, db, incoming{
 				siteID: &siteID, timestamp: timestamp + 2, eventType: "signup", sessionID: ptr(session),
 				pathname: ptr(path), country: ptr(countries[index]),
 				browser: ptr(browser[0]), os: ptr(browser[1]), device: ptr(browser[2]),
@@ -90,7 +90,7 @@ func SeedDemo(ctx context.Context, a *app.App, scope app.DemoScope) error {
 			}); err != nil {
 				return err
 			}
-			if err := record(ctx, db, incoming{
+			if _, err := record(ctx, db, incoming{
 				siteID: &siteID, timestamp: timestamp + 3, eventType: "performance", sessionID: ptr(session),
 				pathname: ptr(path), device: ptr(browser[2]),
 				vitals: vitals{
@@ -101,7 +101,7 @@ func SeedDemo(ctx context.Context, a *app.App, scope app.DemoScope) error {
 			}
 		}
 		clickSession := sessionID(salt, coolify, visitors[int(dayIndex)%len(visitors)], agents[0], base)
-		if err := record(ctx, db, incoming{
+		if _, err := record(ctx, db, incoming{
 			linkID: &coolify, timestamp: base - 3_600, eventType: "click", sessionID: ptr(clickSession),
 			referrer: ptr("github.com"), country: ptr(countries[int(dayIndex)%len(countries)]),
 			browser: ptr("Chrome"), os: ptr("macOS"), device: ptr("Desktop"),
@@ -109,7 +109,7 @@ func SeedDemo(ctx context.Context, a *app.App, scope app.DemoScope) error {
 			return err
 		}
 		if dayIndex%2 == 0 {
-			if err := record(ctx, db, incoming{
+			if _, err := record(ctx, db, incoming{
 				linkID: &docs, timestamp: base - 1_800, eventType: "click",
 				sessionID: ptr(sessionID(salt, docs, visitors[1], agents[1], base)),
 				referrer:  ptr("google.com"), country: ptr("DE"),

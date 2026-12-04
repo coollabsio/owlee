@@ -8,19 +8,21 @@ import (
 	"github.com/coollabsio/owlee/internal/platform"
 )
 
-// record writes one event and the daily aggregates it belongs to.
-func record(ctx context.Context, db *platform.Database, event incoming) error {
+// record writes one event and the daily aggregates it belongs to. It reports
+// false, and changes nothing, for an event whose uuid the site already has.
+func record(ctx context.Context, db *platform.Database, event incoming) (bool, error) {
 	// IMMEDIATE: visit() reads, then writes. A deferred SQLite transaction cannot upgrade to
 	// a write lock under concurrent ingest and fails with "database is locked".
 	tx, err := db.BeginImmediate(ctx)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer tx.Rollback()
-	if err := insertEvent(ctx, tx, event); err != nil {
-		return err
+	stored, err := insertEvent(ctx, tx, event)
+	if err != nil || !stored {
+		return false, err
 	}
-	return tx.Commit()
+	return true, tx.Commit()
 }
 
 func bit(flag bool) int64 {
@@ -87,37 +89,44 @@ func visit(ctx context.Context, tx *platform.Tx, site, session string, timestamp
 	return id, err
 }
 
-func insertEvent(ctx context.Context, tx *platform.Tx, event incoming) error {
+// insertEvent stores the event row first, so that a repeated uuid stops it
+// before any aggregate changes.
+func insertEvent(ctx context.Context, tx *platform.Tx, event incoming) (bool, error) {
 	today := day(event.timestamp)
 	performance := event.eventType == "performance"
 	pageview := event.eventType == "pageview"
 	custom := !pageview && !performance
-	var visitRef *string
-	if event.siteID != nil && event.sessionID != nil {
-		id, err := visit(ctx, tx, *event.siteID, *event.sessionID, event.timestamp, pageview, custom)
-		if err != nil {
-			return err
-		}
-		visitRef = &id
-	}
 	eventID := platform.NewID().String()
 	utm := event.utm
-	if _, err := tx.ExecContext(ctx,
+	result, err := tx.ExecContext(ctx,
 		"INSERT INTO insight_events ( "+
-			"id, site_id, link_id, timestamp, event_type, session_id, visit_id, pathname, url_query, "+
+			"id, site_id, link_id, timestamp, event_type, session_id, pathname, url_query, "+
 			"title, hostname, utm_source, utm_medium, utm_campaign, utm_content, utm_term, "+
 			"referrer_domain, country, region, city, browser, os, device, screen, language, metadata, "+
-			"lcp, inp, cls, fcp, ttfb "+
+			"lcp, inp, cls, fcp, ttfb, uuid "+
 			") VALUES ( "+
 			"$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31 "+
-			")",
-		eventID, event.siteID, event.linkID, event.timestamp, event.eventType, event.sessionID, visitRef,
+			") ON CONFLICT (site_id, uuid) WHERE uuid IS NOT NULL DO NOTHING",
+		eventID, event.siteID, event.linkID, event.timestamp, event.eventType, event.sessionID,
 		event.pathname, event.urlQuery, event.title, event.hostname,
 		utm[0], utm[1], utm[2], utm[3], utm[4],
 		event.referrer, event.country, event.region, event.city, event.browser, event.os, event.device,
 		event.screen, event.language, event.metadata,
-		event.vitals.LCP, event.vitals.INP, event.vitals.CLS, event.vitals.FCP, event.vitals.TTFB); err != nil {
-		return err
+		event.vitals.LCP, event.vitals.INP, event.vitals.CLS, event.vitals.FCP, event.vitals.TTFB, event.uuid)
+	if err != nil {
+		return false, err
+	}
+	if inserted, err := result.RowsAffected(); err != nil || inserted == 0 {
+		return false, err
+	}
+	if event.siteID != nil && event.sessionID != nil {
+		visitRef, err := visit(ctx, tx, *event.siteID, *event.sessionID, event.timestamp, pageview, custom)
+		if err != nil {
+			return false, err
+		}
+		if _, err := tx.ExecContext(ctx, "UPDATE insight_events SET visit_id = $1 WHERE id = $2", visitRef, eventID); err != nil {
+			return false, err
+		}
 	}
 	if event.siteID != nil {
 		for _, item := range event.data {
@@ -127,12 +136,12 @@ func insertEvent(ctx context.Context, tx *platform.Tx, event incoming) error {
 					") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
 				platform.NewID().String(), *event.siteID, eventID, event.eventType, event.timestamp,
 				item.key, item.stringValue, item.numberValue, item.dataType); err != nil {
-				return err
+				return false, err
 			}
 		}
 	}
 	if performance {
-		return nil
+		return true, nil
 	}
 	if event.siteID != nil {
 		site := *event.siteID
@@ -144,7 +153,7 @@ func insertEvent(ctx context.Context, tx *platform.Tx, event incoming) error {
 					"ON CONFLICT (site_id, day, session_id) DO NOTHING",
 				site, today, *event.sessionID)
 			if err != nil {
-				return err
+				return false, err
 			}
 		}
 		if _, err := tx.ExecContext(ctx,
@@ -154,7 +163,7 @@ func insertEvent(ctx context.Context, tx *platform.Tx, event incoming) error {
 				"visitors = insight_daily.visitors + EXCLUDED.visitors, "+
 				"events = insight_daily.events + EXCLUDED.events",
 			site, today, bit(pageview), visitor, bit(custom)); err != nil {
-			return err
+			return false, err
 		}
 		if pageview {
 			for _, dimension := range []struct {
@@ -166,7 +175,7 @@ func insertEvent(ctx context.Context, tx *platform.Tx, event incoming) error {
 			} {
 				if dimension.value != nil {
 					if err := countValue(ctx, tx, siteValues, site, today, dimension.name, *dimension.value); err != nil {
-						return err
+						return false, err
 					}
 				}
 			}
@@ -182,7 +191,7 @@ func insertEvent(ctx context.Context, tx *platform.Tx, event incoming) error {
 					"ON CONFLICT (link_id, day, session_id) DO NOTHING",
 				link, today, *event.sessionID)
 			if err != nil {
-				return err
+				return false, err
 			}
 		}
 		if _, err := tx.ExecContext(ctx,
@@ -191,7 +200,7 @@ func insertEvent(ctx context.Context, tx *platform.Tx, event incoming) error {
 				"clicks = insight_link_daily.clicks + 1, "+
 				"visitors = insight_link_daily.visitors + EXCLUDED.visitors",
 			link, today, visitor); err != nil {
-			return err
+			return false, err
 		}
 		for _, dimension := range []struct {
 			name  string
@@ -202,12 +211,12 @@ func insertEvent(ctx context.Context, tx *platform.Tx, event incoming) error {
 		} {
 			if dimension.value != nil {
 				if err := countValue(ctx, tx, linkValues, link, today, dimension.name, *dimension.value); err != nil {
-					return err
+					return false, err
 				}
 			}
 		}
 	}
-	return nil
+	return true, nil
 }
 
 // maxValues is the distinct values one site or link keeps per dimension per

@@ -58,6 +58,8 @@ type incoming struct {
 	metadata       *string
 	vitals         vitals
 	data           []dataValue
+	// uuid is the PostHog event's uuid, so a resent event is stored once.
+	uuid *string
 }
 
 // eventPayload is the tracker body. `data` keeps its decoded JSON value.
@@ -72,6 +74,7 @@ type eventPayload struct {
 	language *string
 	vitals   *vitals
 	data     any
+	uuid     *string
 }
 
 var errPayload = errors.New("event JSON is invalid")
