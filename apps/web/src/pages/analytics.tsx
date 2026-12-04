@@ -816,13 +816,24 @@ function PostHogCard({ site }: { site: InsightSite }) {
     onSuccess: () => client.invalidateQueries({ queryKey: ["sites"] }),
   });
   const code = `posthog.init("${site.public_id}", {\n  api_host: "${site.posthog_host}",\n  cookieless_mode: "always",\n})`;
+  const recordings = apps.data?.find((app) => app.id === site.posthog_error_app_id)?.replays.enabled ?? false;
+  const consentCode = `posthog.init("${site.public_id}", {\n  api_host: "${site.posthog_host}",\n  cookieless_mode: "on_reject",\n  opt_out_capturing_by_default: true,\n})\n\n// From your consent banner:\nposthog.opt_in_capturing()  // accepted\nposthog.opt_out_capturing() // rejected`;
   return (
     <LayerCard title="PostHog SDKs" description="Send page views, screens, custom events, errors and logs from PostHog's SDKs for web, mobile and servers.">
       <form className="space-y-4" onSubmit={(event: FormEvent) => { event.preventDefault(); save.mutate(); }}>
         <p className="text-[0.8125rem] text-[var(--ui-fg-dim)]">
-          Use the site's public id as the project token and this server as the host. Feature flags, recordings and surveys are not supported.
+          Use the site's public id as the project token and this server as the host. Feature flags and surveys are not supported.
         </p>
         <CodeBlock file="posthog-js" code={code} />
+        {recordings ? (
+          <>
+            <p className="text-[0.8125rem] text-[var(--ui-fg-dim)]">
+              The error app stores replays, but posthog-js records nothing in <code>cookieless_mode: "always"</code>. To record sessions, use this
+              snippet instead: analytics stay cookieless until the visitor accepts, and recording starts after that.
+            </p>
+            <CodeBlock file="posthog-js with recordings" code={consentCode} />
+          </>
+        ) : null}
         <label className="flex items-center gap-2 text-[0.8125rem] font-medium text-[var(--ui-fg-dim)]">
           <input type="checkbox" className="accent-[var(--ui-accent)]" disabled={!canEdit} checked={enabled} onChange={(event) => setEnabled(event.target.checked)} />
           Accept events without an Origin
@@ -843,7 +854,7 @@ function PostHogCard({ site }: { site: InsightSite }) {
         </div>
         <p className="text-[0.8125rem] text-[var(--ui-fg-faint)]">
           Errors that PostHog SDKs capture go to this error app, under its rules, and the SDKs report uncaught errors. When the app stores
-          replays, posthog-js records sessions there too, unless it runs with <code>cookieless_mode: "always"</code>. None drops them.
+          replays, posthog-js records sessions there too, after the visitor accepts (see the second snippet). None drops them.
         </p>
         <div className="sm:w-72">
           <Field label="Send logs to">
