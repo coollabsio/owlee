@@ -482,7 +482,7 @@ The SDKs post to `/e/`, `/i/v0/e/`, `/batch/`, `/capture/`, and `/i/v1/analytics
 - `$screen` is a page view with `$screen_name` as the path, so an app's screens show up in Pages.
 - `$web_vitals` is a performance event with LCP, INP, CLS, and FCP.
 - An event without the `$` prefix is a custom event. Characters other than letters, digits, `_`, and `-` in its name become `_`. Its properties without the `$` prefix are its data.
-- Other `$` events (`$autocapture`, `$pageleave`, `$identify`, `$set`, ...) are ignored. `distinct_id` is ignored too: the visitor id is the same cookieless hash as for `/data.js`.
+- Other `$` events (`$autocapture`, `$pageleave`, `$identify`, `$set`, ...) are ignored. `Application Opened` and `Application Backgrounded` from the mobile SDKs are ignored too, so they do not end a bounce. `distinct_id` is ignored too: the visitor id is the same cookieless hash as for `/data.js`.
 
 Mobile apps and servers send no `Origin` or `Referer`, so the site refuses them until an editor turns on **Accept events without an Origin** in **PostHog SDKs** on the site's **Settings** tab (`PUT /api/sites/{id}/origin`). A request with a foreign `Origin` is still refused. The token is public, so the rate limits and the daily cap are the guard. Events from a native or server SDK take their OS (`$os_name`, or `$os`) and device type (`$device_type`) from the event, as their user agent does not describe the device. A server SDK sends from the server's address, so its events share one visitor id unless the user agent differs. Events are stored with the receive time, not the SDK's timestamp. `/flags` answers an empty flag set. Session recordings, surveys, feature flags, and person properties are not supported.
 

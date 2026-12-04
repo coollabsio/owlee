@@ -319,7 +319,8 @@ func mapPosthogEvent(token string, event any) (eventPayload, sdkPlatform, bool) 
 			return eventPayload{}, sdkPlatform{}, false
 		}
 		payload.kind, payload.vitals = "performance", &measured
-	case strings.HasPrefix(name, "$"):
+	// The mobile SDKs send these on every app open and close; as custom events they would end every bounce.
+	case strings.HasPrefix(name, "$"), name == "Application Opened", name == "Application Backgrounded":
 		return eventPayload{}, sdkPlatform{}, false
 	default:
 		kind, ok := posthogEventType(name)
