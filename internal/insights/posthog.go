@@ -51,6 +51,7 @@ func registerPosthog(r *app.Routes, s *service) {
 	}
 	r.Ingest("GET /posthog/array/{token}/config", s.remoteConfig)
 	r.Ingest("OPTIONS /posthog/array/{token}/config", preflight)
+	r.Ingest("GET /posthog/static/{path...}", posthogStatic)
 }
 
 // remoteConfig is the config that PostHog's SDKs fetch at start-up. Without it

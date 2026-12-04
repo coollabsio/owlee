@@ -491,7 +491,7 @@ PostHog's official SDKs can send analytics to a site. Use the site's public id a
 posthog.init("YOUR_PUBLIC_ID", { api_host: "https://owlee.example.com/api/posthog", cookieless_mode: "always" })
 ```
 
-The SDKs post to `/e/`, `/i/v0/e/`, `/batch/`, `/capture/`, and `/i/v1/analytics/events` under that host, with or without the trailing slash. The token is the body's `api_key`, `Authorization: Bearer <token>`, or `properties.token`. Plain JSON, gzip (with or without `Content-Encoding`), and the base64 that posthog-js sends from `sendBeacon` are accepted, up to 1 MiB before and after gzip and 100 events in one request. Events then pass the same checks as `/api/receive`: origin, domain verification, rate limits, daily cap, bot filter, and retention.
+The SDKs post to `/e/`, `/i/v0/e/`, `/batch/`, `/capture/`, and `/i/v1/analytics/events` under that host, with or without the trailing slash. The token is the body's `api_key`, `Authorization: Bearer <token>`, or `properties.token`. Plain JSON, gzip (with or without `Content-Encoding`), and the base64 that posthog-js sends from `sendBeacon` are accepted, up to 1 MiB before and after gzip and 100 events in one request. Events then pass the same checks as `/api/receive`: origin, domain verification, rate limits, daily cap, bot filter, and retention. PostHog's HTML snippet works with that host too: Owlee serves posthog-js's `array.js` and web vitals scripts under `/static/`, and an empty script for the ones it does not support (`surveys.js`, ...).
 
 - `$pageview` is a page view, from `$current_url`, `$referrer`, `$screen_width` x `$screen_height`, and `$browser_language`.
 - `$screen` is a page view with `$screen_name` as the path, so an app's screens show up in Pages.
