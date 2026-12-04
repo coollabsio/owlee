@@ -5,9 +5,9 @@ Black-box tests for the `owlee` binary. Each test starts the binary named by `OW
 ## Run
 
 ```sh
-CGO_ENABLED=0 go build -o target/owlee ./cmd/owlee
+CGO_ENABLED=0 go build -o bin/owlee ./cmd/owlee
 cd conformance
-OWLEE_BIN=$PWD/../target/owlee go test ./...
+OWLEE_BIN=$PWD/../bin/owlee go test ./...
 ```
 
 `just conformance` builds the binary and runs the suite.
@@ -20,7 +20,7 @@ To run on Postgres, also set `OWLEE_TEST_POSTGRES_URL` to a server URL whose use
 docker run --rm -d --name owlee-conformance-pg -p 127.0.0.1:25432:5432 \
   -e POSTGRES_USER=owlee -e POSTGRES_PASSWORD=owlee postgres:17 -c max_connections=2000
 OWLEE_TEST_POSTGRES_URL='postgres://owlee:owlee@127.0.0.1:25432/postgres?sslmode=disable' \
-OWLEE_BIN=$PWD/../target/owlee go test ./...
+OWLEE_BIN=$PWD/../bin/owlee go test ./...
 ```
 
 The harness reads `/proc` to confirm that the started process owns its port, so another test's server never answers in its place. Off Linux it skips that check.

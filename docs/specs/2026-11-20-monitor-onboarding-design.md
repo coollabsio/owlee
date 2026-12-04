@@ -1,5 +1,7 @@
 # Monitor onboarding and UX design
 
+> Note (2026-12-04): Owlee is now a Go server. The Rust code that this spec names (`crates/`, `apps/server`, sqlx, axum) is removed. Read the spec as a record of the decisions. The Go packages are in `internal/`.
+
 Status: built.
 
 ## 1. Goal

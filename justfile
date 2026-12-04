@@ -34,22 +34,22 @@ test:
     fi
     go test ./...
 
-# Production assets embedded in the binary, then the static build at target/owlee.
+# Production assets embedded in the binary, then the static build at bin/owlee.
 build:
     cd apps/web && bun run build
-    CGO_ENABLED=0 go build -trimpath -o target/owlee ./cmd/owlee
+    CGO_ENABLED=0 go build -trimpath -o bin/owlee ./cmd/owlee
 
 # Demo account, monitors, status page, analytics site, short links, and error events.
 seed:
     go run ./cmd/owlee seed
 
-# Black-box suite against a binary (target/owlee, built from the tree, by default); on Postgres
+# Black-box suite against a binary (bin/owlee, built from the tree, by default); on Postgres
 # when OWLEE_TEST_POSTGRES_URL is set.
-conformance bin="target/owlee":
+conformance bin="bin/owlee":
     #!/usr/bin/env bash
     set -euo pipefail
-    if [ "{{bin}}" = target/owlee ]; then
-        CGO_ENABLED=0 go build -trimpath -o target/owlee ./cmd/owlee
+    if [ "{{bin}}" = bin/owlee ]; then
+        CGO_ENABLED=0 go build -trimpath -o bin/owlee ./cmd/owlee
     fi
     bin="$(realpath "{{bin}}")"
     cd conformance && OWLEE_BIN="$bin" go test ./...

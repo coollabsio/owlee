@@ -1,5 +1,7 @@
 # Logs, traces, and metrics design
 
+> Note (2026-12-04): Owlee is now a Go server. The Rust code that this spec names (`crates/`, `apps/server`, sqlx, axum) is removed. Read the spec as a record of the decisions. The Go packages are in `internal/`.
+
 Status: P0 and P1 built and tested on 2026-11-24 (see section 15). P2 (traces) built and tested on
 2026-11-25 (see section 16). P3 and P4 are not done yet.
 

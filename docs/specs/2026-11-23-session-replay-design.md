@@ -1,5 +1,7 @@
 # Session replay design
 
+> Note (2026-12-04): Owlee is now a Go server. The Rust code that this spec names (`crates/`, `apps/server`, sqlx, axum) is removed. Read the spec as a record of the decisions. The Go packages are in `internal/`.
+
 Status: built on 2026-11-23. Revised after a review by four models on 2026-11-23. §14 lists where the build differs from this text.
 
 ## 1. Goal

@@ -1,5 +1,7 @@
 # Source maps design
 
+> Note (2026-12-04): Owlee is now a Go server. The Rust code that this spec names (`crates/`, `apps/server`, sqlx, axum) is removed. Read the spec as a record of the decisions. The Go packages are in `internal/`.
+
 Status: draft, 2026-12-02. Not built. The open questions were checked with real tools on 2026-12-02. §15 has the results.
 
 ## 1. Goal

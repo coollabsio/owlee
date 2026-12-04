@@ -1,4 +1,5 @@
-target/
+/bin/
+examples/rust/target/
 data/
 backups/
 .env

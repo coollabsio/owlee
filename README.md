@@ -138,7 +138,7 @@ just test
 just build    # release binary with the UI embedded
 ```
 
-`just` is optional. The same commands are `bun install --frozen-lockfile` in `apps/web`, `go test ./...`, and `CGO_ENABLED=0 go build -o target/owlee ./cmd/owlee` after `bun run build`. `just conformance` runs the black-box suite in [`conformance/`](conformance/README.md) against the binary.
+`just` is optional. The same commands are `bun install --frozen-lockfile` in `apps/web`, `go test ./...`, and `CGO_ENABLED=0 go build -o bin/owlee ./cmd/owlee` after `bun run build`. `just conformance` runs the black-box suite in [`conformance/`](conformance/README.md) against the binary.
 
 Frontend dev proxies `/api` to the Go process. Production does not proxy: the binary serves both.
 
@@ -146,7 +146,7 @@ Frontend dev proxies `/api` to the Go process. Production does not proxy: the bi
 
 ```bash
 just test             # go vet ./... and go test ./...
-just conformance      # the black-box suite against target/owlee
+just conformance      # the black-box suite against bin/owlee
 ```
 
 Unit tests in `internal/` cover assertions, the failure threshold, uptime math (maintenance is excluded), slugs, incident resolution, and the migration runner. The [conformance suite](conformance/README.md) starts the binary and drives it over HTTP and the CLI: setup tokens, registration and SMTP settings, read-only members, email links for registration and password reset, sessions, the origin check, checks, incidents, status pages, signed webhooks, agents, error ingest, API tokens and their scopes, the MCP endpoint, and analytics with short links.

@@ -1,5 +1,7 @@
 # Product analytics design
 
+> Note (2026-12-04): Owlee is now a Go server. The Rust code that this spec names (`crates/`, `apps/server`, sqlx, axum) is removed. Read the spec as a record of the decisions. The Go packages are in `internal/`.
+
 Status: draft. Nothing in this document is built yet. Reviewed with `/interrogate` on 2026-11-23. The fixes of that
 review are in this version.
 

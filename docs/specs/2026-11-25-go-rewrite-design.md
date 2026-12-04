@@ -1,5 +1,7 @@
 # Go rewrite: external contract
 
+> Note (2026-12-04): Owlee is now a Go server. The Rust code that this spec names (`crates/`, `apps/server`, sqlx, axum) is removed. Read the spec as a record of the decisions. The Go packages are in `internal/`.
+
 Owlee changes from Rust (axum + sqlx) to Go. The live deployment upgrades when it deploys a new Docker image on the same volume. Thus the Go binary must be a drop-in replacement: the same routes, bytes on the wire, bytes in the database, CLI, env vars, and image layout.
 
 This document is the reference for the foundation agent and the domain workers. It records what the Rust code does now. It does not propose changes. Each fact has a `file:line` reference into the Rust code. Paths are relative to the repository root, except in the route table (section 1), where they are relative to `apps/server/src/`.
