@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/base64"
+	"net/http"
 	"net/url"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/coollabsio/owlee/internal/app"
 )
@@ -134,5 +136,47 @@ func TestBodiesCanBeBase64OrAFormField(t *testing.T) {
 	}
 	if _, ok := parsePosthogBody(decoded); !ok {
 		t.Error("a gzip body is not read")
+	}
+}
+
+func TestTheEventTimeFollowsPostHogCapture(t *testing.T) {
+	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+	oldest := now.AddDate(0, 0, -7)
+	twoDaysAgo := now.AddDate(0, 0, -2)
+	header := func(value string) http.Header {
+		headers := http.Header{}
+		headers.Set("PostHog-Request-Timestamp", value)
+		return headers
+	}
+	for _, test := range []struct {
+		name    string
+		headers http.Header
+		body    string
+		event   string
+		want    time.Time
+	}{
+		{"v1 header removes the clock skew", header("2026-12-04T13:00:00Z"), `{"created_at":"2000-01-01T00:00:00Z"}`,
+			`{"timestamp":"2026-12-02T13:00:00.250Z"}`, twoDaysAgo},
+		{"v1 created_at without the header", http.Header{}, `{"created_at":"2026-12-04T11:00:00Z"}`,
+			`{"timestamp":"2026-12-02T11:00:00Z"}`, twoDaysAgo},
+		{"skew correction turned off", header("2026-12-04T13:00:00Z"), `{}`,
+			`{"timestamp":"2026-12-02T12:00:00Z","options":{"disable_skew_correction":true}}`, twoDaysAgo},
+		{"legacy sent_at", http.Header{}, `{"sent_at":"2026-12-04T12:30:00+00:30"}`,
+			`{"timestamp":"2026-12-02T12:30:00+00:30"}`, twoDaysAgo},
+		{"no clock keeps the timestamp", http.Header{}, `[]`, `{"timestamp":"2026-12-02T12:00:00Z"}`, twoDaysAgo},
+		{"offset wins", http.Header{}, `{"sent_at":"2026-12-04T12:00:00Z"}`,
+			`{"timestamp":"2026-12-01T00:00:00Z","offset":172800000}`, twoDaysAgo},
+		{"no timestamp is now", http.Header{}, `{}`, `{"event":"$screen"}`, now},
+		{"a bad timestamp is now", http.Header{}, `{}`, `{"timestamp":"yesterday"}`, now},
+		{"23 hours ahead is kept", http.Header{}, `{}`, `{"timestamp":"2026-12-05T11:00:00Z"}`, now.Add(23 * time.Hour)},
+		{"more than 23 hours ahead is now", http.Header{}, `{}`, `{"timestamp":"2026-12-05T11:00:01Z"}`, now},
+		{"older than the limit is now", http.Header{}, `{}`, `{"timestamp":"2026-11-27T11:59:59Z"}`, now},
+		{"a huge offset is now", http.Header{}, `{}`, `{"offset":99999999999999999}`, now},
+	} {
+		body, _ := parseJSON([]byte(test.body))
+		event, _ := parseJSON([]byte(test.event))
+		if got := eventTime(event, sentAt(test.headers, body), now, oldest); got != test.want.Unix() {
+			t.Errorf("%s: %v, want %v", test.name, time.Unix(got, 0).UTC(), test.want)
+		}
 	}
 }
