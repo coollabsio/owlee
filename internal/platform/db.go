@@ -1,0 +1,250 @@
+package platform
+
+import (
+	"context"
+	"database/sql"
+	"database/sql/driver"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib"
+	"modernc.org/sqlite"
+)
+
+// Backend is the engine an open Database speaks. Queries are written once and
+// run on both. Integer columns are BIGINT, so they scan as int64 on both.
+type Backend int
+
+const (
+	SQLite Backend = iota
+	Postgres
+)
+
+func (b Backend) String() string {
+	if b == Postgres {
+		return "Postgres"
+	}
+	return "Sqlite"
+}
+
+type DatabaseConfig struct {
+	Path string
+	// Empty selects SQLite at Path.
+	PostgresURL    string
+	MaxConnections int
+}
+
+func SQLiteConfig(path string) DatabaseConfig {
+	return DatabaseConfig{Path: path, MaxConnections: 8}
+}
+
+func PostgresConfig(postgresURL string) DatabaseConfig {
+	return DatabaseConfig{Path: "data/owlee.sqlite", PostgresURL: postgresURL, MaxConnections: 16}
+}
+
+// Querier runs SQL with `$1` placeholders. Database and Tx both implement it,
+// so a repository function can take either.
+type Querier interface {
+	Backend() Backend
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+type Database struct {
+	pool    *sql.DB
+	backend Backend
+}
+
+// The pragmas run on every new SQLite connection, in this order.
+// auto_vacuum takes effect only before the first table exists, so new
+// databases can return freed pages and older files keep it off.
+// busy_timeout comes first: a new connection that meets a held lock must wait, not fail.
+var sqlitePragmas = []string{
+	"PRAGMA busy_timeout = 5000",
+	"PRAGMA auto_vacuum = INCREMENTAL",
+	"PRAGMA foreign_keys = ON",
+	"PRAGMA journal_mode = WAL",
+	"PRAGMA synchronous = NORMAL",
+}
+
+const acquireTimeout = 10 * time.Second
+
+func Connect(ctx context.Context, config DatabaseConfig) (*Database, error) {
+	if config.PostgresURL != "" {
+		parsed, err := pgx.ParseConfig(config.PostgresURL)
+		if err != nil {
+			return nil, err
+		}
+		pool := stdlib.OpenDB(*parsed)
+		return open(ctx, pool, Postgres, config.MaxConnections)
+	}
+	if parent := filepath.Dir(config.Path); parent != "." && parent != "" {
+		if err := os.MkdirAll(parent, 0o755); err != nil {
+			return nil, fmt.Errorf("failed to create the database directory: %w", err)
+		}
+	}
+	pool := sql.OpenDB(sqliteConnector{path: config.Path})
+	return open(ctx, pool, SQLite, config.MaxConnections)
+}
+
+func open(ctx context.Context, pool *sql.DB, backend Backend, maxConnections int) (*Database, error) {
+	pool.SetMaxOpenConns(maxConnections)
+	pool.SetMaxIdleConns(maxConnections)
+	pool.SetConnMaxIdleTime(10 * time.Minute)
+	pool.SetConnMaxLifetime(30 * time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, acquireTimeout)
+	defer cancel()
+	if err := pool.PingContext(ctx); err != nil {
+		pool.Close()
+		return nil, err
+	}
+	return &Database{pool: pool, backend: backend}, nil
+}
+
+type sqliteConnector struct{ path string }
+
+func (c sqliteConnector) Driver() driver.Driver { return &sqlite.Driver{} }
+
+func (c sqliteConnector) Connect(ctx context.Context) (driver.Conn, error) {
+	// A file: URI keeps a path with `?` or `%` in it from being read as options.
+	dsn := (&url.URL{Scheme: "file", Opaque: (&url.URL{Path: c.path}).EscapedPath()}).String()
+	conn, err := (&sqlite.Driver{}).Open(dsn)
+	if err != nil {
+		return nil, err
+	}
+	execer, ok := conn.(driver.ExecerContext)
+	if !ok {
+		conn.Close()
+		return nil, errors.New("the SQLite driver cannot run pragmas")
+	}
+	for _, pragma := range sqlitePragmas {
+		if _, err := execer.ExecContext(ctx, pragma, nil); err != nil {
+			conn.Close()
+			return nil, fmt.Errorf("%s: %w", pragma, err)
+		}
+	}
+	return conn, nil
+}
+
+// Pool is the database/sql pool, for callers that need *sql.Conn or statistics.
+func (db *Database) Pool() *sql.DB { return db.pool }
+
+func (db *Database) Backend() Backend { return db.backend }
+
+func (db *Database) Close() error { return db.pool.Close() }
+
+func (db *Database) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
+	return db.pool.ExecContext(ctx, db.backend.typed(query, args), args...)
+}
+
+func (db *Database) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	return db.pool.QueryContext(ctx, db.backend.typed(query, args), args...)
+}
+
+func (db *Database) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
+	return db.pool.QueryRowContext(ctx, db.backend.typed(query, args), args...)
+}
+
+// Begin starts a transaction: deferred on SQLite, read committed on Postgres.
+func (db *Database) Begin(ctx context.Context) (*Tx, error) {
+	return db.begin(ctx, "BEGIN")
+}
+
+// BeginImmediate starts a write transaction. SQLite takes BEGIN IMMEDIATE, so
+// two setup attempts cannot both pass a "not initialized" check. Postgres uses
+// a normal transaction, and callers lock the row.
+func (db *Database) BeginImmediate(ctx context.Context) (*Tx, error) {
+	if db.backend == SQLite {
+		return db.begin(ctx, "BEGIN IMMEDIATE")
+	}
+	return db.begin(ctx, "BEGIN")
+}
+
+func (db *Database) begin(ctx context.Context, statement string) (*Tx, error) {
+	conn, err := db.pool.Conn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := conn.ExecContext(ctx, statement); err != nil {
+		conn.Close()
+		return nil, err
+	}
+	return &Tx{conn: conn, backend: db.backend}, nil
+}
+
+// ReclaimFreePages returns free SQLite pages to the file system. It does
+// nothing on Postgres and on SQLite files created before incremental auto_vacuum.
+func (db *Database) ReclaimFreePages(ctx context.Context) error {
+	if db.backend != SQLite {
+		return nil
+	}
+	rows, err := db.pool.QueryContext(ctx, "PRAGMA incremental_vacuum")
+	if err != nil {
+		return err
+	}
+	// The pragma frees one page per row it steps over.
+	for rows.Next() {
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	return rows.Close()
+}
+
+// Tx is one transaction on one connection. Commit or Rollback returns the
+// connection to the pool. `defer tx.Rollback()` is safe after Commit.
+type Tx struct {
+	conn    *sql.Conn
+	backend Backend
+	done    bool
+}
+
+// Backend lets a function that takes a Querier branch on the engine.
+func (tx *Tx) Backend() Backend { return tx.backend }
+
+func (tx *Tx) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
+	return tx.conn.ExecContext(ctx, tx.backend.typed(query, args), args...)
+}
+
+func (tx *Tx) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	return tx.conn.QueryContext(ctx, tx.backend.typed(query, args), args...)
+}
+
+func (tx *Tx) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
+	return tx.conn.QueryRowContext(ctx, tx.backend.typed(query, args), args...)
+}
+
+func (tx *Tx) Commit() error {
+	if tx.done {
+		return sql.ErrTxDone
+	}
+	_, err := tx.conn.ExecContext(context.Background(), "COMMIT")
+	if err != nil {
+		tx.Rollback()
+		return err
+	}
+	tx.done = true
+	return tx.conn.Close()
+}
+
+// Rollback does nothing after Commit or an earlier Rollback.
+func (tx *Tx) Rollback() error {
+	if tx.done {
+		return nil
+	}
+	tx.done = true
+	_, err := tx.conn.ExecContext(context.Background(), "ROLLBACK")
+	if err != nil {
+		// A connection that may still hold the transaction must not serve another caller.
+		tx.conn.Raw(func(any) error { return driver.ErrBadConn })
+	}
+	tx.conn.Close()
+	return err
+}

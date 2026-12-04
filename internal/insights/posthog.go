@@ -1,0 +1,411 @@
+package insights
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"math"
+	"net/http"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/coollabsio/owlee/internal/app"
+	"github.com/coollabsio/owlee/internal/serdejson"
+)
+
+// A PostHog-compatible capture intake, so PostHog's SDKs for browsers, mobile
+// apps and servers can send analytics. The project token is the site's public
+// id. Events then pass the same checks as `POST /api/receive`.
+//
+// Only page views, screens, web vitals and custom events are kept. Identity
+// stays cookieless: `distinct_id` is ignored and the visitor hash comes from
+// the address and user agent, as for the tracker. (insights::posthog)
+
+const (
+	// posthogMaxBody is before and after gzip. A batch of 100 browser events is about 300 KiB.
+	posthogMaxBody = 1024 * 1024
+	// posthogMaxEvents: PostHog's server and mobile SDKs send at most 100 events in one batch.
+	posthogMaxEvents = 100
+)
+
+// registerPosthog mounts the intake at /api/posthog, the host to give a PostHog SDK.
+func registerPosthog(r *app.Routes, s *service) {
+	for _, path := range []string{"/e", "/i/v0/e", "/batch", "/capture", "/i/v1/analytics/events"} {
+		for _, path := range []string{path, path + "/"} {
+			r.Ingest("POST /posthog"+path, s.capture)
+			r.Ingest("OPTIONS /posthog"+path, preflight)
+		}
+	}
+	for _, path := range []string{"/posthog/flags", "/posthog/flags/"} {
+		r.Ingest("POST "+path, flags)
+		r.Ingest("GET "+path, flags)
+		r.Ingest("OPTIONS "+path, preflight)
+	}
+}
+
+// flags answers an empty set: Owlee has no feature flags, and an SDK that asks
+// at start-up then logs no error.
+func flags(w http.ResponseWriter, _ *http.Request) error {
+	withCORS(w)
+	app.WriteJSON(w, http.StatusOK, obj{
+		"flags":                     obj{},
+		"featureFlags":              obj{},
+		"featureFlagPayloads":       obj{},
+		"errorsWhileComputingFlags": false,
+	})
+	return nil
+}
+
+func (s *service) capture(w http.ResponseWriter, r *http.Request) error {
+	withCORS(w)
+	client := app.ClientOf(s.a.Config, r)
+	if decision := s.a.Limits.AnalyticsIP.Check("analytics-ip:" + client.LimitKey); !decision.Allowed {
+		return app.Limited(decision.RetryAfterSecs)
+	}
+	raw, refused, err := readIngestBody(w, r, posthogMaxBody)
+	if refused {
+		return err
+	}
+	body, ok := parsePosthogBody(raw)
+	if !ok {
+		return invalidBody()
+	}
+	if err := s.storeBatch(r.Context(), r.Header, client, body); err != nil {
+		return err
+	}
+	// `status` answers the legacy routes and `results` the v1 route. An event
+	// that v1 does not list counts as delivered.
+	app.WriteJSON(w, http.StatusOK, obj{"status": 1, "results": obj{}})
+	return nil
+}
+
+// storeBatch stores what it can. It fails only when it stored nothing, so an
+// SDK that retries the batch does not count an event twice.
+func (s *service) storeBatch(ctx context.Context, headers http.Header, client app.Client, body any) error {
+	var bearer *string
+	if token, ok := app.BearerToken(headers); ok {
+		bearer = &token
+	}
+	token, events := unpackPosthog(body, bearer)
+	if token == nil {
+		return app.Field("api_key", "Project token is missing.")
+	}
+	site, err := s.findIntakeSite(ctx, *token)
+	if err != nil {
+		return err
+	}
+	if site == nil {
+		return app.Field("api_key", "Unknown project token.")
+	}
+	if err := s.admit(ctx, site, headers); err != nil {
+		return err
+	}
+	for range len(events) - min(len(events), posthogMaxEvents) {
+		s.a.AnalyticsIntake.Dropped(site.id, app.DropMalformed)
+	}
+	var firstErr error
+	stored := false
+	for _, event := range events[:min(len(events), posthogMaxEvents)] {
+		if other := eventToken(event); other != nil && *other != *token {
+			continue
+		}
+		payload, sdk, ok := mapPosthogEvent(*token, event)
+		if !ok {
+			continue
+		}
+		if err := s.store(ctx, site, headers, client, payload, sdk); err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+		} else {
+			stored = true
+		}
+	}
+	if firstErr != nil && !stored {
+		return firstErr
+	}
+	return nil
+}
+
+// parseJSON reads a body as serde_json reads a Value.
+func parseJSON(raw []byte) (any, bool) {
+	if _, err := serdejson.Parse(raw); err != nil {
+		return nil, false
+	}
+	value, err := decodeValue(raw)
+	return value, err == nil
+}
+
+// parsePosthogBody reads plain or gzip JSON, or the base64 that posthog-js
+// sends from `sendBeacon` or as the `data` field of a form. app.ReadIngestBody has
+// already undone gzip.
+func parsePosthogBody(raw []byte) (any, bool) {
+	if value, ok := parseJSON(raw); ok {
+		return value, true
+	}
+	if !utf8.Valid(raw) {
+		return nil, false
+	}
+	text := strings.TrimSpace(string(raw))
+	encoded := text
+	for _, pair := range strings.Split(text, "&") {
+		if data, ok := strings.CutPrefix(pair, "data="); ok {
+			decoded := percentDecodeBytes(data)
+			if !utf8.Valid(decoded) {
+				return nil, false
+			}
+			encoded = string(decoded)
+			break
+		}
+	}
+	encoded = strings.TrimSpace(encoded)
+	// Go's decoder skips line breaks, which the base64 crate refuses.
+	if strings.ContainsAny(encoded, "\r\n") {
+		return nil, false
+	}
+	decoded, err := base64.StdEncoding.Strict().DecodeString(encoded)
+	if err != nil {
+		return nil, false
+	}
+	return parseJSON(decoded)
+}
+
+// percentDecodeBytes decodes each `%XX` and keeps any other `%` as it is, as
+// the percent-encoding crate does. `+` stays `+`.
+func percentDecodeBytes(text string) []byte {
+	out := make([]byte, 0, len(text))
+	for i := 0; i < len(text); i++ {
+		if text[i] == '%' && i+2 < len(text) && isHex(text[i+1]) && isHex(text[i+2]) {
+			out = append(out, hexValue(text[i+1])<<4|hexValue(text[i+2]))
+			i += 2
+			continue
+		}
+		out = append(out, text[i])
+	}
+	return out
+}
+
+// unpackPosthog is the request's project token and its events. The token
+// comes from the Authorization header (v1), the body's `api_key`, or the first
+// event.
+func unpackPosthog(body any, bearer *string) (*string, []any) {
+	var top *string
+	var events []any
+	switch body := body.(type) {
+	case []any:
+		events = body
+	case map[string]any:
+		top = tokenIn(body)
+		batch, isBatch := body["batch"].([]any)
+		delete(body, "batch")
+		if isBatch {
+			events = batch
+		} else {
+			events = []any{body}
+		}
+	}
+	switch {
+	case bearer != nil:
+		return bearer, events
+	case top != nil:
+		return top, events
+	case len(events) > 0:
+		return eventToken(events[0]), events
+	}
+	return nil, events
+}
+
+// tokenIn is the first of `api_key` and `token` that is a string, unless it is empty.
+func tokenIn(object map[string]any) *string {
+	for _, key := range []string{"api_key", "token"} {
+		if token, ok := object[key].(string); ok {
+			if token == "" {
+				return nil
+			}
+			return &token
+		}
+	}
+	return nil
+}
+
+// eventToken: posthog-js puts the token in `properties.token`.
+func eventToken(event any) *string {
+	object, ok := event.(map[string]any)
+	if !ok {
+		return nil
+	}
+	if token := tokenIn(object); token != nil {
+		return token
+	}
+	properties, ok := object["properties"].(map[string]any)
+	if !ok {
+		return nil
+	}
+	return tokenIn(properties)
+}
+
+// propText is a string property, trimmed, unless it is empty.
+func propText(props map[string]any, key string) *string {
+	value, ok := props[key].(string)
+	if !ok {
+		return nil
+	}
+	return nonEmpty(strings.TrimSpace(value))
+}
+
+// propFloat is a number property, as serde_json's as_f64.
+func propFloat(props map[string]any, key string) *float64 {
+	number, ok := props[key].(json.Number)
+	if !ok {
+		return nil
+	}
+	_, value, err := serdeNumber(string(number))
+	if err != nil {
+		return nil
+	}
+	return &value
+}
+
+// mapPosthogEvent maps one PostHog event to a tracker event. It reports false
+// for an event that Owlee does not keep, such as `$autocapture`, `$set` or
+// `$identify`.
+func mapPosthogEvent(token string, event any) (eventPayload, sdkPlatform, bool) {
+	object, _ := event.(map[string]any)
+	name, ok := object["event"].(string)
+	if !ok {
+		return eventPayload{}, sdkPlatform{}, false
+	}
+	props, _ := object["properties"].(map[string]any)
+	currentURL := propText(props, "$current_url")
+	var screen *string
+	if name := propText(props, "$screen_name"); name != nil {
+		path := screenPath(*name)
+		screen = &path
+	}
+	payload := eventPayload{
+		site:     token,
+		url:      currentURL,
+		title:    propText(props, "title"),
+		screen:   screenSize(props),
+		language: propText(props, "$browser_language"),
+	}
+	if currentURL != nil {
+		if host, ok := hostOf(*currentURL); ok {
+			payload.hostname = &host
+		}
+	} else {
+		payload.url = screen
+	}
+	// posthog-js sends `$direct` for no referrer.
+	if referrer := propText(props, "$referrer"); referrer != nil && !strings.HasPrefix(*referrer, "$") {
+		payload.referrer = referrer
+	}
+	if payload.language == nil {
+		payload.language = propText(props, "$locale")
+	}
+	switch {
+	case name == "$pageview":
+		payload.kind = "pageview"
+	case name == "$screen":
+		if screen == nil {
+			return eventPayload{}, sdkPlatform{}, false
+		}
+		payload.kind, payload.url, payload.hostname = "pageview", screen, nil
+	case name == "$web_vitals":
+		vital := func(metric string) *float64 { return propFloat(props, "$web_vitals_"+metric+"_value") }
+		measured := vitals{LCP: vital("LCP"), INP: vital("INP"), CLS: vital("CLS"), FCP: vital("FCP")}
+		if measured.LCP == nil && measured.INP == nil && measured.CLS == nil && measured.FCP == nil {
+			return eventPayload{}, sdkPlatform{}, false
+		}
+		payload.kind, payload.vitals = "performance", &measured
+	case strings.HasPrefix(name, "$"):
+		return eventPayload{}, sdkPlatform{}, false
+	default:
+		kind, ok := posthogEventType(name)
+		if !ok {
+			return eventPayload{}, sdkPlatform{}, false
+		}
+		payload.kind = kind
+		data := map[string]any{}
+		for key, value := range props {
+			if !strings.HasPrefix(key, "$") && key != "token" && key != "distinct_id" {
+				data[key] = value
+			}
+		}
+		if len(data) > 0 {
+			payload.data = data
+		}
+	}
+	return payload, platformOf(props), true
+}
+
+// screenPath is a screen name as a path, so an app's screens show up under Pages.
+func screenPath(name string) string {
+	name = strings.NewReplacer("%", "%25", "?", "%3F", "#", "%23").Replace(name)
+	if strings.HasPrefix(name, "/") {
+		return name
+	}
+	return "/" + name
+}
+
+func screenSize(props map[string]any) *string {
+	side := func(key string) (int64, bool) {
+		value := propFloat(props, key)
+		if value == nil || math.IsNaN(*value) || math.IsInf(*value, 0) || *value <= 0 || *value >= 100_000 {
+			return 0, false
+		}
+		return int64(math.Round(*value)), true
+	}
+	width, ok := side("$screen_width")
+	if !ok {
+		return nil
+	}
+	height, ok := side("$screen_height")
+	if !ok {
+		return nil
+	}
+	size := fmt.Sprintf("%dx%d", width, height)
+	return &size
+}
+
+// posthogEventType: a tracker event type is `[A-Za-z0-9_-]`, and PostHog
+// names often have spaces.
+func posthogEventType(name string) (string, bool) {
+	var kind strings.Builder
+	count := 0
+	for _, c := range strings.TrimSpace(name) {
+		if count == 64 {
+			break
+		}
+		count++
+		if isASCIIAlphanumeric(c) || c == '_' || c == '-' {
+			kind.WriteRune(c)
+		} else {
+			kind.WriteByte('_')
+		}
+	}
+	return kind.String(), kind.Len() > 0
+}
+
+// platformOf: mobile and server SDKs report the device, as their user agent
+// does not describe it. posthog-js (`$lib` is `web`) keeps the user agent, as
+// the tracker does, so both name an OS the same way.
+func platformOf(props map[string]any) sdkPlatform {
+	if lib, _ := props["$lib"].(string); lib == "web" {
+		return sdkPlatform{}
+	}
+	text := func(key string) *string {
+		value := propText(props, key)
+		if value == nil {
+			return nil
+		}
+		clipped := clip(*value, 30)
+		return &clipped
+	}
+	os := text("$os_name")
+	if os == nil {
+		os = text("$os")
+	}
+	return sdkPlatform{os: os, device: text("$device_type")}
+}

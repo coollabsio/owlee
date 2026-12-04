@@ -1,0 +1,99 @@
+package server
+
+import (
+	"io/fs"
+	"net/http"
+	"path"
+	"strconv"
+	"strings"
+)
+
+// staticAssets serves the embedded web app. Routes that match nothing end
+// here, so a client-side route gets index.html.
+type staticAssets struct {
+	files fs.FS
+}
+
+// The types the Rust server sent, by extension. Anything else is application/octet-stream.
+var mimeTypes = map[string]string{
+	"html": "text/html", "htm": "text/html", "js": "text/javascript", "mjs": "application/javascript",
+	"css": "text/css", "svg": "image/svg+xml", "json": "application/json", "map": "text/plain",
+	"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "gif": "image/gif",
+	"webp": "image/webp", "avif": "image/avif", "ico": "image/x-icon",
+	"woff": "application/font-woff", "woff2": "font/woff2", "ttf": "font/ttf", "otf": "application/font-sfnt",
+	"txt": "text/plain", "xml": "text/xml", "webmanifest": "application/manifest+json",
+	"wasm": "application/wasm", "pdf": "application/pdf",
+}
+
+func (s staticAssets) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	// The path as the client sent it, as axum's `Uri::path`: `/favicon%2Esvg`
+	// is no file. The embedded FS holds nothing outside the web app either way.
+	name := strings.TrimLeft(r.URL.EscapedPath(), "/")
+	if strings.Contains(name, "..") {
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	if name == "" {
+		s.serve(w, "index.html", false)
+		return
+	}
+	if fs.ValidPath(name) {
+		if info, err := fs.Stat(s.files, name); err == nil && !info.IsDir() {
+			s.serve(w, name, strings.HasPrefix(name, "assets/"))
+			return
+		}
+	}
+	if strings.Contains(name, ".") {
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	s.serve(w, "index.html", false)
+}
+
+func (s staticAssets) serve(w http.ResponseWriter, name string, immutable bool) {
+	contents, err := fs.ReadFile(s.files, name)
+	if err != nil {
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	contentType := mimeTypes[strings.ToLower(strings.TrimPrefix(path.Ext(name), "."))]
+	if contentType == "" {
+		contentType = "application/octet-stream"
+	}
+	cache := "no-cache"
+	if immutable {
+		cache = "public, max-age=31536000, immutable"
+	}
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Cache-Control", cache)
+	w.Header().Set("Content-Length", strconv.Itoa(len(contents)))
+	w.WriteHeader(http.StatusOK)
+	w.Write(contents)
+}
+
+// inlineScripts returns the bodies of the <script> elements without src in
+// index.html, for the CSP hashes.
+func inlineScripts(files fs.FS) []string {
+	html, err := fs.ReadFile(files, "index.html")
+	if err != nil {
+		return nil
+	}
+	var scripts []string
+	elements := strings.Split(string(html), "<script")
+	for _, element := range elements[1:] {
+		attributes, rest, ok := strings.Cut(element, ">")
+		if !ok {
+			continue
+		}
+		body, _, ok := strings.Cut(rest, "</script>")
+		if !ok || strings.Contains(attributes, "src=") {
+			continue
+		}
+		scripts = append(scripts, body)
+	}
+	return scripts
+}

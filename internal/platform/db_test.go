@@ -1,0 +1,151 @@
+package platform_test
+
+import (
+	"context"
+	"database/sql"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/coollabsio/owlee/internal/platform"
+)
+
+// engines is SQLite, plus Postgres when OWLEE_TEST_POSTGRES_URL is set.
+func engines(t *testing.T) map[string]*platform.Database {
+	t.Helper()
+	out := map[string]*platform.Database{"sqlite": openSQLite(t, filepath.Join(t.TempDir(), "t.sqlite"))}
+	if postgresURL := os.Getenv("OWLEE_TEST_POSTGRES_URL"); strings.HasPrefix(postgresURL, "postgres") {
+		database, err := platform.Connect(context.Background(), platform.PostgresConfig(postgresURL))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { database.Close() })
+		out["postgres"] = database
+	}
+	return out
+}
+
+func TestPlaceholdersBindByNumber(t *testing.T) {
+	ctx := context.Background()
+	for name, database := range engines(t) {
+		t.Run(name, func(t *testing.T) {
+			database.ExecContext(ctx, "DROP TABLE IF EXISTS bind_probe")
+			if _, err := database.ExecContext(ctx, "CREATE TABLE bind_probe (id TEXT PRIMARY KEY, a BIGINT NOT NULL, b BIGINT NOT NULL, label TEXT NOT NULL, note TEXT NOT NULL)"); err != nil {
+				t.Fatal(err)
+			}
+			defer database.ExecContext(ctx, "DROP TABLE bind_probe")
+			// $4 is reused, and $3 comes before $2 in the text.
+			if _, err := database.ExecContext(ctx,
+				"INSERT INTO bind_probe (id, label, a, b, note) VALUES ($1, $3, $4, $4, $2)",
+				"row", "the note", "the label", int64(1_764_072_000_123)); err != nil {
+				t.Fatal(err)
+			}
+			var a, b int64
+			var label, note string
+			err := database.QueryRowContext(ctx,
+				"SELECT a, b, label, note FROM bind_probe WHERE note = $2 AND id = $1 AND ($3 = '' OR label = $3)",
+				"row", "the note", "the label").Scan(&a, &b, &label, &note)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if a != 1_764_072_000_123 || b != a || label != "the label" || note != "the note" {
+				t.Fatalf("got a=%d b=%d label=%q note=%q", a, b, label, note)
+			}
+			// A quoted `$1` is text, not a placeholder.
+			var literal string
+			var diff int64
+			if err := database.QueryRowContext(ctx, "SELECT '$1 costs', $1 - 1000 + $1", int64(1_764_072_000_123)).Scan(&literal, &diff); err != nil {
+				t.Fatalf("a millisecond timestamp next to an integer literal: %v", err)
+			}
+			if literal != "$1 costs" || diff != 2*1_764_072_000_123-1000 {
+				t.Fatalf("got %q, %d", literal, diff)
+			}
+		})
+	}
+}
+
+func TestNullThenFloatOnOneConnection(t *testing.T) {
+	ctx := context.Background()
+	for name, database := range engines(t) {
+		t.Run(name, func(t *testing.T) {
+			tx, err := database.BeginImmediate(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback()
+			if _, err := tx.ExecContext(ctx, "CREATE TABLE optional_floats (v DOUBLE PRECISION)"); err != nil {
+				t.Fatal(err)
+			}
+			half, quarter := 1.5, 0.25
+			for _, value := range []any{(*float64)(nil), &half, sql.NullFloat64{}, sql.NullFloat64{Float64: quarter, Valid: true}, nil} {
+				if _, err := tx.ExecContext(ctx, "INSERT INTO optional_floats (v) VALUES ($1)", value); err != nil {
+					t.Fatalf("binding %#v: %v", value, err)
+				}
+			}
+			var sum float64
+			var rows int64
+			if err := tx.QueryRowContext(ctx, "SELECT SUM(v), CAST(COUNT(*) AS BIGINT) FROM optional_floats").Scan(&sum, &rows); err != nil {
+				t.Fatal(err)
+			}
+			if sum != 1.75 || rows != 5 {
+				t.Fatalf("sum=%v rows=%d", sum, rows)
+			}
+		})
+	}
+}
+
+func TestFlagsAndTransactions(t *testing.T) {
+	ctx := context.Background()
+	for name, database := range engines(t) {
+		t.Run(name, func(t *testing.T) {
+			database.ExecContext(ctx, "DROP TABLE IF EXISTS flag_probe")
+			if _, err := database.ExecContext(ctx, "CREATE TABLE flag_probe (id TEXT PRIMARY KEY, enabled BIGINT NOT NULL, seen_at BIGINT)"); err != nil {
+				t.Fatal(err)
+			}
+			defer database.ExecContext(ctx, "DROP TABLE flag_probe")
+			id := platform.NewID()
+			tx, err := database.BeginImmediate(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := tx.ExecContext(ctx, "INSERT INTO flag_probe (id, enabled, seen_at) VALUES ($1, $2, $3)", id, platform.Bit(true), platform.NullTimestamp{}); err != nil {
+				t.Fatal(err)
+			}
+			if err := tx.Rollback(); err != nil {
+				t.Fatal(err)
+			}
+			var count int64
+			if err := database.QueryRowContext(ctx, "SELECT CAST(COUNT(*) AS BIGINT) FROM flag_probe").Scan(&count); err != nil || count != 0 {
+				t.Fatalf("after rollback: count=%d err=%v", count, err)
+			}
+			tx, err = database.BeginImmediate(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback()
+			if _, err := tx.ExecContext(ctx, "INSERT INTO flag_probe (id, enabled, seen_at) VALUES ($1, $2, $3)", id, platform.Bit(true), platform.FromMillis(42)); err != nil {
+				t.Fatal(err)
+			}
+			if err := tx.Commit(); err != nil {
+				t.Fatal(err)
+			}
+			var read platform.ID
+			var enabled int64
+			var seen platform.NullTimestamp
+			if err := database.QueryRowContext(ctx, "SELECT id, enabled, seen_at FROM flag_probe WHERE enabled = 1 AND id = $1", id).Scan(&read, &enabled, &seen); err != nil {
+				t.Fatal(err)
+			}
+			if read != id || !platform.Flag(enabled) || !seen.Valid || seen.Time.Millis() != 42 {
+				t.Fatalf("read %v %d %+v", read, enabled, seen)
+			}
+		})
+	}
+}
+
+func TestSplitsCommentsAndStatements(t *testing.T) {
+	got := platform.Statements("-- header\nCREATE TABLE a (id TEXT);\r\n\n-- next\nCREATE TABLE b (id TEXT);\n")
+	if len(got) != 2 || got[0] != "CREATE TABLE a (id TEXT)" || got[1] != "CREATE TABLE b (id TEXT)" {
+		t.Fatalf("got %q", got)
+	}
+}
