@@ -703,6 +703,8 @@ export type InsightSite = {
   posthog_host: string;
   /** Accept events without `Origin` or `Referer`, from native apps and servers. */
   accept_without_origin: boolean;
+  /** The error app that takes `$exception` events from PostHog SDKs. Null drops them. */
+  posthog_error_app_id: string | null;
   /** Unix seconds. Null until the site records its first event. */
   last_event_at: number | null;
   visitors_24h: number;

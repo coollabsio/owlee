@@ -204,6 +204,8 @@ func (s *seeded) body(t *testing.T, operationID string) any {
 		return obj{"daily_quota": 5000}
 	case "set_site_origin":
 		return obj{"accept_without_origin": true}
+	case "set_site_posthog_errors":
+		return obj{"posthog_error_app_id": s.appID}
 	case "update_site_public":
 		return obj{"enabled": true, "slug": "docs-stats", "threshold": 0, "sections": []string{"pageviews", "visitors"}}
 	case "create_link_host":

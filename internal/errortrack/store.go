@@ -270,11 +270,7 @@ func loadAppActivity(ctx context.Context, db platform.Querier, id string) (appAc
 // appForIngest looks the app up without a workspace, because ingest knows
 // only the DSN. An unknown id is 404 before a wrong key is 401.
 func appForIngest(ctx context.Context, db platform.Querier, id, publicKey string) (*errorApp, error) {
-	found, err := scanApp(db.QueryRowContext(ctx, statement(
-		`SELECT `+appColumns+` FROM error_apps a WHERE a.id = ?`), id))
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, app.NotFound()
-	}
+	found, err := appByID(ctx, db, id)
 	if err != nil {
 		return nil, err
 	}
@@ -282,6 +278,16 @@ func appForIngest(ctx context.Context, db platform.Querier, id, publicKey string
 		return nil, app.Unauthorized()
 	}
 	return found, nil
+}
+
+// appByID is for ingest only, which has no workspace to scope the lookup by.
+func appByID(ctx context.Context, db platform.Querier, id string) (*errorApp, error) {
+	found, err := scanApp(db.QueryRowContext(ctx, statement(
+		`SELECT `+appColumns+` FROM error_apps a WHERE a.id = ?`), id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, app.NotFound()
+	}
+	return found, err
 }
 
 // createApp trusts the caller to check that projectID is in the member's workspace.

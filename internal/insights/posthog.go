@@ -1,7 +1,6 @@
 package insights
 
 import (
-	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -24,6 +23,9 @@ import (
 // Only page views, screens, web vitals and custom events are kept. Identity
 // stays cookieless: `distinct_id` is ignored and the visitor hash comes from
 // the address and user agent, as for the tracker. (insights::posthog)
+//
+// A `$exception` event goes to the error app the site names, through
+// app.Hooks.PosthogException, and nothing of it lands in analytics.
 
 const (
 	// posthogMaxBody is before and after gzip. A batch of 100 browser events is about 300 KiB.
@@ -56,7 +58,8 @@ func registerPosthog(r *app.Routes, s *service) {
 
 // remoteConfig is the config that PostHog's SDKs fetch at start-up. Without it
 // posthog-js stops gzipping its batches. It describes what the intake keeps:
-// no feature flags, autocapture, recordings, surveys or heatmaps.
+// no feature flags, autocapture, recordings, surveys or heatmaps, and
+// uncaught errors only when the site names an error app.
 // `autocapture_opt_out` must never be false, as false turns autocapture on.
 func (s *service) remoteConfig(w http.ResponseWriter, r *http.Request) error {
 	withCORS(w)
@@ -68,7 +71,7 @@ func (s *service) remoteConfig(w http.ResponseWriter, r *http.Request) error {
 		return app.NotFound()
 	}
 	w.Header().Set("Cache-Control", "public, max-age=300")
-	app.WriteJSON(w, http.StatusOK, obj{
+	config := obj{
 		"supportedCompression":  []string{"gzip", "gzip-js"},
 		"hasFeatureFlags":       false,
 		"autocapture_opt_out":   true,
@@ -78,7 +81,13 @@ func (s *service) remoteConfig(w http.ResponseWriter, r *http.Request) error {
 		"heatmaps":              false,
 		"captureDeadClicks":     false,
 		"autocaptureExceptions": false,
-	})
+	}
+	// posthog-js reads the first, the mobile SDKs the second.
+	if site.posthogErrorAppID != nil {
+		config["autocaptureExceptions"] = true
+		config["errorTracking"] = obj{"autocaptureExceptions": true, "suppressionRules": []any{}}
+	}
+	app.WriteJSON(w, http.StatusOK, config)
 	return nil
 }
 
@@ -109,7 +118,7 @@ func (s *service) capture(w http.ResponseWriter, r *http.Request) error {
 	if !ok {
 		return invalidBody()
 	}
-	if err := s.storeBatch(r.Context(), r.Header, client, body); err != nil {
+	if err := s.storeBatch(r, client, body); err != nil {
 		return err
 	}
 	// `status` answers the legacy routes and `results` the v1 route. An event
@@ -119,8 +128,11 @@ func (s *service) capture(w http.ResponseWriter, r *http.Request) error {
 }
 
 // storeBatch stores what it can. It fails only when it stored nothing, so an
-// SDK that retries the batch does not count an event twice.
-func (s *service) storeBatch(ctx context.Context, headers http.Header, client app.Client, body any) error {
+// SDK that retries the batch does not count an event twice. A `$exception`
+// event goes to the site's error app, if it names one: an event the app
+// refuses is neither stored nor a failure, and the SDK gets 200.
+func (s *service) storeBatch(r *http.Request, client app.Client, body any) error {
+	ctx, headers := r.Context(), r.Header
 	var bearer *string
 	if token, ok := app.BearerToken(headers); ok {
 		bearer = &token
@@ -151,11 +163,20 @@ func (s *service) storeBatch(ctx context.Context, headers http.Header, client ap
 		if other := eventToken(event); other != nil && *other != *token {
 			continue
 		}
+		at := eventTime(event, sent, now, oldest)
+		if object, _ := event.(map[string]any); object["event"] == "$exception" && site.posthogErrorAppID != nil &&
+			s.a.Hooks.PosthogException != nil {
+			saved, err := s.a.Hooks.PosthogException(r, *site.posthogErrorAppID, object, at)
+			if err != nil && firstErr == nil {
+				firstErr = err
+			}
+			stored = stored || saved
+			continue
+		}
 		payload, sdk, ok := mapPosthogEvent(*token, event)
 		if !ok {
 			continue
 		}
-		at := eventTime(event, sent, now, oldest)
 		if err := s.store(ctx, site, headers, client, payload, sdk, at); err != nil {
 			if firstErr == nil {
 				firstErr = err
