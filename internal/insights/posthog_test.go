@@ -180,3 +180,17 @@ func TestTheEventTimeFollowsPostHogCapture(t *testing.T) {
 		}
 	}
 }
+
+func TestAnEventKeepsOnlyAValidUUID(t *testing.T) {
+	for event, want := range map[string]string{
+		`{"event":"$pageview","uuid":"0193A1B2-C3D4-7E5F-8A9B-0C1D2E3F4A5B"}`: "0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
+		`{"event":"$pageview","uuid":"not-a-uuid"}`:                           "<nil>",
+		`{"event":"$pageview","uuid":42}`:                                     "<nil>",
+		`{"event":"$pageview"}`:                                               "<nil>",
+	} {
+		payload, _, ok := mapped(t, event)
+		if !ok || text(payload.uuid) != want {
+			t.Fatalf("%s: uuid = %s", event, text(payload.uuid))
+		}
+	}
+}

@@ -11,6 +11,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/google/uuid"
+
 	"github.com/coollabsio/owlee/internal/app"
 	"github.com/coollabsio/owlee/internal/strictjson"
 )
@@ -382,6 +384,7 @@ func mapPosthogEvent(token string, event any) (eventPayload, sdkPlatform, bool) 
 		title:    propText(props, "title"),
 		screen:   screenSize(props),
 		language: propText(props, "$browser_language"),
+		uuid:     eventUUID(object),
 	}
 	if currentURL != nil {
 		if host, ok := hostOf(*currentURL); ok {
@@ -432,6 +435,18 @@ func mapPosthogEvent(token string, event any) (eventPayload, sdkPlatform, bool) 
 		}
 	}
 	return payload, platformOf(props), true
+}
+
+// eventUUID is the event's `uuid`, which an SDK keeps when it resends a
+// batch. A value that is not a UUID is ignored.
+func eventUUID(event map[string]any) *string {
+	text, _ := event["uuid"].(string)
+	parsed, err := uuid.Parse(text)
+	if err != nil {
+		return nil
+	}
+	canonical := parsed.String()
+	return &canonical
 }
 
 // screenPath is a screen name as a path, so an app's screens show up under Pages.

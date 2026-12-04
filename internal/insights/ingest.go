@@ -264,7 +264,7 @@ func (s *service) store(ctx context.Context, site *intakeSite, headers http.Head
 		hashed = *sdk.description
 	}
 	session := sessionID(salt, siteID, client.IP, hashed, now)
-	event.timestamp, event.sessionID = at, &session
+	event.timestamp, event.sessionID, event.uuid = at, &session, payload.uuid
 	event.title = clippedNonEmpty(payload.title, strings.TrimSpace, 500)
 	event.hostname = clippedNonEmpty(payload.hostname, strings.ToLower, 100)
 	event.screen = clippedNonEmpty(payload.screen, nil, 11)
@@ -277,11 +277,15 @@ func (s *service) store(ctx context.Context, site *intakeSite, headers http.Head
 	if sdk.device != nil {
 		event.device = sdk.device
 	}
-	if err := record(ctx, db, event); err != nil {
+	stored, err := record(ctx, db, event)
+	if err != nil {
 		intake.Dropped(siteID, app.DropStorageFailed)
 		return err
 	}
-	intake.Stored(siteID)
+	// A repeated PostHog event is accepted, as it was stored before.
+	if stored {
+		intake.Stored(siteID)
+	}
 	return nil
 }
 
@@ -422,7 +426,8 @@ func (s *service) recordClick(ctx context.Context, headers http.Header, client a
 			click.referrer = &host
 		}
 	}
-	return record(ctx, s.a.DB, click)
+	_, err = record(ctx, s.a.DB, click)
+	return err
 }
 
 func redirectTo(w http.ResponseWriter, destination string, permanent bool) {
