@@ -384,6 +384,21 @@ Cursor, in `mcp.json`:
 }
 ```
 
+## Which SDK to use
+
+Owlee has no SDK of its own. It accepts the protocols of existing SDKs: Sentry for errors and replays, PostHog for analytics, and OpenTelemetry for logs and traces.
+
+| App | Analytics | Errors | Replays | Logs and traces |
+| --- | --- | --- | --- | --- |
+| Website | [`/data.js`](#analytics) | Sentry browser SDK | Sentry browser SDK | - |
+| Web app | `/data.js` or [posthog-js](#posthog-sdks) | Sentry browser SDK | Sentry browser SDK | OpenTelemetry |
+| Mobile app | [PostHog mobile SDK](#posthog-sdks) | Sentry mobile SDK | Not supported | OpenTelemetry |
+| Server | PostHog server SDK | Sentry server SDK | - | OpenTelemetry SDK or Collector |
+
+- Owlee stores only the `event` items of a Sentry envelope, and replays from the browser SDK. Sentry transactions, spans, and logs are ignored: send traces and logs with OpenTelemetry.
+- Owlee does not read debug files. Frames of a stripped iOS build show addresses only, and frames of an Android build shrunk by R8 show obfuscated names. Build without shrinking, or keep the symbols, to read them ([#49](https://github.com/coollabsio/owlee/issues/49)).
+- A mobile app needs two SDKs today, PostHog's and Sentry's. Errors, replays, and logs from the PostHog SDKs are planned, so that one SDK is enough: [#48](https://github.com/coollabsio/owlee/issues/48), [#50](https://github.com/coollabsio/owlee/issues/50), [#51](https://github.com/coollabsio/owlee/issues/51).
+
 ## Errors
 
 **Issues** is the feed (unresolved, resolved, ignored, search, environment, sparkline). Open an issue for the histogram, tags, event navigation, stack trace, breadcrumbs, contexts, and raw JSON. A new event reopens a resolved issue. **Projects** shows the DSN:
