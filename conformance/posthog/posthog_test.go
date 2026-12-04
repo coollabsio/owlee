@@ -181,6 +181,16 @@ func TestBodiesTokensAndAnswers(t *testing.T) {
 	if flags.Text() != `{"errorsWhileComputingFlags":false,"featureFlagPayloads":{},"featureFlags":{},"flags":{}}` {
 		t.Fatalf("flags = %s", flags.Text())
 	}
+	config := s.Anon().Get("/api/posthog/array/" + token + "/config").Expect(200)
+	if config.Text() != `{"autocaptureExceptions":false,"autocapture_opt_out":true,"captureDeadClicks":false,"capturePerformance":false,`+
+		`"hasFeatureFlags":false,"heatmaps":false,"sessionRecording":false,"supportedCompression":["gzip","gzip-js"],"surveys":false}` ||
+		config.Header.Get("Access-Control-Allow-Origin") != "*" || config.Header.Get("Cache-Control") != "public, max-age=300" {
+		t.Fatalf("config = %s, headers = %v", config.Text(), config.Header)
+	}
+	unknown := s.Anon().Get("/api/posthog/array/pub_nope/config").Expect(404)
+	if unknown.Header.Get("Access-Control-Allow-Origin") != "*" {
+		t.Fatalf("unknown config headers = %v", unknown.Header)
+	}
 	preflight := s.Anon().Send(harness.Req{Method: "OPTIONS", Path: "/api/posthog/i/v1/analytics/events"}).Expect(204)
 	if preflight.Header.Get("Access-Control-Allow-Origin") != "*" {
 		t.Fatalf("preflight headers = %v", preflight.Header)
