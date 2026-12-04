@@ -14,18 +14,18 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 
 	"github.com/coollabsio/owlee/internal/platform"
-	"github.com/coollabsio/owlee/internal/serdejson"
+	"github.com/coollabsio/owlee/internal/strictjson"
 )
 
-// OTLP/JSON is read in two steps: serdejson.Parse into a Value, with invalid
+// OTLP/JSON is read in two steps: strictjson.Parse into a Value, with invalid
 // ids emptied, then decodeStruct into the proto message. The decoder takes
 // field names in camelCase only, integers as JSON numbers (u64 and i64 fields
 // also as decimal strings), no enum names, structs also as arrays of their
 // fields, and reports the first error in sorted key order.
 
-// Messages where a missing field is an error, unless optionalInSerde allows
+// Messages where a missing field is an error, unless optionalInJSON allows
 // it.
-var serdeRequired = map[protoreflect.Name]bool{
+var jsonRequired = map[protoreflect.Name]bool{
 	"AnyValue": true, "ArrayValue": true, "KeyValueList": true, "KeyValue": true, "EntityRef": true,
 }
 
@@ -33,12 +33,12 @@ var serdeRequired = map[protoreflect.Name]bool{
 // from a JSON object, and their oneof is chosen by the first variant key in
 // sorted order. A variant that does not decode leaves the oneof empty
 // without an error.
-var serdeFlattened = map[protoreflect.Name]bool{
+var jsonFlattened = map[protoreflect.Name]bool{
 	"AnyValue": true, "Metric": true, "NumberDataPoint": true, "Exemplar": true,
 }
 
 func decodeOTLPJSON(body []byte, message proto.Message) error {
-	root, err := serdejson.Parse(body)
+	root, err := strictjson.Parse(body)
 	if err != nil {
 		return err
 	}
@@ -48,21 +48,21 @@ func decodeOTLPJSON(body []byte, message proto.Message) error {
 
 // clearInvalidIDs empties a trace or span id that is not even-length hex, as
 // the OTLP specification says an invalid id means "no id".
-func clearInvalidIDs(value *serdejson.Value) {
+func clearInvalidIDs(value *strictjson.Value) {
 	switch value.Kind {
-	case serdejson.Object:
+	case strictjson.Object:
 		for i := range value.Members {
 			member := &value.Members[i]
 			switch member.Key {
 			case "traceId", "spanId", "parentSpanId":
-				if member.Value.Kind != serdejson.String || !validHexID(member.Value.Str) {
-					member.Value = serdejson.Value{Kind: serdejson.String}
+				if member.Value.Kind != strictjson.String || !validHexID(member.Value.Str) {
+					member.Value = strictjson.Value{Kind: strictjson.String}
 				}
 			default:
 				clearInvalidIDs(&member.Value)
 			}
 		}
-	case serdejson.Array:
+	case strictjson.Array:
 		for i := range value.Items {
 			clearInvalidIDs(&value.Items[i])
 		}
@@ -89,32 +89,32 @@ func regularFields(md protoreflect.MessageDescriptor) []protoreflect.FieldDescri
 	return out
 }
 
-func serdeError(format string, args ...any) error { return fmt.Errorf(format, args...) }
+func jsonError(format string, args ...any) error { return fmt.Errorf(format, args...) }
 
-func invalidType(value serdejson.Value, expected string) error {
-	return serdeError("invalid type: %s, expected %s", unexpected(value), expected)
+func invalidType(value strictjson.Value, expected string) error {
+	return jsonError("invalid type: %s, expected %s", unexpected(value), expected)
 }
 
-func invalidValue(value serdejson.Value, expected string) error {
-	return serdeError("invalid value: %s, expected %s", unexpected(value), expected)
+func invalidValue(value strictjson.Value, expected string) error {
+	return jsonError("invalid value: %s, expected %s", unexpected(value), expected)
 }
 
 // unexpected names the JSON value in an invalid type or value error.
-func unexpected(value serdejson.Value) string {
+func unexpected(value strictjson.Value) string {
 	switch value.Kind {
-	case serdejson.Null:
+	case strictjson.Null:
 		return "null"
-	case serdejson.Bool:
+	case strictjson.Bool:
 		return fmt.Sprintf("boolean `%t`", value.Bool)
-	case serdejson.U64:
+	case strictjson.U64:
 		return fmt.Sprintf("integer `%d`", value.U64)
-	case serdejson.I64:
+	case strictjson.I64:
 		return fmt.Sprintf("integer `%d`", value.I64)
-	case serdejson.F64:
+	case strictjson.F64:
 		return "floating point `" + platform.FormatF64(value.F64) + "`"
-	case serdejson.String:
+	case strictjson.String:
 		return "string " + debugQuote(value.Str)
-	case serdejson.Array:
+	case strictjson.Array:
 		return "sequence"
 	}
 	return "map"
@@ -155,18 +155,18 @@ func structName(md protoreflect.MessageDescriptor) string { return "struct " + s
 
 // decodeStruct fills m from value. content is true below a flattened field,
 // where a too-long array gets a different error text.
-func decodeStruct(m protoreflect.Message, value serdejson.Value, content bool) error {
+func decodeStruct(m protoreflect.Message, value strictjson.Value, content bool) error {
 	md := m.Descriptor()
 	switch {
-	case value.Kind == serdejson.Object:
+	case value.Kind == strictjson.Object:
 		return decodeObject(m, value.Members, content)
-	case value.Kind == serdejson.Array && !serdeFlattened[md.Name()]:
+	case value.Kind == strictjson.Array && !jsonFlattened[md.Name()]:
 		return decodeSeq(m, value.Items, content)
 	}
 	return invalidType(value, structName(md))
 }
 
-func decodeObject(m protoreflect.Message, members []serdejson.Member, content bool) error {
+func decodeObject(m protoreflect.Message, members []strictjson.Member, content bool) error {
 	md := m.Descriptor()
 	if md.Name() == "AnyValue" {
 		return decodeAnyValue(m, members)
@@ -177,7 +177,7 @@ func decodeObject(m protoreflect.Message, members []serdejson.Member, content bo
 		byName[fd.JSONName()] = fd
 	}
 	seen := map[protoreflect.FieldDescriptor]bool{}
-	var rest []serdejson.Member
+	var rest []strictjson.Member
 	for _, member := range members {
 		fd, ok := byName[member.Key]
 		if !ok {
@@ -189,36 +189,36 @@ func decodeObject(m protoreflect.Message, members []serdejson.Member, content bo
 			return err
 		}
 	}
-	if serdeFlattened[md.Name()] {
+	if jsonFlattened[md.Name()] {
 		decodeFlattenedOneof(m, rest)
 	}
-	if serdeRequired[md.Name()] {
+	if jsonRequired[md.Name()] {
 		for _, fd := range fields {
-			if !seen[fd] && !optionalInSerde(fd) {
-				return serdeError("missing field `%s`", fd.JSONName())
+			if !seen[fd] && !optionalInJSON(fd) {
+				return jsonError("missing field `%s`", fd.JSONName())
 			}
 		}
 	}
 	return nil
 }
 
-// optionalInSerde is a field that may be missing in a serdeRequired message:
+// optionalInJSON is a field that may be missing in a jsonRequired message:
 // a singular message field, an explicitly optional field, or key_strindex.
-func optionalInSerde(fd protoreflect.FieldDescriptor) bool {
+func optionalInJSON(fd protoreflect.FieldDescriptor) bool {
 	return (fd.Message() != nil && !fd.IsList()) || fd.HasOptionalKeyword() || fd.Name() == "key_strindex"
 }
 
-func decodeSeq(m protoreflect.Message, items []serdejson.Value, content bool) error {
+func decodeSeq(m protoreflect.Message, items []strictjson.Value, content bool) error {
 	md := m.Descriptor()
 	fields := regularFields(md)
 	for i, fd := range fields {
 		if i >= len(items) {
-			if serdeRequired[md.Name()] && fd.Name() != "key_strindex" {
+			if jsonRequired[md.Name()] && fd.Name() != "key_strindex" {
 				plural := "s"
 				if len(fields) == 1 {
 					plural = ""
 				}
-				return serdeError("invalid length %d, expected %s with %d element%s", i, structName(md), len(fields), plural)
+				return jsonError("invalid length %d, expected %s with %d element%s", i, structName(md), len(fields), plural)
 			}
 			continue
 		}
@@ -232,9 +232,9 @@ func decodeSeq(m protoreflect.Message, items []serdejson.Value, content bool) er
 			if len(fields) == 1 {
 				plural = ""
 			}
-			return serdeError("invalid length %d, expected %d element%s in sequence", len(items), len(fields), plural)
+			return jsonError("invalid length %d, expected %d element%s in sequence", len(items), len(fields), plural)
 		}
-		return serdeError("invalid length %d, expected fewer elements in array", len(items))
+		return jsonError("invalid length %d, expected fewer elements in array", len(items))
 	}
 	return nil
 }
@@ -242,7 +242,7 @@ func decodeSeq(m protoreflect.Message, items []serdejson.Value, content bool) er
 // decodeFlattenedOneof sets the oneof of a Metric, NumberDataPoint, or
 // Exemplar from the first key that names a variant. A variant that does not
 // decode leaves the oneof empty.
-func decodeFlattenedOneof(m protoreflect.Message, rest []serdejson.Member) {
+func decodeFlattenedOneof(m protoreflect.Message, rest []strictjson.Member) {
 	oneofs := m.Descriptor().Oneofs()
 	for i := 0; i < oneofs.Len(); i++ {
 		oneof := oneofs.Get(i)
@@ -262,13 +262,13 @@ func decodeFlattenedOneof(m protoreflect.Message, rest []serdejson.Member) {
 	}
 }
 
-func decodeField(m protoreflect.Message, fd protoreflect.FieldDescriptor, value serdejson.Value, content bool) error {
+func decodeField(m protoreflect.Message, fd protoreflect.FieldDescriptor, value strictjson.Value, content bool) error {
 	if fd.IsList() {
 		expected := "a sequence"
 		if fd.Kind() == protoreflect.Fixed64Kind || fd.Kind() == protoreflect.Uint64Kind {
 			expected = "a sequence of u64 integers or strings containing u64 integers"
 		}
-		if value.Kind != serdejson.Array {
+		if value.Kind != strictjson.Array {
 			return invalidType(value, expected)
 		}
 		list := m.Mutable(fd).List()
@@ -281,7 +281,7 @@ func decodeField(m protoreflect.Message, fd protoreflect.FieldDescriptor, value 
 		}
 		return nil
 	}
-	if value.Kind == serdejson.Null && optionalInSerde(fd) && fd.Name() != "key_strindex" {
+	if value.Kind == strictjson.Null && optionalInJSON(fd) && fd.Name() != "key_strindex" {
 		return nil
 	}
 	element, err := decodeSingle(m, fd, value, content)
@@ -293,7 +293,7 @@ func decodeField(m protoreflect.Message, fd protoreflect.FieldDescriptor, value 
 }
 
 // decodeSingle reads one value of fd, an element when fd is a list.
-func decodeSingle(m protoreflect.Message, fd protoreflect.FieldDescriptor, value serdejson.Value, content bool) (protoreflect.Value, error) {
+func decodeSingle(m protoreflect.Message, fd protoreflect.FieldDescriptor, value strictjson.Value, content bool) (protoreflect.Value, error) {
 	switch fd.Kind() {
 	case protoreflect.MessageKind:
 		var sub protoreflect.Value
@@ -304,55 +304,55 @@ func decodeSingle(m protoreflect.Message, fd protoreflect.FieldDescriptor, value
 		}
 		return sub, decodeStruct(sub.Message(), value, content)
 	case protoreflect.Int32Kind, protoreflect.Sint32Kind:
-		n, err := serdeI32(value)
+		n, err := jsonI32(value)
 		return protoreflect.ValueOfInt32(n), err
 	case protoreflect.EnumKind:
-		n, err := serdeI32(value)
+		n, err := jsonI32(value)
 		return protoreflect.ValueOfEnum(protoreflect.EnumNumber(n)), err
 	case protoreflect.Uint32Kind, protoreflect.Fixed32Kind:
-		n, err := serdeU32(value)
+		n, err := jsonU32(value)
 		return protoreflect.ValueOfUint32(n), err
 	case protoreflect.BoolKind:
-		if value.Kind != serdejson.Bool {
+		if value.Kind != strictjson.Bool {
 			return protoreflect.Value{}, invalidType(value, "a boolean")
 		}
 		return protoreflect.ValueOfBool(value.Bool), nil
 	case protoreflect.StringKind:
-		if value.Kind != serdejson.String {
+		if value.Kind != strictjson.String {
 			return protoreflect.Value{}, invalidType(value, "a string")
 		}
 		return protoreflect.ValueOfString(value.Str), nil
 	case protoreflect.DoubleKind:
 		if fd.ContainingMessage().Name() == "ValueAtQuantile" {
-			f, err := serdeF64Special(value)
+			f, err := jsonF64Special(value)
 			return protoreflect.ValueOfFloat64(f), err
 		}
-		f, err := serdeF64(value)
+		f, err := jsonF64(value)
 		return protoreflect.ValueOfFloat64(f), err
 	case protoreflect.Fixed64Kind, protoreflect.Uint64Kind:
-		n, err := serdeU64OrString(value)
+		n, err := jsonU64OrString(value)
 		return protoreflect.ValueOfUint64(n), err
 	case protoreflect.Sfixed64Kind:
-		n, err := serdeI64OrString(value)
+		n, err := jsonI64OrString(value)
 		return protoreflect.ValueOfInt64(n), err
 	case protoreflect.BytesKind:
-		if value.Kind != serdejson.String {
+		if value.Kind != strictjson.String {
 			return protoreflect.Value{}, invalidType(value, "a string representing hex-encoded bytes")
 		}
 		id, err := decodeHexID(value.Str)
 		return protoreflect.ValueOfBytes(id), err
 	}
-	panic("telemetry: no serde rule for " + string(fd.FullName()))
+	panic("telemetry: no JSON rule for " + string(fd.FullName()))
 }
 
-func serdeI32(value serdejson.Value) (int32, error) {
+func jsonI32(value strictjson.Value) (int32, error) {
 	switch value.Kind {
-	case serdejson.U64:
+	case strictjson.U64:
 		if value.U64 <= math.MaxInt32 {
 			return int32(value.U64), nil
 		}
 		return 0, invalidValue(value, "i32")
-	case serdejson.I64:
+	case strictjson.I64:
 		if value.I64 >= math.MinInt32 {
 			return int32(value.I64), nil
 		}
@@ -361,36 +361,36 @@ func serdeI32(value serdejson.Value) (int32, error) {
 	return 0, invalidType(value, "i32")
 }
 
-func serdeU32(value serdejson.Value) (uint32, error) {
+func jsonU32(value strictjson.Value) (uint32, error) {
 	switch value.Kind {
-	case serdejson.U64:
+	case strictjson.U64:
 		if value.U64 <= math.MaxUint32 {
 			return uint32(value.U64), nil
 		}
 		return 0, invalidValue(value, "u32")
-	case serdejson.I64:
+	case strictjson.I64:
 		return 0, invalidValue(value, "u32")
 	}
 	return 0, invalidType(value, "u32")
 }
 
-func serdeF64(value serdejson.Value) (float64, error) {
+func jsonF64(value strictjson.Value) (float64, error) {
 	switch value.Kind {
-	case serdejson.U64:
+	case strictjson.U64:
 		return float64(value.U64), nil
-	case serdejson.I64:
+	case strictjson.I64:
 		return float64(value.I64), nil
-	case serdejson.F64:
+	case strictjson.F64:
 		return value.F64, nil
 	}
 	return 0, invalidType(value, "f64")
 }
 
-// serdeF64Special reads a number, or a string with a number, "NaN", "Infinity" or "-Infinity".
-func serdeF64Special(value serdejson.Value) (float64, error) {
-	if value.Kind != serdejson.String {
-		if value.Kind == serdejson.U64 || value.Kind == serdejson.I64 || value.Kind == serdejson.F64 {
-			return serdeF64(value)
+// jsonF64Special reads a number, or a string with a number, "NaN", "Infinity" or "-Infinity".
+func jsonF64Special(value strictjson.Value) (float64, error) {
+	if value.Kind != strictjson.String {
+		if value.Kind == strictjson.U64 || value.Kind == strictjson.I64 || value.Kind == strictjson.F64 {
+			return jsonF64(value)
 		}
 		return 0, invalidType(value, "a float or a string representing NaN, Infinity, or -Infinity")
 	}
@@ -405,7 +405,7 @@ func serdeF64Special(value serdejson.Value) (float64, error) {
 	if f, ok := parseFloatText(value.Str); ok {
 		return f, nil
 	}
-	return 0, serdeError("invalid string for f64: expected a number, NaN, Infinity, or -Infinity but got '%s'", value.Str)
+	return 0, jsonError("invalid string for f64: expected a number, NaN, Infinity, or -Infinity but got '%s'", value.Str)
 }
 
 // parseFloatText reads an optional sign, then inf, infinity or nan in any
@@ -450,29 +450,29 @@ func allDigits(text string) bool {
 	return true
 }
 
-func serdeU64OrString(value serdejson.Value) (uint64, error) {
+func jsonU64OrString(value strictjson.Value) (uint64, error) {
 	switch value.Kind {
-	case serdejson.U64:
+	case strictjson.U64:
 		return value.U64, nil
-	case serdejson.I64:
-		return 0, serdeError("i64 value %d is out of range for u64", value.I64)
-	case serdejson.String:
+	case strictjson.I64:
+		return 0, jsonError("i64 value %d is out of range for u64", value.I64)
+	case strictjson.String:
 		n, err := parseIntText(value.Str, false)
 		return uint64(n), err
 	}
 	return 0, invalidType(value, "a u64 integer or a string containing a u64 integer")
 }
 
-func serdeI64OrString(value serdejson.Value) (int64, error) {
+func jsonI64OrString(value strictjson.Value) (int64, error) {
 	switch value.Kind {
-	case serdejson.I64:
+	case strictjson.I64:
 		return value.I64, nil
-	case serdejson.U64:
+	case strictjson.U64:
 		if value.U64 > math.MaxInt64 {
-			return 0, serdeError("u64 value %d is out of range for i64", value.U64)
+			return 0, jsonError("u64 value %d is out of range for i64", value.U64)
 		}
 		return int64(value.U64), nil
-	case serdejson.String:
+	case strictjson.String:
 		n, err := parseIntText(value.Str, true)
 		return int64(n), err
 	}
@@ -553,7 +553,7 @@ func debugQuoteRune(r rune) string {
 
 // decodeAnyValue reads the keys in sorted order: a null
 // skipped, unknown keys ignored, and the last variant wins.
-func decodeAnyValue(m protoreflect.Message, members []serdejson.Member) error {
+func decodeAnyValue(m protoreflect.Message, members []strictjson.Member) error {
 	fields := m.Descriptor().Fields()
 	var chosen protoreflect.FieldDescriptor
 	var chosenValue protoreflect.Value
@@ -563,7 +563,7 @@ func decodeAnyValue(m protoreflect.Message, members []serdejson.Member) error {
 		var out protoreflect.Value
 		switch member.Key {
 		case "stringValue", "boolValue", "doubleValue", "arrayValue", "kvlistValue":
-			if value.Kind == serdejson.Null {
+			if value.Kind == strictjson.Null {
 				continue
 			}
 			fd = fields.ByJSONName(member.Key)
@@ -572,7 +572,7 @@ func decodeAnyValue(m protoreflect.Message, members []serdejson.Member) error {
 				return err
 			}
 		case "intValue":
-			if value.Kind == serdejson.Null {
+			if value.Kind == strictjson.Null {
 				continue
 			}
 			fd = fields.ByJSONName(member.Key)
@@ -582,10 +582,10 @@ func decodeAnyValue(m protoreflect.Message, members []serdejson.Member) error {
 			}
 			out = protoreflect.ValueOfInt64(n)
 		case "bytesValue":
-			if value.Kind == serdejson.Null {
+			if value.Kind == strictjson.Null {
 				continue
 			}
-			if value.Kind != serdejson.String {
+			if value.Kind != strictjson.String {
 				return invalidType(value, "a string")
 			}
 			decoded, err := decodeBase64Standard(value.Str)
@@ -605,13 +605,13 @@ func decodeAnyValue(m protoreflect.Message, members []serdejson.Member) error {
 }
 
 // stringOrInt reads an i64 number, or a string parsed as i64.
-func stringOrInt(value serdejson.Value) (int64, error) {
+func stringOrInt(value strictjson.Value) (int64, error) {
 	switch {
-	case value.Kind == serdejson.I64:
+	case value.Kind == strictjson.I64:
 		return value.I64, nil
-	case value.Kind == serdejson.U64 && value.U64 <= math.MaxInt64:
+	case value.Kind == strictjson.U64 && value.U64 <= math.MaxInt64:
 		return int64(value.U64), nil
-	case value.Kind == serdejson.String:
+	case value.Kind == strictjson.String:
 		n, err := parseIntText(value.Str, true)
 		return int64(n), err
 	}

@@ -8,7 +8,7 @@ import (
 )
 
 // The tests pin the error text the API answers for each body.
-func TestDecodeLogsJSONLikeSerde(t *testing.T) {
+func TestDecodeLogsJSONStrictly(t *testing.T) {
 	record := func(fields string) string {
 		return `{"resourceLogs":[{"scopeLogs":[{"logRecords":[{` + fields + `}]}]}]}`
 	}
@@ -66,7 +66,7 @@ func TestDecodeLogsJSONLikeSerde(t *testing.T) {
 	}
 }
 
-func TestDecodeJSONValuesLikeSerde(t *testing.T) {
+func TestDecodeJSONValuesStrictly(t *testing.T) {
 	request, err := decodeLogs([]byte(`{"resourceLogs":[{"scopeLogs":[{"logRecords":[
 		{"timeUnixNano":"5","traceId":"zz","spanId":"ABCDEF0123456789","body":{"stringValue":"x","intValue":"5"}},
 		{"timeUnixNano":6,"body":{"boolValue":true,"stringValue":null}}]}]}]}`), JSON)
@@ -94,7 +94,7 @@ func TestDecodeJSONValuesLikeSerde(t *testing.T) {
 	}
 }
 
-func TestDecodeProtobufLikeProst(t *testing.T) {
+func TestDecodeProtobufStrictly(t *testing.T) {
 	field := func(number protowire.Number, data []byte) []byte {
 		return protowire.AppendBytes(protowire.AppendTag(nil, number, protowire.BytesType), data)
 	}

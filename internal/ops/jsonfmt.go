@@ -12,18 +12,18 @@ import (
 	"unicode/utf8"
 )
 
-// serdeFloat prints an f64 with platform.FormatF64: the shortest round-trip
+// jsonFloat prints an f64 with platform.FormatF64: the shortest round-trip
 // digits, `1.0` rather than `1`, and an exponent with its sign,
 // such as `1e+16` or `1.5e-7`, only outside 1e-5..1e16.
-type serdeFloat float64
+type jsonFloat float64
 
-func (f serdeFloat) MarshalJSON() ([]byte, error) {
+func (f jsonFloat) MarshalJSON() ([]byte, error) {
 	return []byte(platform.FormatF64(float64(f))), nil
 }
 
 // A decoded JSON value is nil, bool, json.Number, string, []any, or
 // map[string]any. app.MarshalJSON prints its object keys sorted, and each
-// number holds its canonical text (see serdeNumbers).
+// number holds its canonical text (see jsonNumbers).
 
 var errNotJSON = errors.New("not valid JSON")
 
@@ -44,7 +44,7 @@ func decodeValue(data []byte) (any, error) {
 	if _, err := decoder.Token(); err != io.EOF {
 		return nil, errNotJSON
 	}
-	return serdeNumbers(value)
+	return jsonNumbers(value)
 }
 
 func tooDeep(data []byte) bool {
@@ -73,10 +73,10 @@ func tooDeep(data []byte) bool {
 	return false
 }
 
-// serdeNumbers rewrites every number of value to its canonical text: an
+// jsonNumbers rewrites every number of value to its canonical text: an
 // integer that fits u64 or i64 as it is, anything else, `-0` included, as
 // the shortest f64.
-func serdeNumbers(value any) (any, error) {
+func jsonNumbers(value any) (any, error) {
 	switch value := value.(type) {
 	case json.Number:
 		literal := string(value)
@@ -96,7 +96,7 @@ func serdeNumbers(value any) (any, error) {
 		return json.Number(platform.FormatF64(float)), nil
 	case []any:
 		for index, item := range value {
-			item, err := serdeNumbers(item)
+			item, err := jsonNumbers(item)
 			if err != nil {
 				return nil, err
 			}
@@ -104,7 +104,7 @@ func serdeNumbers(value any) (any, error) {
 		}
 	case map[string]any:
 		for key, item := range value {
-			item, err := serdeNumbers(item)
+			item, err := jsonNumbers(item)
 			if err != nil {
 				return nil, err
 			}

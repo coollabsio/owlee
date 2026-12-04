@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-func TestFormatF64MatchesSerdeJSON(t *testing.T) {
+func TestFormatF64PrintsShortestRoundTrip(t *testing.T) {
 	cases := []struct {
 		value float64
 		want  string

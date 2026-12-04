@@ -1,8 +1,8 @@
-// Package serdejson parses JSON into a Value. It accepts strict UTF-8, paired
+// Package strictjson parses JSON into a Value. It accepts strict UTF-8, paired
 // surrogate escapes, and nesting below 128; it keeps three number kinds and
 // objects with sorted unique keys (the last duplicate wins); and its errors
 // read like "expected value at line 1 column 1".
-package serdejson
+package strictjson
 
 import (
 	"fmt"

@@ -75,8 +75,8 @@ func rawLineSeparators(encoded []byte) []byte {
 
 // DecodeJSON reads a JSON body into target and answers a bad body in plain
 // text: 415 without a JSON Content-Type, 413 over the route's body limit, 400
-// for text that is not JSON, 422 for JSON of the wrong shape. checkSerde words
-// the 400 and 422; see serde.go for how a Go type describes the body it
+// for text that is not JSON, 422 for JSON of the wrong shape. checkBody words
+// the 400 and 422; see body_check.go for how a Go type describes the body it
 // accepts. Keys match field names exactly; encoding/json alone would also take
 // `Name` for `name`.
 func DecodeJSON(r *http.Request, target any) error {
@@ -87,7 +87,7 @@ func DecodeJSON(r *http.Request, target any) error {
 	if err != nil {
 		return err
 	}
-	status, text, body := checkSerde(body, reflect.TypeOf(target).Elem())
+	status, text, body := checkBody(body, reflect.TypeOf(target).Elem())
 	if status != 0 {
 		return Plain(status, text)
 	}

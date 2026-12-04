@@ -207,7 +207,7 @@ func createSource(a *app.App) app.Handler {
 			return err
 		}
 		var body struct {
-			_         struct{}    `serde:"NewSource"`
+			_         struct{}    `body:"NewSource"`
 			ProjectID platform.ID `json:"project_id"`
 			Name      string      `json:"name"`
 		}
@@ -255,7 +255,7 @@ func updateSource(a *app.App) app.Handler {
 			return err
 		}
 		var body struct {
-			_    struct{} `serde:"SourcePatch"`
+			_    struct{} `body:"SourcePatch"`
 			Name *string  `json:"name"`
 			// Absent leaves the quota. null inherits the instance default.
 			DailyQuota app.Present[int64] `json:"dailyQuota,omitzero"`

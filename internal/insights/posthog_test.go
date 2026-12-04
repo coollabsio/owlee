@@ -71,7 +71,7 @@ func TestWebVitalsBecomeAPerformanceEvent(t *testing.T) {
 
 func TestACustomEventKeepsOnlyItsOwnProperties(t *testing.T) {
 	payload, _, ok := mapped(t, `{"event":"plan upgraded","properties":{"plan":"pro","seats":3,"token":"pub_x","distinct_id":"u1","$lib":"posthog-node"}}`)
-	if !ok || payload.kind != "plan_upgraded" || serdeString(payload.data) != `{"plan":"pro","seats":3}` {
+	if !ok || payload.kind != "plan_upgraded" || jsonString(payload.data) != `{"plan":"pro","seats":3}` {
 		t.Fatalf("payload = %+v", payload)
 	}
 }
@@ -83,7 +83,7 @@ func TestOtherDollarEventsAndAppOpensAreDropped(t *testing.T) {
 		}
 	}
 	payload, _, ok := mapped(t, `{"event":"Application Installed","properties":{"version":"2.1","$lib":"posthog-ios"}}`)
-	if !ok || payload.kind != "Application_Installed" || serdeString(payload.data) != `{"version":"2.1"}` {
+	if !ok || payload.kind != "Application_Installed" || jsonString(payload.data) != `{"version":"2.1"}` {
 		t.Fatalf("Application Installed = %+v", payload)
 	}
 }

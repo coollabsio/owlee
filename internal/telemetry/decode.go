@@ -101,7 +101,7 @@ func countPoints(body []byte, encoding Encoding) (uint64, error) {
 
 func decode(body []byte, encoding Encoding, message proto.Message) error {
 	if encoding == Protobuf {
-		err := prostCheck(body, message.ProtoReflect().Descriptor())
+		err := protoCheck(body, message.ProtoReflect().Descriptor())
 		if err == nil {
 			err = proto.Unmarshal(body, message)
 		}

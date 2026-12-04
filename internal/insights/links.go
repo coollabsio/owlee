@@ -33,7 +33,7 @@ type linkBody struct {
 }
 
 type createLink struct {
-	_         struct{} `serde:"Create"`
+	_         struct{} `body:"Create"`
 	ProjectID string   `json:"project_id"`
 	linkBody
 }

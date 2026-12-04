@@ -55,7 +55,7 @@ type dashboardMonitors struct {
 	Degraded     int64            `json:"degraded"`
 	Pending      int64            `json:"pending"`
 	Paused       int64            `json:"paused"`
-	UptimeToday  *serdeFloat      `json:"uptime_today"`
+	UptimeToday  *jsonFloat       `json:"uptime_today"`
 	AvgLatencyMs *int64           `json:"avg_latency_ms"`
 	Failing      []failingMonitor `json:"failing"`
 }
@@ -66,7 +66,7 @@ type failingMonitor struct {
 	URL          string                    `json:"url"`
 	State        string                    `json:"state"`
 	Since        *platform.TimestampMillis `json:"since"`
-	UptimeToday  *serdeFloat               `json:"uptime_today"`
+	UptimeToday  *jsonFloat                `json:"uptime_today"`
 	AvgLatencyMs *int64                    `json:"avg_latency_ms"`
 }
 
@@ -591,12 +591,12 @@ func trendStart(now time.Time) time.Time {
 	return now.Add(-23 * time.Hour).Truncate(time.Hour)
 }
 
-func ratio(up, down int64) *serdeFloat {
+func ratio(up, down int64) *jsonFloat {
 	total := up + down
 	if total == 0 {
 		return nil
 	}
-	value := serdeFloat(float64(up) / float64(total))
+	value := jsonFloat(float64(up) / float64(total))
 	return &value
 }
 

@@ -137,7 +137,7 @@ func (h *handlers) createApp(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	var body struct {
-		_         struct{}    `serde:"NewApp"`
+		_         struct{}    `body:"NewApp"`
 		Name      string      `json:"name"`
 		Platform  string      `json:"platform,omitempty"`
 		ProjectID platform.ID `json:"project_id"`
@@ -191,7 +191,7 @@ func (h *handlers) setAppQuota(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	var body struct {
-		_          struct{} `serde:"QuotaBody"`
+		_          struct{} `body:"QuotaBody"`
 		DailyQuota *int64   `json:"daily_quota"`
 	}
 	if err := app.DecodeJSON(r, &body); err != nil {
@@ -223,7 +223,7 @@ func (h *handlers) setAppProtection(w http.ResponseWriter, r *http.Request) erro
 		return err
 	}
 	var body struct {
-		_               struct{} `serde:"ProtectionBody"`
+		_               struct{} `body:"ProtectionBody"`
 		AllowedDomains  []string `json:"allowedDomains"`
 		InboundFilters  []string `json:"inboundFilters"`
 		SpikeProtection bool     `json:"spikeProtection"`
@@ -300,7 +300,7 @@ func (h *handlers) updateApp(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	var body struct {
-		_        struct{} `serde:"AppUpdate"`
+		_        struct{} `body:"AppUpdate"`
 		Name     string   `json:"name"`
 		Platform *string  `json:"platform"`
 	}
@@ -684,7 +684,7 @@ func (h *handlers) bulkUpdate(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	var body struct {
-		_      struct{} `serde:"BulkBody"`
+		_      struct{} `body:"BulkBody"`
 		IDs    []string `json:"ids"`
 		Status string   `json:"status"`
 	}
@@ -716,7 +716,7 @@ func (h *handlers) bulkDelete(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	var body struct {
-		_   struct{} `serde:"BulkDeleteBody"`
+		_   struct{} `body:"BulkDeleteBody"`
 		IDs []string `json:"ids"`
 	}
 	if err := app.DecodeJSON(r, &body); err != nil {
@@ -771,7 +771,7 @@ func (h *handlers) updateIssue(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	var body struct {
-		_      struct{} `serde:"StatusBody"`
+		_      struct{} `body:"StatusBody"`
 		Status string   `json:"status"`
 	}
 	if err := app.DecodeJSON(r, &body); err != nil {

@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/coollabsio/owlee/internal/serdejson"
+	"github.com/coollabsio/owlee/internal/strictjson"
 )
 
 // Kinds of insight_event_data.data_type.
@@ -78,9 +78,9 @@ var errPayload = errors.New("event JSON is invalid")
 
 var payloadFields = []string{"site", "type", "url", "referrer", "title", "hostname", "screen", "language", "vitals", "data"}
 
-// payloadShape is EventPayload for serdejson.CheckStruct. The values of
+// payloadShape is EventPayload for strictjson.CheckStruct. The values of
 // unknown keys are skipped without checking their UTF-8, escapes or depth.
-var payloadShape = serdejson.Fields{
+var payloadShape = strictjson.Fields{
 	"site": nil, "type": nil, "url": nil, "referrer": nil, "title": nil, "hostname": nil, "screen": nil,
 	"language": nil, "data": nil,
 	"vitals": {"lcp": nil, "inp": nil, "cls": nil, "fcp": nil, "ttfb": nil},
@@ -90,7 +90,7 @@ var payloadShape = serdejson.Fields{
 // exactly, `site` and `type` are required strings, the rest may be missing or
 // null, a known key given twice is an error, and unknown keys are ignored.
 func parsePayload(body []byte) (eventPayload, error) {
-	if serdejson.CheckStruct(body, payloadShape) != nil {
+	if strictjson.CheckStruct(body, payloadShape) != nil {
 		return eventPayload{}, errPayload
 	}
 	fields, err := objectFields(body, payloadFields)
@@ -143,7 +143,7 @@ func parseVitals(raw json.RawMessage) (vitals, error) {
 		if literal == "" || !(literal[0] == '-' || literal[0] >= '0' && literal[0] <= '9') {
 			return vitals{}, errPayload
 		}
-		_, parsed, err := serdeNumber(literal)
+		_, parsed, err := jsonNumber(literal)
 		if err != nil {
 			return vitals{}, errPayload
 		}
@@ -251,12 +251,12 @@ func walk(object map[string]any, prefix string, out *[]dataValue) {
 		case bool:
 			item.stringValue, item.dataType = strconv.FormatBool(value), typeBoolean
 		case json.Number:
-			text, number, _ := serdeNumber(string(value))
+			text, number, _ := jsonNumber(string(value))
 			item.stringValue, item.numberValue, item.dataType = text, &number, typeNumber
 		case string:
 			item.stringValue, item.dataType = value, typeString
 		case []any:
-			text := serdeString(value)
+			text := jsonString(value)
 			if len(text) > maxDataLen {
 				continue
 			}

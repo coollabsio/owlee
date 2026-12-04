@@ -305,7 +305,7 @@ func (h handlers) listIncidents(w http.ResponseWriter, r *http.Request) error {
 		app.FuncField("status", func(value string) error {
 			status, ok := ParseIncidentStatus(value)
 			if !ok {
-				return app.UnknownVariant(value, IncidentStatus("").SerdeVariants()...)
+				return app.UnknownVariant(value, IncidentStatus("").BodyVariants()...)
 			}
 			filter.Status = status
 			return nil
@@ -313,7 +313,7 @@ func (h handlers) listIncidents(w http.ResponseWriter, r *http.Request) error {
 		app.FuncField("impact", func(value string) error {
 			impact, ok := ParseIncidentImpact(value)
 			if !ok {
-				return app.UnknownVariant(value, IncidentImpact("").SerdeVariants()...)
+				return app.UnknownVariant(value, IncidentImpact("").BodyVariants()...)
 			}
 			filter.Impact = impact
 			return nil
@@ -445,7 +445,7 @@ func (h handlers) addUpdate(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	var body struct {
-		_       struct{}       `serde:"UpdateBody"`
+		_       struct{}       `body:"UpdateBody"`
 		Status  IncidentStatus `json:"status"`
 		Message string         `json:"message"`
 	}
@@ -509,7 +509,7 @@ func (h handlers) editIncident(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	var body struct {
-		_      struct{}       `serde:"IncidentEditBody"`
+		_      struct{}       `body:"IncidentEditBody"`
 		Title  string         `json:"title"`
 		Impact IncidentImpact `json:"impact"`
 	}
@@ -554,7 +554,7 @@ func (h handlers) editUpdate(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	var body struct {
-		_       struct{} `serde:"UpdateEditBody"`
+		_       struct{} `body:"UpdateEditBody"`
 		Message string   `json:"message"`
 	}
 	if err := app.DecodeJSON(r, &body); err != nil {

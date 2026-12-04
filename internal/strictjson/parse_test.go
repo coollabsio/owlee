@@ -1,4 +1,4 @@
-package serdejson
+package strictjson
 
 import (
 	"math"

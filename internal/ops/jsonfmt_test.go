@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-func TestFloatsPrintAsSerdeJSON(t *testing.T) {
+func TestFloatsKeepAFractionOrExponent(t *testing.T) {
 	for value, want := range map[float64]string{
 		0:                    "0.0",
 		1:                    "1.0",

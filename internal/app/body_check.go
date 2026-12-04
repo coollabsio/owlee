@@ -16,7 +16,7 @@ import (
 
 // This file checks a request body against a Go type before encoding/json
 // decodes it, because encoding/json words its errors differently and stops at
-// other places. checkSerde finds the first error in document order and words
+// other places. checkBody finds the first error in document order and words
 // it with the path of the value and its line and column. Numbers with a
 // fraction or an exponent are correctly rounded. It only checks; the value is
 // decoded afterwards by encoding/json.
@@ -28,13 +28,13 @@ import (
 //   - An embedded struct without a json name is flattened: its fields sit
 //     beside the fields of the outer struct.
 //   - A struct is named after its Go type with the first letter in upper case,
-//     or by the serde tag of a blank field: `_ struct{} serde:"ProjectBody"`.
+//     or by the body tag of a blank field: `_ struct{} body:"ProjectBody"`.
 //   - int is i64 and uint is u64; the other integer types keep their size. A
-//     serde tag on a field names another integer type: `serde:"u32"`.
+//     body tag on a field names another integer type: `body:"u32"`.
 //   - any and json.RawMessage take any JSON value.
 //   - Present[T] may be absent, and tells absent apart from null.
-//   - A type with SerdeVariants is an enum of unit variants.
-//   - A type with SerdeTag is an internally tagged enum.
+//   - A type with BodyVariants is an enum of unit variants.
+//   - A type with BodyTag is an internally tagged enum.
 //   - Any other type with UnmarshalJSON or UnmarshalText reads a string and
 //     then parses it; the parse error is the message.
 
@@ -54,13 +54,13 @@ func (p *Present[T]) UnmarshalJSON(data []byte) error {
 	return json.Unmarshal(data, p.Value)
 }
 
-// serdeAs makes Present read as *T.
-func (Present[T]) serdeAs() reflect.Type { return reflect.TypeFor[*T]() }
+// bodyAs makes Present read as *T.
+func (Present[T]) bodyAs() reflect.Type { return reflect.TypeFor[*T]() }
 
-// SerdeEnum is an enum of unit variants, read from a string. The walk
+// BodyEnum is an enum of unit variants, read from a string. The walk
 // checks the variant; UnmarshalJSON then only maps it.
-type SerdeEnum interface {
-	SerdeVariants() []string
+type BodyEnum interface {
+	BodyVariants() []string
 }
 
 // TaggedVariant is one variant of an internally tagged enum. Fields is a
@@ -70,14 +70,14 @@ type TaggedVariant struct {
 	Fields any
 }
 
-// SerdeTagged is an internally tagged enum: an object whose tag key names the
+// BodyTagged is an internally tagged enum: an object whose tag key names the
 // variant, with the variant's fields beside it.
-type SerdeTagged interface {
-	SerdeTag() (tag string, variants []TaggedVariant)
+type BodyTagged interface {
+	BodyTag() (tag string, variants []TaggedVariant)
 }
 
-// serdeError is an error in a body and the path of the value it belongs to.
-type serdeError struct {
+// bodyError is an error in a body and the path of the value it belongs to.
+type bodyError struct {
 	message string
 	// syntax marks a syntax error or an early end of input, answered with
 	// 400. Data errors are 422.
@@ -85,13 +85,13 @@ type serdeError struct {
 	// offset is the byte index the error reports the position of, or -1
 	// until the nearest enclosing array or object fills it in.
 	offset  int
-	chain   *serdeChain
+	chain   *bodyChain
 	tracked bool
 }
 
-// serdeChain is the path to a value, innermost segment first.
-type serdeChain struct {
-	parent *serdeChain
+// bodyChain is the path to a value, innermost segment first.
+type bodyChain struct {
+	parent *bodyChain
 	// kind is 's' for a sequence index, 'k' for a map key, '?' for a key that
 	// did not parse.
 	kind  byte
@@ -99,22 +99,22 @@ type serdeChain struct {
 	index int
 }
 
-func (c *serdeChain) seq(index int) *serdeChain {
-	return &serdeChain{parent: c, kind: 's', index: index}
+func (c *bodyChain) seq(index int) *bodyChain {
+	return &bodyChain{parent: c, kind: 's', index: index}
 }
 
-func (c *serdeChain) field(key string) *serdeChain {
-	return &serdeChain{parent: c, kind: 'k', key: key}
+func (c *bodyChain) field(key string) *bodyChain {
+	return &bodyChain{parent: c, kind: 'k', key: key}
 }
 
-func (c *serdeChain) unknown() *serdeChain {
-	return &serdeChain{parent: c, kind: '?'}
+func (c *bodyChain) unknown() *bodyChain {
+	return &bodyChain{parent: c, kind: '?'}
 }
 
 // String prints the path as `a.b[0].c`, with `?` for a key that did not
 // parse, or "" when it has only such segments.
-func (c *serdeChain) String() string {
-	var segments []*serdeChain
+func (c *bodyChain) String() string {
+	var segments []*bodyChain
 	known := false
 	for link := c; link != nil; link = link.parent {
 		segments = append(segments, link)
@@ -142,16 +142,16 @@ func (c *serdeChain) String() string {
 }
 
 // track records the path of the innermost value the error passes through.
-func (e *serdeError) track(chain *serdeChain) *serdeError {
+func (e *bodyError) track(chain *bodyChain) *bodyError {
 	if e != nil && !e.tracked {
 		e.chain, e.tracked = chain, true
 	}
 	return e
 }
 
-// text prints the error after the prefix checkSerde adds: the path, the
+// text prints the error after the prefix checkBody adds: the path, the
 // message, and the position.
-func (e *serdeError) text(data []byte) string {
+func (e *bodyError) text(data []byte) string {
 	text := e.message
 	if path := e.chain.String(); path != "" {
 		text = path + ": " + text
@@ -188,16 +188,16 @@ const (
 	codeRecursion        = "recursion limit exceeded"
 )
 
-func dataError(message string) *serdeError {
-	return &serdeError{message: message, offset: -1}
+func dataError(message string) *bodyError {
+	return &bodyError{message: message, offset: -1}
 }
 
-// checkSerde reads body into t and returns the status and the text of the
+// checkBody reads body into t and returns the status and the text of the
 // first error, or 0 when t accepts the body. An accepted body comes back in
 // the spelling encoding/json reads: the reader also takes a struct as an array of its fields and a unit variant as
 // {"variant": null}.
-func checkSerde(body []byte, t reflect.Type) (int, string, []byte) {
-	r := &serdeReader{data: body, depth: 128}
+func checkBody(body []byte, t reflect.Type) (int, string, []byte) {
+	r := &bodyReader{data: body, depth: 128}
 	err := r.value(t, nil)
 	if err == nil {
 		if _, ok := r.whitespace(); ok {
@@ -213,17 +213,17 @@ func checkSerde(body []byte, t reflect.Type) (int, string, []byte) {
 	return 422, "Failed to deserialize the JSON body into the target type: " + err.text(body), nil
 }
 
-// serdeEdit replaces data[start:end] with text.
-type serdeEdit struct {
+// bodyEdit replaces data[start:end] with text.
+type bodyEdit struct {
 	start, end int
 	text       string
 }
 
-func (r *serdeReader) rewritten() []byte {
+func (r *bodyReader) rewritten() []byte {
 	if len(r.edits) == 0 {
 		return r.data
 	}
-	slices.SortStableFunc(r.edits, func(a, b serdeEdit) int { return cmp.Compare(a.start, b.start) })
+	slices.SortStableFunc(r.edits, func(a, b bodyEdit) int { return cmp.Compare(a.start, b.start) })
 	var out []byte
 	at := 0
 	for _, edit := range r.edits {
@@ -233,46 +233,46 @@ func (r *serdeReader) rewritten() []byte {
 	return append(out, r.data[at:]...)
 }
 
-// serdeReader reads JSON from a byte slice.
-type serdeReader struct {
+// bodyReader reads JSON from a byte slice.
+type bodyReader struct {
 	data  []byte
 	index int
 	// depth is the nesting left: 128 levels of arrays and objects, less one.
 	depth int
-	edits []serdeEdit
+	edits []bodyEdit
 }
 
 // errorAt is a syntax error at the position of the last byte read.
-func (r *serdeReader) errorAt(code string) *serdeError {
-	return &serdeError{message: code, syntax: true, offset: r.index}
+func (r *bodyReader) errorAt(code string) *bodyError {
+	return &bodyError{message: code, syntax: true, offset: r.index}
 }
 
 // peekError is a syntax error at the position of the next byte.
-func (r *serdeReader) peekError(code string) *serdeError {
-	return &serdeError{message: code, syntax: true, offset: min(len(r.data), r.index+1)}
+func (r *bodyReader) peekError(code string) *bodyError {
+	return &bodyError{message: code, syntax: true, offset: min(len(r.data), r.index+1)}
 }
 
 // fix gives an error without a position the position of the last byte read.
-func (r *serdeReader) fix(err *serdeError) *serdeError {
+func (r *bodyReader) fix(err *bodyError) *bodyError {
 	if err != nil && err.offset < 0 {
 		err.offset = r.index
 	}
 	return err
 }
 
-func (r *serdeReader) peek() (byte, bool) {
+func (r *bodyReader) peek() (byte, bool) {
 	if r.index < len(r.data) {
 		return r.data[r.index], true
 	}
 	return 0, false
 }
 
-func (r *serdeReader) peekOrNull() byte {
+func (r *bodyReader) peekOrNull() byte {
 	b, _ := r.peek()
 	return b
 }
 
-func (r *serdeReader) whitespace() (byte, bool) {
+func (r *bodyReader) whitespace() (byte, bool) {
 	for r.index < len(r.data) {
 		switch b := r.data[r.index]; b {
 		case ' ', '\n', '\t', '\r':
@@ -284,7 +284,7 @@ func (r *serdeReader) whitespace() (byte, bool) {
 	return 0, false
 }
 
-func (r *serdeReader) ident(rest string) *serdeError {
+func (r *bodyReader) ident(rest string) *bodyError {
 	for i := 0; i < len(rest); i++ {
 		if r.index >= len(r.data) {
 			return r.errorAt(codeEOFValue)
@@ -298,7 +298,7 @@ func (r *serdeReader) ident(rest string) *serdeError {
 }
 
 // enter and leave count the nesting depth around an array or object.
-func (r *serdeReader) enter() *serdeError {
+func (r *bodyReader) enter() *bodyError {
 	r.depth--
 	if r.depth == 0 {
 		return r.peekError(codeRecursion)
@@ -307,10 +307,10 @@ func (r *serdeReader) enter() *serdeError {
 	return nil
 }
 
-func (r *serdeReader) leave() { r.depth++ }
+func (r *bodyReader) leave() { r.depth++ }
 
-// serdeNumber is a parsed JSON number.
-type serdeNumber struct {
+// bodyNumber is a parsed JSON number.
+type bodyNumber struct {
 	kind byte // 'u' for u64, 'i' for i64, 'f' for f64
 	u    uint64
 	i    int64
@@ -318,19 +318,19 @@ type serdeNumber struct {
 }
 
 // unexpected names the number as an error text shows it, as in integer `5`.
-func (n serdeNumber) unexpected() string {
+func (n bodyNumber) unexpected() string {
 	switch n.kind {
 	case 'u':
 		return "integer `" + strconv.FormatUint(n.u, 10) + "`"
 	case 'i':
 		return "integer `" + strconv.FormatInt(n.i, 10) + "`"
 	}
-	return "floating point `" + formatSerdeFloat(n.f) + "`"
+	return "floating point `" + formatBodyFloat(n.f) + "`"
 }
 
-// formatSerdeFloat prints f with the shortest digits that read back as f, in
+// formatBodyFloat prints f with the shortest digits that read back as f, in
 // plain notation for decimal exponents -5 to 15, else as 1.5e+20.
-func formatSerdeFloat(f float64) string {
+func formatBodyFloat(f float64) string {
 	scientific := strconv.FormatFloat(f, 'e', -1, 64)
 	mantissa, exponentText, _ := strings.Cut(scientific, "e")
 	exponent, _ := strconv.Atoi(exponentText)
@@ -350,20 +350,20 @@ func formatSerdeFloat(f float64) string {
 
 // parseInteger reads a number after any minus sign. Digits that fit a uint64
 // stay an integer; parseFloat reads the rest.
-func (r *serdeReader) parseInteger(positive bool) (serdeNumber, *serdeError) {
+func (r *bodyReader) parseInteger(positive bool) (bodyNumber, *bodyError) {
 	start := r.index
 	if !positive {
 		start--
 	}
 	if r.index >= len(r.data) {
-		return serdeNumber{}, r.errorAt(codeEOFValue)
+		return bodyNumber{}, r.errorAt(codeEOFValue)
 	}
 	c := r.data[r.index]
 	r.index++
 	switch {
 	case c == '0':
 		if isDigit(r.peekOrNull()) {
-			return serdeNumber{}, r.peekError(codeInvalidNumber)
+			return bodyNumber{}, r.peekError(codeInvalidNumber)
 		}
 		return r.parseNumber(positive, 0, start)
 	case c >= '1' && c <= '9':
@@ -381,28 +381,28 @@ func (r *serdeReader) parseInteger(positive bool) (serdeNumber, *serdeError) {
 			significand = significand*10 + digit
 		}
 	}
-	return serdeNumber{}, r.errorAt(codeInvalidNumber)
+	return bodyNumber{}, r.errorAt(codeInvalidNumber)
 }
 
-func (r *serdeReader) parseNumber(positive bool, significand uint64, start int) (serdeNumber, *serdeError) {
+func (r *bodyReader) parseNumber(positive bool, significand uint64, start int) (bodyNumber, *bodyError) {
 	switch r.peekOrNull() {
 	case '.', 'e', 'E':
 		return r.parseFloat(start)
 	}
 	if positive {
-		return serdeNumber{kind: 'u', u: significand}, nil
+		return bodyNumber{kind: 'u', u: significand}, nil
 	}
 	negative := -int64(significand)
 	if negative >= 0 {
-		return serdeNumber{kind: 'f', f: -float64(significand)}, nil
+		return bodyNumber{kind: 'f', f: -float64(significand)}, nil
 	}
-	return serdeNumber{kind: 'i', i: negative}, nil
+	return bodyNumber{kind: 'i', i: negative}, nil
 }
 
 // parseFloat reads the rest of a number with a fraction, an exponent, or
 // more digits than a u64 holds, from the integer digits on. The value is
 // correctly rounded.
-func (r *serdeReader) parseFloat(start int) (serdeNumber, *serdeError) {
+func (r *bodyReader) parseFloat(start int) (bodyNumber, *bodyError) {
 	for isDigit(r.peekOrNull()) {
 		r.index++
 	}
@@ -415,9 +415,9 @@ func (r *serdeReader) parseFloat(start int) (serdeNumber, *serdeError) {
 		}
 		if digits == 0 {
 			if _, ok := r.peek(); ok {
-				return serdeNumber{}, r.peekError(codeInvalidNumber)
+				return bodyNumber{}, r.peekError(codeInvalidNumber)
 			}
-			return serdeNumber{}, r.peekError(codeEOFValue)
+			return bodyNumber{}, r.peekError(codeEOFValue)
 		}
 	}
 	if c := r.peekOrNull(); c == 'e' || c == 'E' {
@@ -432,11 +432,11 @@ func (r *serdeReader) parseFloat(start int) (serdeNumber, *serdeError) {
 			positiveExponent = false
 		}
 		if r.index >= len(r.data) {
-			return serdeNumber{}, r.errorAt(codeEOFValue)
+			return bodyNumber{}, r.errorAt(codeEOFValue)
 		}
 		r.index++
 		if !isDigit(r.data[r.index-1]) {
-			return serdeNumber{}, r.errorAt(codeInvalidNumber)
+			return bodyNumber{}, r.errorAt(codeInvalidNumber)
 		}
 		exponent := int32(r.data[r.index-1] - '0')
 		for isDigit(r.peekOrNull()) {
@@ -447,24 +447,24 @@ func (r *serdeReader) parseFloat(start int) (serdeNumber, *serdeError) {
 				// nonzero significand with a positive exponent, else 0.
 				zero := strings.Trim(mantissa, "-0.") == ""
 				if !zero && positiveExponent {
-					return serdeNumber{}, r.errorAt(codeOutOfRange)
+					return bodyNumber{}, r.errorAt(codeOutOfRange)
 				}
 				for isDigit(r.peekOrNull()) {
 					r.index++
 				}
 				if r.data[start] == '-' {
-					return serdeNumber{kind: 'f', f: math.Copysign(0, -1)}, nil
+					return bodyNumber{kind: 'f', f: math.Copysign(0, -1)}, nil
 				}
-				return serdeNumber{kind: 'f'}, nil
+				return bodyNumber{kind: 'f'}, nil
 			}
 			exponent = exponent*10 + digit
 		}
 	}
 	value, _ := strconv.ParseFloat(string(r.data[start:r.index]), 64)
 	if math.IsInf(value, 0) {
-		return serdeNumber{}, r.errorAt(codeOutOfRange)
+		return bodyNumber{}, r.errorAt(codeOutOfRange)
 	}
-	return serdeNumber{kind: 'f', f: value}, nil
+	return bodyNumber{kind: 'f', f: value}, nil
 }
 
 func isDigit(c byte) bool { return c >= '0' && c <= '9' }
@@ -475,7 +475,7 @@ func isHex(c byte) bool {
 
 // parseString reads a string after the opening quote: escapes are
 // checked, surrogates must pair, and the text must be UTF-8.
-func (r *serdeReader) parseString() (string, *serdeError) {
+func (r *bodyReader) parseString() (string, *bodyError) {
 	var out []byte
 	start := r.index
 	for {
@@ -499,13 +499,13 @@ func (r *serdeReader) parseString() (string, *serdeError) {
 					valid += size
 				}
 				lineStart := strings.LastIndexByte(string(r.data[:r.index]), '\n') + 1
-				return "", &serdeError{message: codeCodePoint, syntax: true, offset: max(lineStart, r.index-(len(out)-valid))}
+				return "", &bodyError{message: codeCodePoint, syntax: true, offset: max(lineStart, r.index-(len(out)-valid))}
 			}
 			return string(out), nil
 		case '\\':
 			out = append(out, r.data[start:r.index]...)
 			r.index++
-			var err *serdeError
+			var err *bodyError
 			if out, err = r.escape(out); err != nil {
 				return "", err
 			}
@@ -517,7 +517,7 @@ func (r *serdeReader) parseString() (string, *serdeError) {
 	}
 }
 
-func (r *serdeReader) escape(out []byte) ([]byte, *serdeError) {
+func (r *bodyReader) escape(out []byte) ([]byte, *bodyError) {
 	if r.index >= len(r.data) {
 		return nil, r.errorAt(codeEOFString)
 	}
@@ -569,7 +569,7 @@ func (r *serdeReader) escape(out []byte) ([]byte, *serdeError) {
 	return utf8.AppendRune(out, rune((n-0xD800)<<10|(n2-0xDC00)+0x10000)), nil
 }
 
-func (r *serdeReader) hexEscape() (uint32, *serdeError) {
+func (r *bodyReader) hexEscape() (uint32, *bodyError) {
 	if len(r.data)-r.index < 4 {
 		r.index = len(r.data)
 		return 0, r.errorAt(codeEOFString)
@@ -589,7 +589,7 @@ func (r *serdeReader) hexEscape() (uint32, *serdeError) {
 
 // ignoreString skips a string: escapes are checked, but neither
 // surrogates nor UTF-8.
-func (r *serdeReader) ignoreString() *serdeError {
+func (r *bodyReader) ignoreString() *bodyError {
 	for {
 		for r.index < len(r.data) && r.data[r.index] != '"' && r.data[r.index] != '\\' && r.data[r.index] >= 0x20 {
 			r.index++
@@ -623,7 +623,7 @@ func (r *serdeReader) ignoreString() *serdeError {
 }
 
 // ignoreValue skips the value of a key the struct does not have. It has no depth limit and no number range.
-func (r *serdeReader) ignoreValue() *serdeError {
+func (r *bodyReader) ignoreValue() *bodyError {
 	var frames []byte
 	for {
 		b, ok := r.whitespace()
@@ -730,7 +730,7 @@ func (r *serdeReader) ignoreValue() *serdeError {
 }
 
 // ignoreNumber skips a number, after any minus sign.
-func (r *serdeReader) ignoreNumber() *serdeError {
+func (r *bodyReader) ignoreNumber() *bodyError {
 	switch c := r.nextOrNull(); {
 	case c == '0':
 		if isDigit(r.peekOrNull()) {
@@ -770,7 +770,7 @@ func (r *serdeReader) ignoreNumber() *serdeError {
 }
 
 // nextOrNull reads a byte, or returns 0 without moving at the end.
-func (r *serdeReader) nextOrNull() byte {
+func (r *bodyReader) nextOrNull() byte {
 	if r.index >= len(r.data) {
 		return 0
 	}
@@ -780,7 +780,7 @@ func (r *serdeReader) nextOrNull() byte {
 
 // invalidType is the error for a value of the wrong type. It reads the value
 // that is there to name it.
-func (r *serdeReader) invalidType(expected string) *serdeError {
+func (r *bodyReader) invalidType(expected string) *bodyError {
 	var unexpected string
 	switch b := r.peekOrNull(); {
 	case b == 'n':
@@ -859,11 +859,11 @@ func debugQuote(s string) string {
 }
 
 // value reads the value at chain as t.
-func (r *serdeReader) value(t reflect.Type, chain *serdeChain) *serdeError {
-	return r.value1(serdeShapeOf(t), chain).track(chain)
+func (r *bodyReader) value(t reflect.Type, chain *bodyChain) *bodyError {
+	return r.value1(bodyShapeOf(t), chain).track(chain)
 }
 
-func (r *serdeReader) value1(shape *serdeShape, chain *serdeChain) *serdeError {
+func (r *bodyReader) value1(shape *bodyShape, chain *bodyChain) *bodyError {
 	switch shape.kind {
 	case shapeOption:
 		if b, ok := r.whitespace(); ok && b == 'n' {
@@ -935,7 +935,7 @@ func (r *serdeReader) value1(shape *serdeShape, chain *serdeChain) *serdeError {
 		if b != '[' {
 			return r.invalidType(shape.expected)
 		}
-		return r.sequence(chain, func(more func() (bool, *serdeError)) *serdeError {
+		return r.sequence(chain, func(more func() (bool, *bodyError)) *bodyError {
 			for i := 0; ; i++ {
 				ok, err := more()
 				if err != nil || !ok {
@@ -954,7 +954,7 @@ func (r *serdeReader) value1(shape *serdeShape, chain *serdeChain) *serdeError {
 		if b != '{' {
 			return r.invalidType(shape.expected)
 		}
-		return r.object(chain, func(key string) *serdeError {
+		return r.object(chain, func(key string) *bodyError {
 			if err := r.colon(); err != nil {
 				return err.track(chain)
 			}
@@ -968,12 +968,12 @@ func (r *serdeReader) value1(shape *serdeShape, chain *serdeChain) *serdeError {
 
 // sequence reads an array from the opening bracket. visit reads the
 // elements, and more reports whether a next element follows.
-func (r *serdeReader) sequence(chain *serdeChain, visit func(more func() (bool, *serdeError)) *serdeError) *serdeError {
+func (r *bodyReader) sequence(chain *bodyChain, visit func(more func() (bool, *bodyError)) *bodyError) *bodyError {
 	if err := r.enter(); err != nil {
 		return err
 	}
 	first := true
-	more := func() (bool, *serdeError) {
+	more := func() (bool, *bodyError) {
 		b, ok := r.whitespace()
 		switch {
 		case !ok:
@@ -1005,7 +1005,7 @@ func (r *serdeReader) sequence(chain *serdeChain, visit func(more func() (bool, 
 	return endErr
 }
 
-func (r *serdeReader) endSeq() *serdeError {
+func (r *bodyReader) endSeq() *bodyError {
 	b, ok := r.whitespace()
 	switch {
 	case !ok:
@@ -1025,7 +1025,7 @@ func (r *serdeReader) endSeq() *serdeError {
 // object reads an object from the opening brace. entry reads the value after
 // the colon. after runs once the keys are read, before the closing brace is
 // checked.
-func (r *serdeReader) object(chain *serdeChain, entry func(key string) *serdeError, after func() *serdeError) *serdeError {
+func (r *bodyReader) object(chain *bodyChain, entry func(key string) *bodyError, after func() *bodyError) *bodyError {
 	if err := r.enter(); err != nil {
 		return err
 	}
@@ -1041,7 +1041,7 @@ func (r *serdeReader) object(chain *serdeChain, entry func(key string) *serdeErr
 	return endErr
 }
 
-func (r *serdeReader) entries(chain *serdeChain, entry func(key string) *serdeError) *serdeError {
+func (r *bodyReader) entries(chain *bodyChain, entry func(key string) *bodyError) *bodyError {
 	for first := true; ; first = false {
 		b, ok := r.whitespace()
 		switch {
@@ -1079,7 +1079,7 @@ func (r *serdeReader) entries(chain *serdeChain, entry func(key string) *serdeEr
 }
 
 // colon reads the colon before a value.
-func (r *serdeReader) colon() *serdeError {
+func (r *bodyReader) colon() *bodyError {
 	b, ok := r.whitespace()
 	switch {
 	case !ok:
@@ -1091,7 +1091,7 @@ func (r *serdeReader) colon() *serdeError {
 	return nil
 }
 
-func (r *serdeReader) endMap() *serdeError {
+func (r *bodyReader) endMap() *bodyError {
 	b, ok := r.whitespace()
 	switch {
 	case !ok:
@@ -1107,14 +1107,14 @@ func (r *serdeReader) endMap() *serdeError {
 
 // structValue reads a struct from an object or from an array of its fields.
 // A struct with a flattened field reads only from an object.
-func (r *serdeReader) structValue(shape *serdeShape, chain *serdeChain) *serdeError {
+func (r *bodyReader) structValue(shape *bodyShape, chain *bodyChain) *bodyError {
 	b, ok := r.whitespace()
 	switch {
 	case !ok:
 		return r.peekError(codeEOFValue)
 	case b == '[' && !shape.flattens:
 		open, edits := r.index, len(r.edits)
-		err := r.sequence(chain, func(more func() (bool, *serdeError)) *serdeError {
+		err := r.sequence(chain, func(more func() (bool, *bodyError)) *bodyError {
 			for i, field := range shape.fields {
 				ok, err := more()
 				if err != nil {
@@ -1127,7 +1127,7 @@ func (r *serdeReader) structValue(shape *serdeShape, chain *serdeChain) *serdeEr
 					return dataError(shape.invalidLength(i))
 				}
 				key, _ := json.Marshal(field.key)
-				r.edits = append(r.edits, serdeEdit{r.index, r.index, string(key) + ":"})
+				r.edits = append(r.edits, bodyEdit{r.index, r.index, string(key) + ":"})
 				if err := r.value1(field.shape, chain.seq(i)).track(chain.seq(i)); err != nil {
 					return err
 				}
@@ -1135,14 +1135,14 @@ func (r *serdeReader) structValue(shape *serdeShape, chain *serdeChain) *serdeEr
 			return nil
 		})
 		if err == nil {
-			r.edits = slices.Insert(r.edits, edits, serdeEdit{open, open + 1, "{"})
-			r.edits = append(r.edits, serdeEdit{r.index - 1, r.index, "}"})
+			r.edits = slices.Insert(r.edits, edits, bodyEdit{open, open + 1, "{"})
+			r.edits = append(r.edits, bodyEdit{r.index - 1, r.index, "}"})
 		}
 		return err
 	case b == '{':
 		seen := make([]bool, len(shape.fields))
 		var collected []contentEntry
-		entry := func(key string) *serdeError {
+		entry := func(key string) *bodyError {
 			at := chain.field(key)
 			i := shape.field(key)
 			switch {
@@ -1168,7 +1168,7 @@ func (r *serdeReader) structValue(shape *serdeShape, chain *serdeChain) *serdeEr
 			}
 			return r.ignoreValue().track(at)
 		}
-		return r.object(chain, entry, func() *serdeError {
+		return r.object(chain, entry, func() *bodyError {
 			for i, field := range shape.fields {
 				if field.flatten {
 					if message := checkFlattened(field.shape, collected); message != "" {
@@ -1186,7 +1186,7 @@ func (r *serdeReader) structValue(shape *serdeShape, chain *serdeChain) *serdeEr
 
 // enum reads an enum of unit variants, from a string or from
 // {"variant": null}.
-func (r *serdeReader) enum(shape *serdeShape, chain *serdeChain) *serdeError {
+func (r *bodyReader) enum(shape *bodyShape, chain *bodyChain) *bodyError {
 	b, ok := r.whitespace()
 	switch {
 	case !ok:
@@ -1250,23 +1250,23 @@ func (r *serdeReader) enum(shape *serdeShape, chain *serdeChain) *serdeError {
 	}
 	r.index++
 	quoted, _ := json.Marshal(variant)
-	r.edits = append(r.edits, serdeEdit{open, r.index, string(quoted)})
+	r.edits = append(r.edits, bodyEdit{open, r.index, string(quoted)})
 	return nil
 }
 
 // tagged reads an internally tagged enum. It buffers the object, with the tag
 // read as a variant name, and then reads the variant's fields from the
 // buffer.
-func (r *serdeReader) tagged(shape *serdeShape, chain *serdeChain) *serdeError {
+func (r *bodyReader) tagged(shape *bodyShape, chain *bodyChain) *bodyError {
 	b, ok := r.whitespace()
 	if !ok {
 		return r.peekError(codeEOFValue)
 	}
-	var variant *serdeShape
+	var variant *bodyShape
 	var rest contentValue
 	switch b {
 	case '[':
-		err := r.sequence(chain, func(more func() (bool, *serdeError)) *serdeError {
+		err := r.sequence(chain, func(more func() (bool, *bodyError)) *bodyError {
 			ok, err := more()
 			if err != nil {
 				return err
@@ -1296,7 +1296,7 @@ func (r *serdeReader) tagged(shape *serdeShape, chain *serdeChain) *serdeError {
 		}
 	case '{':
 		rest = contentValue{kind: 'o'}
-		err := r.object(chain, func(key string) *serdeError {
+		err := r.object(chain, func(key string) *bodyError {
 			at := chain.field(key)
 			if key == shape.tag {
 				if variant != nil {
@@ -1305,7 +1305,7 @@ func (r *serdeReader) tagged(shape *serdeShape, chain *serdeChain) *serdeError {
 				if err := r.colon(); err != nil {
 					return err.track(chain)
 				}
-				var err *serdeError
+				var err *bodyError
 				variant, err = r.variantName(shape, at)
 				return err.track(at)
 			}
@@ -1315,7 +1315,7 @@ func (r *serdeReader) tagged(shape *serdeShape, chain *serdeChain) *serdeError {
 			value, err := r.content(at)
 			rest.entries = append(rest.entries, contentEntry{key: key, value: value})
 			return err.track(at)
-		}, func() *serdeError {
+		}, func() *bodyError {
 			if variant == nil {
 				return dataError("missing field `" + shape.tag + "`")
 			}
@@ -1338,7 +1338,7 @@ func (r *serdeReader) tagged(shape *serdeShape, chain *serdeChain) *serdeError {
 }
 
 // variantName reads the tag of an internally tagged enum.
-func (r *serdeReader) variantName(shape *serdeShape, chain *serdeChain) (*serdeShape, *serdeError) {
+func (r *bodyReader) variantName(shape *bodyShape, chain *bodyChain) (*bodyShape, *bodyError) {
 	b, ok := r.whitespace()
 	if !ok {
 		return nil, r.peekError(codeEOFValue)
@@ -1363,7 +1363,7 @@ func (r *serdeReader) variantName(shape *serdeShape, chain *serdeChain) (*serdeS
 type contentValue struct {
 	kind    byte // 'n' null, 'b' bool, '#' number, 's' string, 'a' array, 'o' object
 	boolean bool
-	number  serdeNumber
+	number  bodyNumber
 	text    string
 	items   []contentValue
 	entries []contentEntry
@@ -1391,7 +1391,7 @@ func (c contentValue) unexpected() string {
 }
 
 // content reads any JSON value into a contentValue.
-func (r *serdeReader) content(chain *serdeChain) (contentValue, *serdeError) {
+func (r *bodyReader) content(chain *bodyChain) (contentValue, *bodyError) {
 	b, ok := r.whitespace()
 	if !ok {
 		return contentValue{}, r.peekError(codeEOFValue)
@@ -1418,7 +1418,7 @@ func (r *serdeReader) content(chain *serdeChain) (contentValue, *serdeError) {
 		return contentValue{kind: 's', text: text}, err
 	case b == '[':
 		value := contentValue{kind: 'a'}
-		err := r.sequence(chain, func(more func() (bool, *serdeError)) *serdeError {
+		err := r.sequence(chain, func(more func() (bool, *bodyError)) *bodyError {
 			for i := 0; ; i++ {
 				ok, err := more()
 				if err != nil || !ok {
@@ -1434,7 +1434,7 @@ func (r *serdeReader) content(chain *serdeChain) (contentValue, *serdeError) {
 		return value, err
 	case b == '{':
 		value := contentValue{kind: 'o'}
-		err := r.object(chain, func(key string) *serdeError {
+		err := r.object(chain, func(key string) *bodyError {
 			if err := r.colon(); err != nil {
 				return err.track(chain)
 			}
@@ -1448,7 +1448,7 @@ func (r *serdeReader) content(chain *serdeChain) (contentValue, *serdeError) {
 }
 
 // checkContent reads a buffered value into shape. Its errors have no position and no path of their own.
-func checkContent(shape *serdeShape, value contentValue) string {
+func checkContent(shape *bodyShape, value contentValue) string {
 	switch shape.kind {
 	case shapeOption:
 		if value.kind == 'n' {
@@ -1540,7 +1540,7 @@ func checkContent(shape *serdeShape, value contentValue) string {
 }
 
 // checkStructEntries reads buffered entries into a struct.
-func checkStructEntries(shape *serdeShape, entries []contentEntry) string {
+func checkStructEntries(shape *bodyShape, entries []contentEntry) string {
 	seen := make([]bool, len(shape.fields))
 	var collected []contentEntry
 	for _, entry := range entries {
@@ -1572,7 +1572,7 @@ func checkStructEntries(shape *serdeShape, entries []contentEntry) string {
 
 // checkFlattened reads a flattened struct from the entries its outer struct
 // did not take, in order.
-func checkFlattened(shape *serdeShape, entries []contentEntry) string {
+func checkFlattened(shape *bodyShape, entries []contentEntry) string {
 	var own []contentEntry
 	for _, entry := range entries {
 		if shape.flattens || shape.field(entry.key) >= 0 {
@@ -1582,8 +1582,8 @@ func checkFlattened(shape *serdeShape, entries []contentEntry) string {
 	return checkStructEntries(shape, own)
 }
 
-func checkTaggedContent(shape *serdeShape, value contentValue) string {
-	var variant *serdeShape
+func checkTaggedContent(shape *bodyShape, value contentValue) string {
+	var variant *bodyShape
 	var rest contentValue
 	variantOf := func(name contentValue) string {
 		if name.kind != 's' {
@@ -1668,11 +1668,11 @@ const (
 	shapeCustom
 )
 
-// serdeShape is how a Go type reads and the words of its errors.
-type serdeShape struct {
+// bodyShape is how a Go type reads and the words of its errors.
+type bodyShape struct {
 	kind     shapeKind
-	expected string      // as in "expected a string"
-	elem     *serdeShape // pointer, slice, and map elements
+	expected string     // as in "expected a string"
+	elem     *bodyShape // pointer, slice, and map elements
 
 	// Integers: the range.
 	signed   bool
@@ -1680,30 +1680,30 @@ type serdeShape struct {
 	umax     uint64
 
 	// Structs.
-	fields   []serdeField
+	fields   []bodyField
 	flattens bool
 	name     string
 
 	// Enums of unit variants and internally tagged enums.
 	variants      []string
-	variantShapes []*serdeShape
+	variantShapes []*bodyShape
 	tag           string
 
 	// Types that parse a string.
 	parser reflect.Type
 }
 
-type serdeField struct {
+type bodyField struct {
 	key      string
-	shape    *serdeShape
+	shape    *bodyShape
 	option   bool // a pointer: absent is nil
 	defaults bool // absent is the zero value
 	flatten  bool
 }
 
-func (f serdeField) optional() bool { return f.option || f.defaults }
+func (f bodyField) optional() bool { return f.option || f.defaults }
 
-func (s *serdeShape) field(key string) int {
+func (s *bodyShape) field(key string) int {
 	for i, field := range s.fields {
 		if !field.flatten && field.key == key {
 			return i
@@ -1712,7 +1712,7 @@ func (s *serdeShape) field(key string) int {
 	return -1
 }
 
-func (s *serdeShape) invalidLength(n int) string {
+func (s *bodyShape) invalidLength(n int) string {
 	elements := " elements"
 	if len(s.fields) == 1 {
 		elements = " element"
@@ -1720,7 +1720,7 @@ func (s *serdeShape) invalidLength(n int) string {
 	return "invalid length " + strconv.Itoa(n) + ", expected struct " + s.name + " with " + strconv.Itoa(len(s.fields)) + elements
 }
 
-func (s *serdeShape) variant(name string) string {
+func (s *bodyShape) variant(name string) string {
 	for _, variant := range s.variants {
 		if variant == name {
 			return ""
@@ -1731,7 +1731,7 @@ func (s *serdeShape) variant(name string) string {
 
 // number checks a parsed number against the shape and returns the error
 // text, or "".
-func (s *serdeShape) number(n serdeNumber) string {
+func (s *bodyShape) number(n bodyNumber) string {
 	if s.kind == shapeFloat {
 		return ""
 	}
@@ -1752,7 +1752,7 @@ func (s *serdeShape) number(n serdeNumber) string {
 
 // parse runs the type's own parser on text, for a type that reads a string
 // and then parses it.
-func (s *serdeShape) parse(text string) string {
+func (s *bodyShape) parse(text string) string {
 	target := reflect.New(s.parser).Interface()
 	var err error
 	if unmarshaler, ok := target.(json.Unmarshaler); ok {
@@ -1768,70 +1768,70 @@ func (s *serdeShape) parse(text string) string {
 }
 
 var (
-	serdeShapes          sync.Map // reflect.Type -> *serdeShape
-	serdeEnumType        = reflect.TypeFor[SerdeEnum]()
-	serdeTaggedType      = reflect.TypeFor[SerdeTagged]()
-	jsonUnmarshalerType  = reflect.TypeFor[json.Unmarshaler]()
-	textUnmarshalerType  = reflect.TypeFor[encoding.TextUnmarshaler]()
-	rawMessageType       = reflect.TypeFor[json.RawMessage]()
-	serdeIntegerNames    = map[string]bool{"u8": true, "u16": true, "u32": true, "u64": true, "usize": true, "i8": true, "i16": true, "i32": true, "i64": true, "isize": true}
-	serdeShapesBuildLock sync.Mutex
+	bodyShapes          sync.Map // reflect.Type -> *bodyShape
+	bodyEnumType        = reflect.TypeFor[BodyEnum]()
+	bodyTaggedType      = reflect.TypeFor[BodyTagged]()
+	jsonUnmarshalerType = reflect.TypeFor[json.Unmarshaler]()
+	textUnmarshalerType = reflect.TypeFor[encoding.TextUnmarshaler]()
+	rawMessageType      = reflect.TypeFor[json.RawMessage]()
+	bodyIntegerNames    = map[string]bool{"u8": true, "u16": true, "u32": true, "u64": true, "usize": true, "i8": true, "i16": true, "i32": true, "i64": true, "isize": true}
+	bodyShapesBuildLock sync.Mutex
 )
 
-func serdeShapeOf(t reflect.Type) *serdeShape {
-	if shape, ok := serdeShapes.Load(t); ok {
-		return shape.(*serdeShape)
+func bodyShapeOf(t reflect.Type) *bodyShape {
+	if shape, ok := bodyShapes.Load(t); ok {
+		return shape.(*bodyShape)
 	}
-	serdeShapesBuildLock.Lock()
-	defer serdeShapesBuildLock.Unlock()
-	return buildSerdeShape(t, "", map[reflect.Type]*serdeShape{})
+	bodyShapesBuildLock.Lock()
+	defer bodyShapesBuildLock.Unlock()
+	return buildBodyShape(t, "", map[reflect.Type]*bodyShape{})
 }
 
-// buildSerdeShape describes t. integer names the integer type a field's
-// serde tag gives, such as u32. building holds the structs under
+// buildBodyShape describes t. integer names the integer type a field's
+// body tag gives, such as u32. building holds the structs under
 // construction, for types that contain themselves.
-func buildSerdeShape(t reflect.Type, integer string, building map[reflect.Type]*serdeShape) *serdeShape {
+func buildBodyShape(t reflect.Type, integer string, building map[reflect.Type]*bodyShape) *bodyShape {
 	if integer == "" {
-		if shape, ok := serdeShapes.Load(t); ok {
-			return shape.(*serdeShape)
+		if shape, ok := bodyShapes.Load(t); ok {
+			return shape.(*bodyShape)
 		}
 		if shape, ok := building[t]; ok {
 			return shape
 		}
 	}
-	shape := &serdeShape{}
-	store := func() *serdeShape {
+	shape := &bodyShape{}
+	store := func() *bodyShape {
 		if integer == "" {
-			serdeShapes.Store(t, shape)
+			bodyShapes.Store(t, shape)
 		}
 		return shape
 	}
 	pointer := reflect.PointerTo(t)
-	if as, ok := reflect.Zero(t).Interface().(interface{ serdeAs() reflect.Type }); ok && t.Kind() != reflect.Pointer {
-		as := buildSerdeShape(as.serdeAs(), integer, building)
+	if as, ok := reflect.Zero(t).Interface().(interface{ bodyAs() reflect.Type }); ok && t.Kind() != reflect.Pointer {
+		as := buildBodyShape(as.bodyAs(), integer, building)
 		if integer == "" {
-			serdeShapes.Store(t, as)
+			bodyShapes.Store(t, as)
 		}
 		return as
 	}
 	switch {
 	case t.Kind() == reflect.Pointer:
 		shape.kind = shapeOption
-		shape.elem = buildSerdeShape(t.Elem(), integer, building)
+		shape.elem = buildBodyShape(t.Elem(), integer, building)
 		shape.expected = shape.elem.expected
 		return store()
-	case t.Implements(serdeEnumType) || pointer.Implements(serdeEnumType):
+	case t.Implements(bodyEnumType) || pointer.Implements(bodyEnumType):
 		shape.kind = shapeEnum
-		shape.variants = reflect.New(t).Interface().(SerdeEnum).SerdeVariants()
+		shape.variants = reflect.New(t).Interface().(BodyEnum).BodyVariants()
 		return store()
-	case t.Implements(serdeTaggedType) || pointer.Implements(serdeTaggedType):
+	case t.Implements(bodyTaggedType) || pointer.Implements(bodyTaggedType):
 		shape.kind = shapeTagged
 		shape.expected = "internally tagged enum " + errorTypeName(t)
-		tag, variants := reflect.New(t).Interface().(SerdeTagged).SerdeTag()
+		tag, variants := reflect.New(t).Interface().(BodyTagged).BodyTag()
 		shape.tag = tag
 		building[t] = shape
 		for _, variant := range variants {
-			fields := buildSerdeShape(reflect.TypeOf(variant.Fields), "", building)
+			fields := buildBodyShape(reflect.TypeOf(variant.Fields), "", building)
 			// A variant's struct is named Enum::Variant, with the snake_case
 			// variant name back in upper camel case.
 			camelVariant := ""
@@ -1885,10 +1885,10 @@ func buildSerdeShape(t reflect.Type, integer string, building map[reflect.Type]*
 		}
 	case reflect.Slice, reflect.Array:
 		shape.kind, shape.expected = shapeSeq, "a sequence"
-		shape.elem = buildSerdeShape(t.Elem(), "", building)
+		shape.elem = buildBodyShape(t.Elem(), "", building)
 	case reflect.Map:
 		shape.kind, shape.expected = shapeMap, "a map"
-		shape.elem = buildSerdeShape(t.Elem(), "", building)
+		shape.elem = buildBodyShape(t.Elem(), "", building)
 	case reflect.Struct:
 		shape.kind = shapeStruct
 		shape.name = errorTypeName(t)
@@ -1900,7 +1900,7 @@ func buildSerdeShape(t reflect.Type, integer string, building map[reflect.Type]*
 			name, options, _ := strings.Cut(tag, ",")
 			if field.Anonymous && (!tagged || name == "") && field.Type.Kind() == reflect.Struct {
 				shape.flattens = true
-				shape.fields = append(shape.fields, serdeField{shape: buildSerdeShape(field.Type, "", building), flatten: true})
+				shape.fields = append(shape.fields, bodyField{shape: buildBodyShape(field.Type, "", building), flatten: true})
 				continue
 			}
 			if !field.IsExported() || tag == "-" {
@@ -1909,13 +1909,13 @@ func buildSerdeShape(t reflect.Type, integer string, building map[reflect.Type]*
 			if name == "" {
 				name = field.Name
 			}
-			fieldInteger := field.Tag.Get("serde")
-			if !serdeIntegerNames[fieldInteger] {
+			fieldInteger := field.Tag.Get("body")
+			if !bodyIntegerNames[fieldInteger] {
 				fieldInteger = ""
 			}
-			shape.fields = append(shape.fields, serdeField{
+			shape.fields = append(shape.fields, bodyField{
 				key:      name,
-				shape:    buildSerdeShape(field.Type, fieldInteger, building),
+				shape:    buildBodyShape(field.Type, fieldInteger, building),
 				option:   field.Type.Kind() == reflect.Pointer,
 				defaults: strings.Contains(options, "omitempty") || strings.Contains(options, "omitzero"),
 			})
@@ -1925,13 +1925,13 @@ func buildSerdeShape(t reflect.Type, integer string, building map[reflect.Type]*
 	return store()
 }
 
-// errorTypeName is the name error texts print for a struct or enum: the serde
+// errorTypeName is the name error texts print for a struct or enum: the body
 // tag of a blank field, or the Go name with the first letter in upper case.
 func errorTypeName(t reflect.Type) string {
 	if t.Kind() == reflect.Struct {
 		for i := 0; i < t.NumField(); i++ {
 			if field := t.Field(i); field.Name == "_" {
-				if name := field.Tag.Get("serde"); name != "" {
+				if name := field.Tag.Get("body"); name != "" {
 					return name
 				}
 			}

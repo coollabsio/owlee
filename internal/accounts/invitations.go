@@ -90,7 +90,7 @@ func createInvitation(a *app.App) app.Handler {
 			return err
 		}
 		var body struct {
-			_     struct{} `serde:"CreateBody"`
+			_     struct{} `body:"CreateBody"`
 			Email string   `json:"email"`
 			Role  role     `json:"role"`
 		}
@@ -333,7 +333,7 @@ func claimInvitation(ctx context.Context, tx platform.Querier, id string, now pl
 func registerInvited(a *app.App) app.Handler {
 	return func(w http.ResponseWriter, r *http.Request) error {
 		var body struct {
-			_           struct{} `serde:"RegisterBody"`
+			_           struct{} `body:"RegisterBody"`
 			Password    string   `json:"password"`
 			DisplayName *string  `json:"display_name"`
 		}

@@ -14,7 +14,7 @@ import (
 	"golang.org/x/text/language"
 
 	"github.com/coollabsio/owlee/internal/app"
-	"github.com/coollabsio/owlee/internal/serdejson"
+	"github.com/coollabsio/owlee/internal/strictjson"
 )
 
 // A decoded JSON value is nil, bool, json.Number, string, []any, or
@@ -30,7 +30,7 @@ const maxJSONDepth = 128
 // valid UTF-8, paired surrogate escapes, nothing after the value, and a
 // bounded depth.
 func decodeValue(data []byte) (any, error) {
-	if _, err := serdejson.Parse(data); err != nil {
+	if _, err := strictjson.Parse(data); err != nil {
 		return nil, errNotJSON
 	}
 	decoder := json.NewDecoder(bytes.NewReader(data))

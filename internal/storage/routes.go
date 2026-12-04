@@ -192,7 +192,7 @@ func setSwitch(a *app.App) app.Handler {
 			return err
 		}
 		var body struct {
-			_         struct{} `serde:"SwitchBody"`
+			_         struct{} `body:"SwitchBody"`
 			BlobsInS3 bool     `json:"blobs_in_s3"`
 		}
 		if err := app.DecodeJSON(r, &body); err != nil {

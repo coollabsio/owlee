@@ -173,7 +173,7 @@ func createToken(a *app.App) app.Handler {
 			return err
 		}
 		var body struct {
-			_             struct{}      `serde:"NewToken"`
+			_             struct{}      `body:"NewToken"`
 			Name          string        `json:"name"`
 			Scopes        []string      `json:"scopes"`
 			ExpiresInDays *int64        `json:"expires_in_days"`

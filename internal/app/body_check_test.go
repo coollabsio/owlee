@@ -9,29 +9,29 @@ import (
 	"github.com/coollabsio/owlee/internal/platform"
 )
 
-// The types below are the targets of the bodies in serde_cases_test.go.
+// The types below are the targets of the bodies in body_check_cases_test.go.
 
 type testRole string
 
-func (testRole) SerdeVariants() []string { return []string{"owner", "admin", "member"} }
+func (testRole) BodyVariants() []string { return []string{"owner", "admin", "member"} }
 
 type testSingle string
 
-func (testSingle) SerdeVariants() []string { return []string{"only"} }
+func (testSingle) BodyVariants() []string { return []string{"only"} }
 
 type numCompare string
 
-func (numCompare) SerdeVariants() []string { return []string{"eq", "not_eq", "gt", "gte", "lt", "lte"} }
+func (numCompare) BodyVariants() []string { return []string{"eq", "not_eq", "gt", "gte", "lt", "lte"} }
 
 type strCompare string
 
-func (strCompare) SerdeVariants() []string {
+func (strCompare) BodyVariants() []string {
 	return []string{"contains", "not_contains", "eq", "not_eq", "empty", "not_empty"}
 }
 
 type assertion struct{}
 
-func (assertion) SerdeTag() (string, []TaggedVariant) {
+func (assertion) BodyTag() (string, []TaggedVariant) {
 	type number struct {
 		Compare numCompare `json:"compare"`
 		Target  int64      `json:"target"`
@@ -101,16 +101,16 @@ type sourcePatch struct {
 	DailyQuota Present[int64] `json:"dailyQuota,omitzero"`
 }
 
-var serdeTestTypes = map[string]reflect.Type{
+var bodyTestTypes = map[string]reflect.Type{
 	"ProjectBody": reflect.TypeFor[projectBody](),
 	"Everything":  reflect.TypeFor[everything](),
 	"Create":      reflect.TypeFor[create](),
 	"SourcePatch": reflect.TypeFor[sourcePatch](),
 }
 
-func TestCheckSerdeMatchesSerdeJSON(t *testing.T) {
-	for _, c := range serdeCases {
-		status, text, _ := checkSerde([]byte(c.body), serdeTestTypes[c.typ])
+func TestCheckBodyMatchesTheRecordedErrors(t *testing.T) {
+	for _, c := range bodyCases {
+		status, text, _ := checkBody([]byte(c.body), bodyTestTypes[c.typ])
 		if status == 0 {
 			status, text = 200, "ok"
 		}
@@ -131,7 +131,7 @@ func decode[T any](t *testing.T, body string) (T, error) {
 
 // DecodeJSON also takes a struct as the array of its fields in order, and a
 // unit variant as a map from its name to null.
-func TestDecodeJSONTakesSerdeSpellings(t *testing.T) {
+func TestDecodeJSONTakesTheVariantSpellings(t *testing.T) {
 	type body struct {
 		Name  string     `json:"name"`
 		Color *string    `json:"color"`

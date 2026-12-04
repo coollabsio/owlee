@@ -44,7 +44,7 @@ type project struct {
 // role is a request body role: "owner", "admin", or "member", else 422.
 type role struct{ app.Role }
 
-func (role) SerdeVariants() []string { return []string{"owner", "admin", "member"} }
+func (role) BodyVariants() []string { return []string{"owner", "admin", "member"} }
 
 func (r *role) UnmarshalJSON(data []byte) error {
 	var text string
@@ -370,7 +370,7 @@ func updateMember(a *app.App) app.Handler {
 			return err
 		}
 		var body struct {
-			_    struct{} `serde:"RoleBody"`
+			_    struct{} `body:"RoleBody"`
 			Role role     `json:"role"`
 		}
 		if err := app.DecodeJSON(r, &body); err != nil {

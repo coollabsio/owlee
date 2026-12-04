@@ -26,7 +26,7 @@ const (
 func nowMS() int64 { return time.Now().UnixMilli() }
 
 // pb is a protobuf message under construction. Fields are appended in the
-// order written, which is how prost encodes declared fields.
+// order written, which is how protobuf encoders write declared fields.
 type pb []byte
 
 func (m *pb) tag(field, wire int) { m.uvarint(uint64(field)<<3 | uint64(wire)) }

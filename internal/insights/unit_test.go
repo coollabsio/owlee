@@ -169,7 +169,7 @@ func TestHostOf(t *testing.T) {
 	}
 }
 
-func TestFloatsPrintAsSerde(t *testing.T) {
+func TestFloatsKeepAFractionOrExponent(t *testing.T) {
 	for value, want := range map[float64]string{
 		1: "1.0", 0.1: "0.1", 100: "100.0", 1e16: "1e+16", 1e15: "1000000000000000.0", 1.5e-7: "1.5e-7",
 		0.0001: "0.0001", 1e-5: "0.00001", 1e-6: "1e-6", 1234.5: "1234.5", 1.234e20: "1.234e+20", -2.5: "-2.5", 1800: "1800.0",
@@ -181,11 +181,11 @@ func TestFloatsPrintAsSerde(t *testing.T) {
 	for literal, want := range map[string]string{"5": "5", "-5": "-5", "-0": "-0.0", "1.50": "1.5", "1e2": "100.0",
 		"18446744073709551615": "18446744073709551615", "18446744073709551616": "1.8446744073709552e+19",
 		"-9223372036854775808": "-9223372036854775808", "-9223372036854775809": "-9.223372036854776e+18"} {
-		if got, _, err := serdeNumber(literal); err != nil || got != want {
+		if got, _, err := jsonNumber(literal); err != nil || got != want {
 			t.Errorf("%s: got %s %v, want %s", literal, got, err, want)
 		}
 	}
-	if _, _, err := serdeNumber("1e400"); err == nil {
+	if _, _, err := jsonNumber("1e400"); err == nil {
 		t.Fatal("1e400 parsed")
 	}
 }
@@ -207,12 +207,12 @@ func TestFlattenAndMetadata(t *testing.T) {
 	if got := flatten(payload.data); !reflect.DeepEqual(got, want) {
 		t.Fatalf("%+v", got)
 	}
-	if got := serdeString(payload.data); got != `{"none":null,"ok":true,"plan":{"name":"pro","seats":2.0},"tags":["a","<b>",1.0],"text":"`+" "+`","z":1}` {
+	if got := jsonString(payload.data); got != `{"none":null,"ok":true,"plan":{"name":"pro","seats":2.0},"tags":["a","<b>",1.0],"text":"`+" "+`","z":1}` {
 		t.Fatalf("%s", got)
 	}
 }
 
-func TestPayloadIsReadAsSerdeReadsIt(t *testing.T) {
+func TestPayloadIsReadStrictly(t *testing.T) {
 	for body, ok := range map[string]bool{
 		`{"site":"s","type":"pageview"}`:                    true,
 		`{"site":"s","type":"pageview","url":null,"x":[1]}`: true,

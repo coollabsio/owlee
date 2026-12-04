@@ -260,7 +260,7 @@ func createUser(a *app.App) app.Handler {
 			return err
 		}
 		var body struct {
-			_           struct{} `serde:"CreateBody"`
+			_           struct{} `body:"CreateBody"`
 			Email       string   `json:"email"`
 			Password    string   `json:"password"`
 			DisplayName *string  `json:"display_name"`
@@ -292,7 +292,7 @@ func setUserAdmin(a *app.App) app.Handler {
 			return err
 		}
 		var body struct {
-			_     struct{} `serde:"AdminBody"`
+			_     struct{} `body:"AdminBody"`
 			Admin bool     `json:"admin"`
 		}
 		if err := app.DecodeJSON(r, &body); err != nil {
@@ -359,7 +359,7 @@ func setUserDisabled(a *app.App) app.Handler {
 			return err
 		}
 		var body struct {
-			_        struct{} `serde:"DisabledBody"`
+			_        struct{} `body:"DisabledBody"`
 			Disabled bool     `json:"disabled"`
 		}
 		if err := app.DecodeJSON(r, &body); err != nil {
@@ -396,7 +396,7 @@ func setUserPassword(a *app.App) app.Handler {
 			return err
 		}
 		var body struct {
-			_        struct{} `serde:"PasswordBody"`
+			_        struct{} `body:"PasswordBody"`
 			Password string   `json:"password"`
 		}
 		if err := app.DecodeJSON(r, &body); err != nil {

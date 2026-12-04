@@ -79,7 +79,7 @@ func TestEnvelopeAllowsAnEmptyHeaderLineAndCRLF(t *testing.T) {
 	}
 }
 
-func TestNumbersPrintAsSerdeJSONPrintsThem(t *testing.T) {
+func TestNumbersPrintInTheStoredFormat(t *testing.T) {
 	for literal, want := range map[string]string{
 		"1":                      "1",
 		"-7":                     "-7",
@@ -184,7 +184,7 @@ func fingerprintHex(material string) string {
 	return fingerprintOf(map[string]any{"fingerprint": []any{material}}, nil, nil)
 }
 
-func TestTheEventPrintsWithSortedKeysLikeASerdeValue(t *testing.T) {
+func TestTheEventPrintsWithSortedKeys(t *testing.T) {
 	event := normalizeEvent(mustValue(t, `{"event_id":"9ec79c33ec9942ab8353589fcb2e04dc","timestamp":"2026-01-02T03:04:05Z","message":"boom","tags":[["b",2],["a",null]]}`))
 	equal(t, marshalValue(event.sorted()), `{"breadcrumbs":[],"contexts":{},"culprit":null,"environment":null,`+
 		`"eventId":"9ec79c33ec9942ab8353589fcb2e04dc","exceptions":[],"extra":{},`+

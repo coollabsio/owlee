@@ -18,10 +18,10 @@ import (
 
 var errNumberRange = errors.New("number out of range")
 
-// serdeFloat prints with platform.FormatF64. NaN and infinities are null.
-type serdeFloat float64
+// jsonFloat prints with platform.FormatF64. NaN and infinities are null.
+type jsonFloat float64
 
-func (f serdeFloat) MarshalJSON() ([]byte, error) {
+func (f jsonFloat) MarshalJSON() ([]byte, error) {
 	value := float64(f)
 	if math.IsNaN(value) || math.IsInf(value, 0) {
 		return []byte("null"), nil
@@ -29,11 +29,11 @@ func (f serdeFloat) MarshalJSON() ([]byte, error) {
 	return []byte(platform.FormatF64(value)), nil
 }
 
-// serdeNumber reads a JSON number literal and returns its printed form and
+// jsonNumber reads a JSON number literal and returns its printed form and
 // its f64 value. An integer that fits u64 or i64, other than -0, prints as it
 // is, any other number as a float. A float out of the f64 range is an error,
 // which refuses the whole document.
-func serdeNumber(literal string) (string, float64, error) {
+func jsonNumber(literal string) (string, float64, error) {
 	if !strings.ContainsAny(literal, ".eE") {
 		negative := strings.HasPrefix(literal, "-")
 		magnitude, err := strconv.ParseUint(strings.TrimPrefix(literal, "-"), 10, 64)
@@ -72,7 +72,7 @@ func decodeValue(raw []byte) (any, error) {
 func checkNumbers(value any) error {
 	switch value := value.(type) {
 	case json.Number:
-		_, _, err := serdeNumber(string(value))
+		_, _, err := jsonNumber(string(value))
 		return err
 	case []any:
 		for _, item := range value {
@@ -90,31 +90,31 @@ func checkNumbers(value any) error {
 	return nil
 }
 
-// serdeString prints a decoded value as compact JSON in the stored form.
-func serdeString(value any) string {
+// jsonString prints a decoded value as compact JSON in the stored form.
+func jsonString(value any) string {
 	var out strings.Builder
-	writeSerde(&out, value)
+	writeJSON(&out, value)
 	return out.String()
 }
 
-func writeSerde(out *strings.Builder, value any) {
+func writeJSON(out *strings.Builder, value any) {
 	switch value := value.(type) {
 	case nil:
 		out.WriteString("null")
 	case bool:
 		out.WriteString(strconv.FormatBool(value))
 	case json.Number:
-		text, _, _ := serdeNumber(string(value))
+		text, _, _ := jsonNumber(string(value))
 		out.WriteString(text)
 	case string:
-		writeSerdeString(out, value)
+		writeJSONString(out, value)
 	case []any:
 		out.WriteByte('[')
 		for index, item := range value {
 			if index > 0 {
 				out.WriteByte(',')
 			}
-			writeSerde(out, item)
+			writeJSON(out, item)
 		}
 		out.WriteByte(']')
 	case map[string]any:
@@ -123,9 +123,9 @@ func writeSerde(out *strings.Builder, value any) {
 			if index > 0 {
 				out.WriteByte(',')
 			}
-			writeSerdeString(out, key)
+			writeJSONString(out, key)
 			out.WriteByte(':')
-			writeSerde(out, value[key])
+			writeJSON(out, value[key])
 		}
 		out.WriteByte('}')
 	}
@@ -142,7 +142,7 @@ func sortedKeys(object map[string]any) []string {
 
 const hexDigits = "0123456789abcdef"
 
-func writeSerdeString(out *strings.Builder, text string) {
+func writeJSONString(out *strings.Builder, text string) {
 	out.WriteByte('"')
 	for index := 0; index < len(text); {
 		c := text[index]

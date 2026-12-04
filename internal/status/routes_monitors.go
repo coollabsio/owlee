@@ -423,7 +423,7 @@ func (h handlers) createAgent(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	var body struct {
-		_         struct{}     `serde:"AgentBody"`
+		_         struct{}     `body:"AgentBody"`
 		ProjectID *platform.ID `json:"project_id"`
 		Name      string       `json:"name"`
 	}
@@ -505,7 +505,7 @@ func (h handlers) editAgent(r *http.Request, body any) (*app.Member, *Agent, err
 func (h handlers) renameAgent(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	var body struct {
-		_    struct{} `serde:"AgentRenameBody"`
+		_    struct{} `body:"AgentRenameBody"`
 		Name string   `json:"name"`
 	}
 	member, agent, err := h.editAgent(r, &body)
@@ -577,7 +577,7 @@ func (h handlers) requireAgent(r *http.Request) (*Agent, error) {
 // agentChecks takes the agent's config, without secrets, when the agent starts.
 func (h handlers) agentChecks(w http.ResponseWriter, r *http.Request) error {
 	var body struct {
-		_      struct{} `serde:"AgentChecksBody"`
+		_      struct{} `body:"AgentChecksBody"`
 		Checks []struct {
 			Name             string    `json:"name"`
 			CheckType        CheckType `json:"check_type"`
@@ -663,7 +663,7 @@ func (h handlers) agentHeartbeat(w http.ResponseWriter, r *http.Request) error {
 
 func (h handlers) agentResult(w http.ResponseWriter, r *http.Request) error {
 	var body struct {
-		_         struct{}    `serde:"AgentResultBody"`
+		_         struct{}    `body:"AgentResultBody"`
 		MonitorID platform.ID `json:"monitor_id"`
 		Outcome
 	}
@@ -705,7 +705,7 @@ func (h handlers) setActive(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	var body struct {
-		_      struct{} `serde:"ActiveBody"`
+		_      struct{} `body:"ActiveBody"`
 		Active bool     `json:"active"`
 	}
 	if err := app.DecodeJSON(r, &body); err != nil {

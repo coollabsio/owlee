@@ -248,7 +248,7 @@ func (s *service) store(ctx context.Context, site *intakeSite, headers http.Head
 	}
 	if !performance && payload.data != nil {
 		event.data = flatten(payload.data)
-		if metadata := serdeString(payload.data); len(metadata) <= 4096 {
+		if metadata := jsonString(payload.data); len(metadata) <= 4096 {
 			event.metadata = &metadata
 		}
 	}

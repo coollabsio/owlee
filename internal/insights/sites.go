@@ -35,7 +35,7 @@ type siteBody struct {
 }
 
 type createSite struct {
-	_         struct{} `serde:"Create"`
+	_         struct{} `body:"Create"`
 	ProjectID string   `json:"project_id"`
 	siteBody
 }

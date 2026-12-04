@@ -25,7 +25,7 @@ func (h *handlers) setReplaySettings(w http.ResponseWriter, r *http.Request) err
 		return err
 	}
 	var body struct {
-		_           struct{} `serde:"ReplaySettingsBody"`
+		_           struct{} `body:"ReplaySettingsBody"`
 		Enabled     bool     `json:"enabled"`
 		DailyBytes  int64    `json:"dailyBytes"`
 		HourlyLimit int64    `json:"hourlyLimit"`

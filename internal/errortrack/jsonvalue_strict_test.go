@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-func TestDecodeValueRefusesWhatSerdeRefuses(t *testing.T) {
+func TestDecodeValueRefusesInvalidJSON(t *testing.T) {
 	for _, tc := range []struct {
 		input string
 		ok    bool

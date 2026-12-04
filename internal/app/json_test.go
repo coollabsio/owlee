@@ -9,7 +9,7 @@ import (
 	"github.com/coollabsio/owlee/internal/app"
 )
 
-func TestWriteJSONPrintsLineSeparatorsRawLikeSerde(t *testing.T) {
+func TestWriteJSONPrintsLineSeparatorsRaw(t *testing.T) {
 	value := struct {
 		Raw     string          `json:"raw"`
 		Literal string          `json:"literal"`
@@ -32,7 +32,7 @@ func TestWriteJSONPrintsLineSeparatorsRawLikeSerde(t *testing.T) {
 	}
 }
 
-func TestDecodeJSONMatchesKeysExactlyLikeSerde(t *testing.T) {
+func TestDecodeJSONMatchesKeysExactly(t *testing.T) {
 	type body struct {
 		Name string  `json:"name"`
 		Nick *string `json:"nick"`

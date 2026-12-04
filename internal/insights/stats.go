@@ -223,7 +223,7 @@ func (s *service) siteVitals(w http.ResponseWriter, r *http.Request) error {
 		sort.Slice(values, func(i, j int) bool { return totalLess(values[i], values[j]) })
 		var p75 any
 		if value := percentile(values, 0.75); value != nil {
-			p75 = serdeFloat(*value)
+			p75 = jsonFloat(*value)
 		}
 		out = append(out, obj{"metric": bucket.metric, "device": bucket.device, "p75": p75, "samples": int64(len(values))})
 	}

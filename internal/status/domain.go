@@ -32,7 +32,7 @@ var checkTypes = []CheckType{CheckHTTP, CheckTCP, CheckPostgres, CheckMySQL, Che
 
 func ParseCheckType(value string) (CheckType, bool) { return parseVariant(value, checkTypes) }
 
-func (CheckType) SerdeVariants() []string { return variantNames(checkTypes) }
+func (CheckType) BodyVariants() []string { return variantNames(checkTypes) }
 
 func (c CheckType) JobType() JobType {
 	if c == CheckHTTP {
@@ -57,7 +57,7 @@ var jobTypes = []JobType{JobHTTP, JobTCP}
 
 func ParseJobType(value string) (JobType, bool) { return parseVariant(value, jobTypes) }
 
-func (JobType) SerdeVariants() []string { return variantNames(jobTypes) }
+func (JobType) BodyVariants() []string { return variantNames(jobTypes) }
 
 func (j *JobType) UnmarshalJSON(data []byte) error {
 	return unmarshalEnum(data, j, ParseJobType, "job type")
@@ -77,7 +77,7 @@ var monitorStates = []MonitorState{StatePending, StateUp, StateDegraded, StateDo
 
 func ParseMonitorState(value string) (MonitorState, bool) { return parseVariant(value, monitorStates) }
 
-func (MonitorState) SerdeVariants() []string { return variantNames(monitorStates) }
+func (MonitorState) BodyVariants() []string { return variantNames(monitorStates) }
 
 func (s *MonitorState) UnmarshalJSON(data []byte) error {
 	return unmarshalEnum(data, s, ParseMonitorState, "monitor state")
@@ -97,7 +97,7 @@ var checkStatuses = []CheckStatus{CheckSuccess, CheckDegraded, CheckFailure, Che
 
 func ParseCheckStatus(value string) (CheckStatus, bool) { return parseVariant(value, checkStatuses) }
 
-func (CheckStatus) SerdeVariants() []string { return variantNames(checkStatuses) }
+func (CheckStatus) BodyVariants() []string { return variantNames(checkStatuses) }
 
 func (s *CheckStatus) UnmarshalJSON(data []byte) error {
 	return unmarshalEnum(data, s, ParseCheckStatus, "check status")
@@ -119,7 +119,7 @@ func ParseIncidentStatus(value string) (IncidentStatus, bool) {
 	return parseVariant(value, incidentStatuses)
 }
 
-func (IncidentStatus) SerdeVariants() []string { return variantNames(incidentStatuses) }
+func (IncidentStatus) BodyVariants() []string { return variantNames(incidentStatuses) }
 
 func (s *IncidentStatus) UnmarshalJSON(data []byte) error {
 	return unmarshalEnum(data, s, ParseIncidentStatus, "incident status")
@@ -141,7 +141,7 @@ func ParseIncidentImpact(value string) (IncidentImpact, bool) {
 	return parseVariant(value, incidentImpacts)
 }
 
-func (IncidentImpact) SerdeVariants() []string { return variantNames(incidentImpacts) }
+func (IncidentImpact) BodyVariants() []string { return variantNames(incidentImpacts) }
 
 func (i *IncidentImpact) UnmarshalJSON(data []byte) error {
 	return unmarshalEnum(data, i, ParseIncidentImpact, "incident impact")
@@ -200,7 +200,7 @@ const (
 	NumLte   NumCompare = "lte"
 )
 
-func (NumCompare) SerdeVariants() []string {
+func (NumCompare) BodyVariants() []string {
 	return variantNames([]NumCompare{NumEq, NumNotEq, NumGt, NumGte, NumLt, NumLte})
 }
 
@@ -215,7 +215,7 @@ const (
 	StrNotEmpty    StrCompare = "not_empty"
 )
 
-func (StrCompare) SerdeVariants() []string {
+func (StrCompare) BodyVariants() []string {
 	return variantNames([]StrCompare{StrContains, StrNotContains, StrEq, StrNotEq, StrEmpty, StrNotEmpty})
 }
 
@@ -244,9 +244,9 @@ type Assertion struct {
 	Text    string
 }
 
-// SerdeTag describes Assertion to app.DecodeJSON: an object whose "type" field
+// BodyTag describes Assertion to app.DecodeJSON: an object whose "type" field
 // names the assertion type, with the fields of that type beside it.
-func (Assertion) SerdeTag() (string, []app.TaggedVariant) {
+func (Assertion) BodyTag() (string, []app.TaggedVariant) {
 	type number struct {
 		Compare NumCompare `json:"compare"`
 		Target  int64      `json:"target"`

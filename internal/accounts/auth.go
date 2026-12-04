@@ -176,7 +176,7 @@ func register(a *app.App) app.Handler {
 func registerComplete(a *app.App) app.Handler {
 	return func(w http.ResponseWriter, r *http.Request) error {
 		var body struct {
-			_           struct{} `serde:"RegisterCompleteBody"`
+			_           struct{} `body:"RegisterCompleteBody"`
 			Token       string   `json:"token"`
 			Password    string   `json:"password"`
 			DisplayName *string  `json:"display_name"`
@@ -291,7 +291,7 @@ func recovery(a *app.App) app.Handler {
 func recoveryComplete(a *app.App) app.Handler {
 	return func(w http.ResponseWriter, r *http.Request) error {
 		var body struct {
-			_        struct{} `serde:"RecoveryCompleteBody"`
+			_        struct{} `body:"RecoveryCompleteBody"`
 			Token    string   `json:"token"`
 			Password string   `json:"password"`
 		}
@@ -352,7 +352,7 @@ func recoveryComplete(a *app.App) app.Handler {
 func changePassword(a *app.App) app.Handler {
 	return func(w http.ResponseWriter, r *http.Request) error {
 		var body struct {
-			_               struct{} `serde:"PasswordBody"`
+			_               struct{} `body:"PasswordBody"`
 			CurrentPassword string   `json:"current_password"`
 			NewPassword     string   `json:"new_password"`
 		}
@@ -473,7 +473,7 @@ func setupStatus(a *app.App) app.Handler {
 func setupCompleteRoute(a *app.App) app.Handler {
 	return func(w http.ResponseWriter, r *http.Request) error {
 		var body struct {
-			_           struct{} `serde:"SetupBody"`
+			_           struct{} `body:"SetupBody"`
 			Token       string   `json:"token"`
 			Email       string   `json:"email"`
 			Password    string   `json:"password"`
@@ -546,7 +546,7 @@ func sessionCookie(a *app.App, token string) string {
 func login(a *app.App) app.Handler {
 	return func(w http.ResponseWriter, r *http.Request) error {
 		var body struct {
-			_        struct{} `serde:"LoginBody"`
+			_        struct{} `body:"LoginBody"`
 			Email    string   `json:"email"`
 			Password string   `json:"password"`
 		}
@@ -667,7 +667,7 @@ func setRegistration(a *app.App) app.Handler {
 			return err
 		}
 		var body struct {
-			_    struct{} `serde:"RegistrationBody"`
+			_    struct{} `body:"RegistrationBody"`
 			Open bool     `json:"open"`
 		}
 		if err := app.DecodeJSON(r, &body); err != nil {
@@ -741,7 +741,7 @@ func setQuotasRoute(a *app.App) app.Handler {
 			return err
 		}
 		var body struct {
-			_              struct{} `serde:"QuotaBody"`
+			_              struct{} `body:"QuotaBody"`
 			ErrorDaily     int64    `json:"error_daily"`
 			AnalyticsDaily int64    `json:"analytics_daily"`
 		}

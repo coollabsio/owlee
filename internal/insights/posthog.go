@@ -12,7 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/coollabsio/owlee/internal/app"
-	"github.com/coollabsio/owlee/internal/serdejson"
+	"github.com/coollabsio/owlee/internal/strictjson"
 )
 
 // A PostHog-compatible capture intake, so PostHog's SDKs for browsers, mobile
@@ -223,7 +223,7 @@ func parseTime(value any) (time.Time, bool) {
 
 // parseJSON reads a body as one strict JSON value.
 func parseJSON(raw []byte) (any, bool) {
-	if _, err := serdejson.Parse(raw); err != nil {
+	if _, err := strictjson.Parse(raw); err != nil {
 		return nil, false
 	}
 	value, err := decodeValue(raw)
@@ -353,7 +353,7 @@ func propFloat(props map[string]any, key string) *float64 {
 	if !ok {
 		return nil
 	}
-	_, value, err := serdeNumber(string(number))
+	_, value, err := jsonNumber(string(number))
 	if err != nil {
 		return nil
 	}

@@ -1,9 +1,9 @@
-// serdeCases pins the status and text checkSerde answers for each body, read
-// into the type serdeTestTypes names.
+// bodyCases pins the status and text checkBody answers for each body, read
+// into the type bodyTestTypes names.
 
 package app
 
-var serdeCases = []struct {
+var bodyCases = []struct {
 	typ, body string
 	status    int
 	text      string

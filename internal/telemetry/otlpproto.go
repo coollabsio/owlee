@@ -9,32 +9,32 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
-// prostCheck walks an OTLP protobuf body and returns the error the API answers
+// protoCheck walks an OTLP protobuf body and returns the error the API answers
 // with: a known field with another wire type, a string that is not UTF-8,
-// nesting past prostRecursionLimit, or broken framing.
+// nesting past protoRecursionLimit, or broken framing.
 // A body it accepts unmarshals in Go to the same message.
-func prostCheck(body []byte, md protoreflect.MessageDescriptor) error {
-	w := &prostWalker{data: body}
+func protoCheck(body []byte, md protoreflect.MessageDescriptor) error {
+	w := &protoWalker{data: body}
 	for w.pos < len(w.data) {
 		tag, wireType, err := w.key()
 		if err != nil {
 			return err
 		}
-		if err := w.field(md, tag, wireType, prostRecursionLimit); err != nil {
+		if err := w.field(md, tag, wireType, protoRecursionLimit); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-const prostRecursionLimit = 100
+const protoRecursionLimit = 100
 
-type prostError struct {
+type protoError struct {
 	stack       []string
 	description string
 }
 
-func (e *prostError) Error() string {
+func (e *protoError) Error() string {
 	var out strings.Builder
 	out.WriteString("failed to decode Protobuf message: ")
 	for _, frame := range e.stack {
@@ -44,71 +44,71 @@ func (e *prostError) Error() string {
 	return out.String()
 }
 
-func prostFail(format string, args ...any) error {
-	return &prostError{description: fmt.Sprintf(format, args...)}
+func protoFail(format string, args ...any) error {
+	return &protoError{description: fmt.Sprintf(format, args...)}
 }
 
-// prostWireTypes are the wire type names that the errors use.
-var prostWireTypes = [...]string{"Varint", "SixtyFourBit", "LengthDelimited", "StartGroup", "EndGroup", "ThirtyTwoBit"}
+// protoWireTypes are the wire type names that the errors use.
+var protoWireTypes = [...]string{"Varint", "SixtyFourBit", "LengthDelimited", "StartGroup", "EndGroup", "ThirtyTwoBit"}
 
-// prostWalker reads the whole body as one buffer, so a field that runs
+// protoWalker reads the whole body as one buffer, so a field that runs
 // past the end of its message is read and then refused by the length check.
-type prostWalker struct {
+type protoWalker struct {
 	data []byte
 	pos  int
 }
 
-func (w *prostWalker) remaining() int { return len(w.data) - w.pos }
+func (w *protoWalker) remaining() int { return len(w.data) - w.pos }
 
-func (w *prostWalker) varint() (uint64, error) {
+func (w *protoWalker) varint() (uint64, error) {
 	value, n := protowire.ConsumeVarint(w.data[w.pos:])
 	if n < 0 {
-		return 0, prostFail("invalid varint")
+		return 0, protoFail("invalid varint")
 	}
 	w.pos += n
 	return value, nil
 }
 
-func (w *prostWalker) key() (uint32, protowire.Type, error) {
+func (w *protoWalker) key() (uint32, protowire.Type, error) {
 	key, err := w.varint()
 	if err != nil {
 		return 0, 0, err
 	}
 	if key > 0xFFFFFFFF {
-		return 0, 0, prostFail("invalid key value: %d", key)
+		return 0, 0, protoFail("invalid key value: %d", key)
 	}
 	if key&7 > 5 {
-		return 0, 0, prostFail("invalid wire type value: %d", key&7)
+		return 0, 0, protoFail("invalid wire type value: %d", key&7)
 	}
 	tag := uint32(key) >> 3
 	if tag < 1 {
-		return 0, 0, prostFail("invalid tag value: 0")
+		return 0, 0, protoFail("invalid tag value: 0")
 	}
 	return tag, protowire.Type(key & 7), nil
 }
 
-func (w *prostWalker) advance(n uint64) error {
+func (w *protoWalker) advance(n uint64) error {
 	if n > uint64(w.remaining()) {
-		return prostFail("buffer underflow")
+		return protoFail("buffer underflow")
 	}
 	w.pos += int(n)
 	return nil
 }
 
 // field reads one field of md, with ctx the recursion budget left.
-func (w *prostWalker) field(md protoreflect.MessageDescriptor, tag uint32, wireType protowire.Type, ctx int) error {
+func (w *protoWalker) field(md protoreflect.MessageDescriptor, tag uint32, wireType protowire.Type, ctx int) error {
 	fd := md.Fields().ByNumber(protowire.Number(tag))
 	if fd == nil {
 		return w.skip(wireType, tag, ctx)
 	}
 	err := w.known(fd, wireType, ctx)
-	if perr, ok := err.(*prostError); ok {
-		perr.stack = append(perr.stack, string(md.Name())+"."+prostFieldName(fd))
+	if perr, ok := err.(*protoError); ok {
+		perr.stack = append(perr.stack, string(md.Name())+"."+protoFieldName(fd))
 	}
 	return err
 }
 
-func prostFieldName(fd protoreflect.FieldDescriptor) string {
+func protoFieldName(fd protoreflect.FieldDescriptor) string {
 	if oneof := fd.ContainingOneof(); oneof != nil && !oneof.IsSynthetic() {
 		return string(oneof.Name())
 	}
@@ -120,7 +120,7 @@ func prostFieldName(fd protoreflect.FieldDescriptor) string {
 
 func expectWireType(expected, actual protowire.Type) error {
 	if expected != actual {
-		return prostFail("invalid wire type: %s (expected %s)", prostWireTypes[actual], prostWireTypes[expected])
+		return protoFail("invalid wire type: %s (expected %s)", protoWireTypes[actual], protoWireTypes[expected])
 	}
 	return nil
 }
@@ -137,14 +137,14 @@ func wireTypeOf(kind protoreflect.Kind) protowire.Type {
 	return protowire.VarintType
 }
 
-func (w *prostWalker) known(fd protoreflect.FieldDescriptor, wireType protowire.Type, ctx int) error {
+func (w *protoWalker) known(fd protoreflect.FieldDescriptor, wireType protowire.Type, ctx int) error {
 	expected := wireTypeOf(fd.Kind())
 	if fd.Kind() == protoreflect.MessageKind {
 		if err := expectWireType(expected, wireType); err != nil {
 			return err
 		}
 		if ctx == 0 {
-			return prostFail("recursion limit reached")
+			return protoFail("recursion limit reached")
 		}
 		return w.delimited(func() error {
 			tag, wireType, err := w.key()
@@ -165,13 +165,13 @@ func (w *prostWalker) known(fd protoreflect.FieldDescriptor, wireType protowire.
 }
 
 // delimited reads a length, then items until the end.
-func (w *prostWalker) delimited(item func() error) error {
+func (w *protoWalker) delimited(item func() error) error {
 	length, err := w.varint()
 	if err != nil {
 		return err
 	}
 	if length > uint64(w.remaining()) {
-		return prostFail("buffer underflow")
+		return protoFail("buffer underflow")
 	}
 	end := w.pos + int(length)
 	for w.pos < end {
@@ -180,12 +180,12 @@ func (w *prostWalker) delimited(item func() error) error {
 		}
 	}
 	if w.pos != end {
-		return prostFail("delimited length exceeded")
+		return protoFail("delimited length exceeded")
 	}
 	return nil
 }
 
-func (w *prostWalker) scalar(kind protoreflect.Kind, wireType protowire.Type) error {
+func (w *protoWalker) scalar(kind protoreflect.Kind, wireType protowire.Type) error {
 	switch wireType {
 	case protowire.Fixed64Type:
 		return w.advance(8)
@@ -201,7 +201,7 @@ func (w *prostWalker) scalar(kind protoreflect.Kind, wireType protowire.Type) er
 			return err
 		}
 		if kind == protoreflect.StringKind && !utf8.Valid(w.data[start:w.pos]) {
-			return prostFail("invalid string value: data is not UTF-8 encoded")
+			return protoFail("invalid string value: data is not UTF-8 encoded")
 		}
 		return nil
 	}
@@ -210,9 +210,9 @@ func (w *prostWalker) scalar(kind protoreflect.Kind, wireType protowire.Type) er
 }
 
 // skip passes over a field the message does not know.
-func (w *prostWalker) skip(wireType protowire.Type, tag uint32, ctx int) error {
+func (w *protoWalker) skip(wireType protowire.Type, tag uint32, ctx int) error {
 	if ctx == 0 {
-		return prostFail("recursion limit reached")
+		return protoFail("recursion limit reached")
 	}
 	var length uint64
 	switch wireType {
@@ -237,7 +237,7 @@ func (w *prostWalker) skip(wireType protowire.Type, tag uint32, ctx int) error {
 			}
 			if innerType == protowire.EndGroupType {
 				if innerTag != tag {
-					return prostFail("unexpected end group tag")
+					return protoFail("unexpected end group tag")
 				}
 				break
 			}
@@ -246,7 +246,7 @@ func (w *prostWalker) skip(wireType protowire.Type, tag uint32, ctx int) error {
 			}
 		}
 	case protowire.EndGroupType:
-		return prostFail("unexpected end group tag")
+		return protoFail("unexpected end group tag")
 	}
 	return w.advance(length)
 }

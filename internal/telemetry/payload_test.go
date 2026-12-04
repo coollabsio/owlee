@@ -484,7 +484,7 @@ func TestBucketsAndPercentiles(t *testing.T) {
 	equal(t, percentileMs(&slow, 0.99), 1_000_000.0)
 }
 
-func TestFloatsPrintAsSerdeJSON(t *testing.T) {
+func TestFloatsKeepAFractionOrExponent(t *testing.T) {
 	for value, want := range map[float64]string{
 		0: "0.0", 1: "1.0", -1.5: "-1.5", 0.25: "0.25", 637.704: "637.704",
 		1700000000130: "1700000000130.0", 1e16: "1e+16", 1.5e17: "1.5e+17", 1e15: "1000000000000000.0",
