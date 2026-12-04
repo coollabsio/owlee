@@ -2,6 +2,7 @@ import { ChevronLeft, Download, Search4 as Search, SidebarLeft, SidebarRight2, X
 import { type SyntheticEvent, useEffect, useState } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
 import { type Access, account, admin, allowed, home, manage, type NavLinkItem, type Product, products, settings } from "@/app/nav";
+import { NewVersionNotice } from "@/app/NewVersionNotice";
 import { CommandPalette, modKeyLabel } from "@/components/command-palette";
 import { ShortcutHelp } from "@/components/shortcut-help";
 import { toggleTheme } from "@/lib/shortcuts";
@@ -400,6 +401,7 @@ export function Shell() {
       <CommandPalette open={searchOpen} onClose={() => setSearchOpen(false)} onShowShortcuts={showShortcuts} />
       <ShortcutHelp open={helpOpen} onClose={() => setHelpOpen(false)} />
       <IconTooltips />
+      <NewVersionNotice />
     </div>
   );
 }

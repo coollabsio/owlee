@@ -1,7 +1,44 @@
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
+import { createHash } from "node:crypto";
 import { fileURLToPath, URL } from "node:url";
-import { defineConfig } from "vite";
+import { defineConfig, type Plugin } from "vite";
+
+// Sonner adds its CSS as a runtime <style> tag, which the CSP (`style-src 'self'`) blocks and reports as a console
+// error. `src/app/NewVersionNotice.tsx` bundles the same CSS from `sonner/dist/styles.css`.
+const sonnerNoRuntimeCss: Plugin = {
+  name: "owlee-sonner-no-runtime-css",
+  apply: "build",
+  transform(code, id) {
+    if (!/[\\/]sonner[\\/]dist[\\/]index\.m?js$/.test(id)) return;
+    const injector = "function __insertCSS(code) {";
+    if (!code.includes(injector)) throw new Error("sonner no longer defines __insertCSS: update owlee-sonner-no-runtime-css");
+    return code.replace(injector, `${injector} return;`);
+  },
+};
+
+// The revision is a hash of the bundle, not the git commit, so open tabs see a new version only when the app changed.
+// `NewVersionNotice` reads it from the `owlee-revision` meta tag and compares it with `/owlee-build.json`.
+const buildManifest: Plugin = {
+  name: "owlee-build-manifest",
+  apply: "build",
+  generateBundle: {
+    order: "post",
+    handler(_options, bundle) {
+      const index = bundle["index.html"];
+      if (index?.type !== "asset") throw new Error("owlee-build-manifest: index.html is not in the bundle");
+      const hash = createHash("sha256");
+      for (const file of Object.values(bundle).sort((a, b) => a.fileName.localeCompare(b.fileName))) {
+        hash.update(file.fileName).update(file.type === "chunk" ? file.code : file.source);
+      }
+      const revision = hash.digest("hex").slice(0, 16);
+      const html = String(index.source);
+      if (!html.includes("</head>")) throw new Error("owlee-build-manifest: index.html has no </head>");
+      index.source = html.replace("</head>", `  <meta name="owlee-revision" content="${revision}" />\n  </head>`);
+      this.emitFile({ type: "asset", fileName: "owlee-build.json", source: `${JSON.stringify({ revision })}\n` });
+    },
+  },
+};
 
 export default defineConfig({
   resolve: {
@@ -9,7 +46,7 @@ export default defineConfig({
       "@": fileURLToPath(new URL("./src", import.meta.url)),
     },
   },
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), sonnerNoRuntimeCss, buildManifest],
   build: {
     rollupOptions: {
       // The replay player is its own page, so rrweb never loads in the main bundle.

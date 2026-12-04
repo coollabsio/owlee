@@ -19,6 +19,7 @@
     "react-router": "^7.18.7",
     "reicon-react": "1.2.6",
     "rrweb-player": "2.3.1",
+    "sonner": "^2.0.8",
     "tailwind-merge": "^3.7.2"
   },
   "devDependencies": {
