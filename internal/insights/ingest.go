@@ -149,18 +149,23 @@ type intakeSite struct {
 	acceptWithoutOrigin     bool
 	// The error app that takes the site's `$exception` events, or nil.
 	posthogErrorAppID *string
+	// Whether that app stores replays.
+	posthogReplays bool
 }
 
 func (s *service) findIntakeSite(ctx context.Context, publicID string) (*intakeSite, error) {
 	var site intakeSite
 	var withoutOrigin int64
+	var replays sql.NullInt64
 	err := s.a.DB.QueryRowContext(ctx,
 		"SELECT s.id, s.domain, s.daily_quota, s.accept_without_origin, p.workspace_id, "+
 			// Only an app of the site's workspace, whatever the column holds.
 			"(SELECT a.id FROM error_apps a JOIN projects ap ON ap.id = a.project_id "+
+			"WHERE a.id = s.posthog_error_app_id AND ap.workspace_id = p.workspace_id), "+
+			"(SELECT a.replays_enabled FROM error_apps a JOIN projects ap ON ap.id = a.project_id "+
 			"WHERE a.id = s.posthog_error_app_id AND ap.workspace_id = p.workspace_id) "+
 			"FROM insight_sites s JOIN projects p ON p.id = s.project_id WHERE s.public_id = $1",
-		publicID).Scan(&site.id, &site.domain, &site.dailyQuota, &withoutOrigin, &site.workspaceID, &site.posthogErrorAppID)
+		publicID).Scan(&site.id, &site.domain, &site.dailyQuota, &withoutOrigin, &site.workspaceID, &site.posthogErrorAppID, &replays)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -168,6 +173,7 @@ func (s *service) findIntakeSite(ctx context.Context, publicID string) (*intakeS
 		return nil, err
 	}
 	site.acceptWithoutOrigin = withoutOrigin != 0
+	site.posthogReplays = replays.Int64 != 0
 	return &site, nil
 }
 

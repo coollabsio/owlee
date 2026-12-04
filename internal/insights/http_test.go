@@ -1602,7 +1602,10 @@ func TestPostHogScriptsLoadFromTheIntake(t *testing.T) {
 	if body := script("1.457.2-beta.1/web-vitals-with-attribution.js", 200).body; body == vitals || !strings.Contains(body, "postHogWebVitalsCallbacks") {
 		t.Fatalf("web-vitals-with-attribution.js: %.200s", body)
 	}
-	for _, path := range []string{"1.456.2/surveys.js", "surveys.js?v=1.456.2", "lazy-recorder.js"} {
+	if body := script("1.457.10/lazy-recorder.js", 200).body; !strings.Contains(body, "initSessionRecording") || len(body) < 100_000 {
+		t.Fatalf("lazy-recorder.js: %d bytes", len(body))
+	}
+	for _, path := range []string{"1.456.2/surveys.js", "surveys.js?v=1.456.2", "recorder.js"} {
 		if got := script(path, 200); got.body != "" || got.header.Get("Content-Length") != "0" {
 			t.Fatalf("%s: %q", path, got.body)
 		}

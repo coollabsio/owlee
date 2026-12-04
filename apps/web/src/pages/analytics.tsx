@@ -842,7 +842,8 @@ function PostHogCard({ site }: { site: InsightSite }) {
           </Field>
         </div>
         <p className="text-[0.8125rem] text-[var(--ui-fg-faint)]">
-          Errors that PostHog SDKs capture go to this error app, under its rules, and the SDKs report uncaught errors. None drops them.
+          Errors that PostHog SDKs capture go to this error app, under its rules, and the SDKs report uncaught errors. When the app stores
+          replays, posthog-js records sessions there too, unless it runs with <code>cookieless_mode: "always"</code>. None drops them.
         </p>
         <div className="sm:w-72">
           <Field label="Send logs to">

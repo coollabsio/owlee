@@ -27,6 +27,7 @@ A call that goes up this list is a field of `app.Hooks`. The owner sets it in `R
 | `Hooks.PruneExpired` | `ops` (retention) | the `status` scheduler, hourly |
 | `Hooks.HostRedirect` | `insights` (custom-domain short links) | `server`, before the web app is served |
 | `Hooks.PosthogException` | `errortrack` (the error intake) | `insights`, for a `$exception` event of a site that names an error app |
+| `Hooks.PosthogRecording` | `errortrack` (the replay intake) | `insights`, for the `$snapshot` events of a site that names an error app |
 
 ## Shared base
 

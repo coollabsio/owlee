@@ -16,7 +16,7 @@ curl -fsS "https://registry.npmjs.org/posthog-js/-/posthog-js-$version.tgz" -o "
 [ "sha512-$(openssl dgst -sha512 -binary "$work/package.tgz" | base64 -w0)" = "$integrity" ] ||
 	{ echo "the tarball does not match the registry's integrity" >&2; exit 1; }
 
-files=(dist/array.js dist/web-vitals.js dist/web-vitals-with-attribution.js LICENSE)
+files=(dist/array.js dist/web-vitals.js dist/web-vitals-with-attribution.js dist/lazy-recorder.js LICENSE)
 tar -xzf "$work/package.tgz" -C "$work" --no-same-owner "${files[@]/#/package/}"
 for file in "${files[@]}"; do
 	cp "$work/package/$file" "$target/"
