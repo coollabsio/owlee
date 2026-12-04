@@ -1571,3 +1571,48 @@ func TestAResentPostHogBatchIsCountedOnce(t *testing.T) {
 		}
 	})
 }
+
+func TestPostHogScriptsLoadFromTheIntake(t *testing.T) {
+	env := apptest.New(t)
+	script := func(path string, status int) response {
+		t.Helper()
+		got := expect(t, call(t, env, nil, "GET", "/api/posthog/static/"+path, nil), status)
+		if status == 200 {
+			for name, want := range map[string]string{
+				"Content-Type": "application/javascript; charset=utf-8", "Cache-Control": "public, max-age=86400",
+				"X-Content-Type-Options": "nosniff",
+			} {
+				if value := got.header.Get(name); value != want {
+					t.Fatalf("%s %s: %q", path, name, value)
+				}
+			}
+		}
+		return got
+	}
+	if body := script("array.js", 200).body; !strings.Contains(body, "posthog") || len(body) < 100_000 {
+		t.Fatalf("array.js: %d bytes", len(body))
+	}
+	vitals := script("1.2.3/web-vitals.js", 200).body
+	if !strings.Contains(vitals, "postHogWebVitalsCallbacks") {
+		t.Fatalf("web-vitals.js: %.200s", vitals)
+	}
+	if body := script("web-vitals.js?v=1.2.3", 200).body; body != vitals {
+		t.Fatal("web-vitals.js differs without the version in the path")
+	}
+	if body := script("1.457.2-beta.1/web-vitals-with-attribution.js", 200).body; body == vitals || !strings.Contains(body, "postHogWebVitalsCallbacks") {
+		t.Fatalf("web-vitals-with-attribution.js: %.200s", body)
+	}
+	for _, path := range []string{"1.456.2/surveys.js", "surveys.js?v=1.456.2", "lazy-recorder.js"} {
+		if got := script(path, 200); got.body != "" || got.header.Get("Content-Length") != "0" {
+			t.Fatalf("%s: %q", path, got.body)
+		}
+	}
+	head := expect(t, call(t, env, nil, "HEAD", "/api/posthog/static/array.js", nil), 200)
+	if head.body != "" || head.header.Get("Content-Type") != "application/javascript; charset=utf-8" {
+		t.Fatalf("HEAD: %q %v", head.body, head.header)
+	}
+	for _, path := range []string{"abc/x.js", "1.2/x.js", "..%2Fx.js", "1.2.3/..%2Fx.js", "a/b/c.js", "1.2.3/a/b.js", "array.css", "1.2.3/", "x%20y.js"} {
+		script(path, 404)
+	}
+	expect(t, call(t, env, nil, "POST", "/api/posthog/static/array.js", nil), 405)
+}

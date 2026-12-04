@@ -28,3 +28,14 @@ The tracker source in this repository is internal/insights/tracker.js.
 IP geolocation databases are optional and are not bundled. DB-IP Lite, when
 you supply it through OWLEE_GEOIP_PATH, is a separate work from DB-IP
 (https://db-ip.com) and is not covered by the MIT notice above.
+
+Owlee serves array.js, web-vitals.js and web-vitals-with-attribution.js of
+posthog-js unmodified, from internal/insights/posthog-js.
+
+posthog-js
+https://github.com/PostHog/posthog-js
+Copyright 2020 Posthog / Hiberly, Inc.
+Copyright 2015 Mixpanel, Inc.
+
+Licensed under the Apache License, Version 2.0, with parts under the MIT
+License. The full license is internal/insights/posthog-js/LICENSE.

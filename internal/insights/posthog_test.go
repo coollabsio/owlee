@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -192,5 +193,11 @@ func TestAnEventKeepsOnlyAValidUUID(t *testing.T) {
 		if !ok || text(payload.uuid) != want {
 			t.Fatalf("%s: uuid = %s", event, text(payload.uuid))
 		}
+	}
+}
+
+func TestTheEmbeddedArrayJSIsThePinnedRelease(t *testing.T) {
+	if !strings.Contains(posthogArrayJS, `"`+posthogJSVersion+`"`) {
+		t.Fatalf("array.js is not posthog-js %s", posthogJSVersion)
 	}
 }
