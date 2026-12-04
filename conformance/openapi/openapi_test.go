@@ -399,7 +399,7 @@ func TestTheDocumentIsPublicAndNamesThisInstance(t *testing.T) {
 		for _, caller := range []*harness.Client{s.Anon(), editor.WithBearer(tok)} {
 			r := caller.Get(uri).Expect(200)
 			r.Eq("openapi", "3.1.0").
-				Eq("info.version", "1.4.0").
+				Eq("info.version", "1.5.0").
 				// The instance's public origin, which the harness serves on.
 				Eq("servers", []any{map[string]any{"url": s.URL + "/api"}})
 			for name, want := range map[string]string{

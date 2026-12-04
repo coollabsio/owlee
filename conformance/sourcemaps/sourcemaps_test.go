@@ -39,7 +39,7 @@ func TestDiscoveryRoutes(t *testing.T) {
 		"concurrency":      4,
 		"hashAlgorithm":    "sha1",
 		"compression":      []string{"gzip"},
-		"accept":           []string{"artifact_bundles", "artifact_bundles_v2"},
+		"accept":           []string{"artifact_bundles", "artifact_bundles_v2", "proguard"},
 	})
 }
 
@@ -284,7 +284,7 @@ func TestResolvesFramesAtIngest(t *testing.T) {
 		"sourcemap": urlA, "resolved_with": "debug_id", "orig_lineno": 3, "orig_colno": 846, "orig_function": "e", "orig_abs_path": urlA,
 	})
 	first.Eq("raw.errors", []any{map[string]any{"type": "js_invalid_source", "url": urlA, "debug_id": buildADebugID}})
-	eq(t, harness.At(parse, "minified"), map[string]any{"url": urlA, "absPath": urlA, "function": "e", "lineno": 3, "colno": 846}, "minified")
+	eq(t, harness.At(parse, "minified"), map[string]any{"kind": "sourcemap", "url": urlA, "absPath": urlA, "function": "e", "lineno": 3, "colno": 846}, "minified")
 	first.Eq("processingErrors", []any{map[string]any{"type": "js_invalid_source", "url": urlA, "debugId": buildADebugID}})
 
 	if usedAt := r.lastUsedAt(a, buildADebugID); usedAt <= twoDaysAgo+day {
@@ -345,6 +345,8 @@ func TestListsBundlesPerApp(t *testing.T) {
 	eq(t, []any{harness.At(listed, "0.id"), harness.At(listed, "1.id")}, []string{cli, built}, "newest first")
 	eq(t, listed[1], map[string]any{
 		"id":           built,
+		"kind":         "sourcemap",
+		"debugId":      nil,
 		"release":      "shop@1.0.0",
 		"dist":         "web",
 		"fileCount":    1,

@@ -916,12 +916,12 @@ export type Frame = {
   preContext: string[];
   postContext: string[];
   inApp: boolean;
-  /** Where the frame pointed before a source map resolved it. Null when no source map was used. */
-  minified: { url: string; absPath: string | null; function: string | null; lineno: number | null; colno: number | null } | null;
+  /** Where the frame pointed before a source map or a ProGuard mapping resolved it. Null when neither was used. `url` is the obfuscated class for ProGuard. */
+  minified: { kind: "sourcemap" | "proguard"; url: string; absPath: string | null; function: string | null; lineno: number | null; colno: number | null } | null;
 };
 
 export type ProcessingError = {
-  type: "js_no_source" | "js_invalid_source" | "js_too_many_sources";
+  type: "js_no_source" | "js_invalid_source" | "js_too_many_sources" | "proguard_missing_mapping";
   url: string;
   debugId: string;
 };
@@ -929,6 +929,10 @@ export type ProcessingError = {
 /** An uploaded source map bundle as one app sees it. Counts and size are of that app's files. */
 export type SourceMapBundle = {
   id: string;
+  /** A source map artifact bundle, or one ProGuard mapping. */
+  kind: "sourcemap" | "proguard";
+  /** The UUID of a ProGuard mapping. */
+  debugId: string | null;
   release: string | null;
   dist: string | null;
   fileCount: number;
@@ -973,7 +977,7 @@ export type NormalizedEvent = {
   fingerprint: string;
   sdk?: { name: string; version: string } | null;
   exceptions: ExceptionInfo[];
-  /** Source map problems found at ingest. */
+  /** Source map and ProGuard problems found at ingest. */
   processingErrors: ProcessingError[];
   breadcrumbs: Breadcrumb[];
   tags: { key: string; value: string }[];

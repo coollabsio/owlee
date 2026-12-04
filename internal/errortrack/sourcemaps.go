@@ -146,7 +146,8 @@ func (h *handlers) chunkOptions(w http.ResponseWriter, r *http.Request) error {
 		"concurrency":      4,
 		"hashAlgorithm":    "sha1",
 		"compression":      []string{"gzip"},
-		"accept":           []string{"artifact_bundles", "artifact_bundles_v2"},
+		// sentry-cli 2.x uploads ProGuard mappings in chunks only with `proguard`.
+		"accept": []string{"artifact_bundles", "artifact_bundles_v2", "proguard"},
 	})
 	return nil
 }
@@ -551,7 +552,11 @@ func storeBundle(ctx context.Context, db *platform.Database, workspaceID platfor
 // bundleView is a bundle as one app sees it: the counts and size are of that
 // app's files.
 type bundleView struct {
-	ID           string                    `json:"id"`
+	ID string `json:"id"`
+	// `sourcemap` or `proguard`.
+	Kind string `json:"kind"`
+	// The UUID of a ProGuard mapping, null for a source map bundle.
+	DebugID      *string                   `json:"debugId"`
 	Release      *string                   `json:"release"`
 	Dist         *string                   `json:"dist"`
 	FileCount    int64                     `json:"fileCount"`
@@ -593,13 +598,13 @@ func (h *handlers) listBundles(w http.ResponseWriter, r *http.Request) error {
 	}
 	args = append(args, paging.Fetch())
 	rows, err := h.a.DB.QueryContext(ctx,
-		"SELECT b.id, b.release, b.dist, b.skipped_count, b.created_at, "+
+		"SELECT b.id, b.kind, b.release, b.dist, b.skipped_count, b.created_at, "+
 			"CAST(COUNT(f.debug_id) AS BIGINT) AS file_count, CAST(COALESCE(SUM(f.size), 0) AS BIGINT) AS size, "+
-			"MAX(f.last_used_at) AS last_used_at "+
+			"MAX(f.last_used_at) AS last_used_at, MIN(f.debug_id) AS debug_id "+
 			"FROM sourcemap_bundle_apps ba JOIN sourcemap_bundles b ON b.id = ba.bundle_id "+
 			"LEFT JOIN sourcemap_files f ON f.app_id = ba.app_id AND f.bundle_id = b.id "+
 			"WHERE ba.app_id = $1 "+keyset+" "+
-			"GROUP BY b.id, b.release, b.dist, b.skipped_count, b.created_at "+
+			"GROUP BY b.id, b.kind, b.release, b.dist, b.skipped_count, b.created_at "+
 			"ORDER BY b.created_at DESC, b.id DESC LIMIT "+limit, args...)
 	if err != nil {
 		return err
@@ -610,9 +615,13 @@ func (h *handlers) listBundles(w http.ResponseWriter, r *http.Request) error {
 		var view bundleView
 		var createdAt int64
 		var lastUsedAt sql.NullInt64
-		if err := rows.Scan(&view.ID, &view.Release, &view.Dist, &view.SkippedCount, &createdAt,
-			&view.FileCount, &view.Size, &lastUsedAt); err != nil {
+		var debugID *string
+		if err := rows.Scan(&view.ID, &view.Kind, &view.Release, &view.Dist, &view.SkippedCount, &createdAt,
+			&view.FileCount, &view.Size, &lastUsedAt, &debugID); err != nil {
 			return err
+		}
+		if view.Kind == "proguard" {
+			view.DebugID = debugID
 		}
 		view.CreatedAt = platform.FromMillis(createdAt)
 		if lastUsedAt.Valid {
@@ -692,6 +701,7 @@ func (h *handlers) deleteBundle(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	sourcemaps(h.a).forget(found.ID, ids)
+	proguardMappings(h.a).forget(found.ID, ids)
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }

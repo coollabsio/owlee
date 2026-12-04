@@ -57,6 +57,8 @@ type IngestConfig struct {
 	SourcemapCacheMB int
 	// Days a source map file stays after its last use.
 	SourcemapRetentionDays int64
+	// The compressed bytes of ProGuard mappings one error app may keep.
+	ProguardMaxAppBytes int
 	// Token buckets of envelopes with replay items and no event. The burst is a quarter of the rate.
 	ReplayRateAppPerMin uint32
 	ReplayRateIPPerMin  uint32
@@ -111,6 +113,7 @@ func DefaultIngestConfig() IngestConfig {
 		SourcemapMaxBundleBytes: 100 * 1024 * 1024,
 		SourcemapCacheMB:        128,
 		SourcemapRetentionDays:  90,
+		ProguardMaxAppBytes:     1024 * 1024 * 1024,
 		ReplayRateAppPerMin:     1200,
 		ReplayRateIPPerMin:      120,
 		ReplayRetentionDays:     14,
@@ -605,6 +608,7 @@ func applyIngestEnv(ingest *IngestConfig) error {
 		size("OWLEE_SOURCEMAP_MAX_BUNDLE_BYTES", &ingest.SourcemapMaxBundleBytes),
 		size("OWLEE_SOURCEMAP_CACHE_MB", &ingest.SourcemapCacheMB),
 		positive("OWLEE_SOURCEMAP_RETENTION_DAYS", &ingest.SourcemapRetentionDays, 1),
+		size("OWLEE_PROGUARD_MAX_APP_BYTES", &ingest.ProguardMaxAppBytes),
 		rate("OWLEE_REPLAY_RATE_APP_PER_MIN", &ingest.ReplayRateAppPerMin),
 		rate("OWLEE_REPLAY_RATE_IP_PER_MIN", &ingest.ReplayRateIPPerMin),
 		positive("OWLEE_REPLAY_RETENTION_DAYS", &ingest.ReplayRetentionDays, 1),

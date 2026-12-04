@@ -262,6 +262,9 @@ func (h *handlers) acceptEvent(r *http.Request, target *errorApp, event *normali
 	if err != nil {
 		return accepted{}, err
 	}
+	if event, err = h.resolveProguard(ctx, target.ID, event); err != nil {
+		return accepted{}, err
+	}
 	global, err := quota.ErrorQuota(ctx, h.a.DB)
 	if err != nil {
 		return accepted{}, err

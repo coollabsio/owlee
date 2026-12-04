@@ -2,9 +2,9 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Owlee API",
-    "version": "1.4.0",
+    "version": "1.5.0",
     "license": { "name": "Apache-2.0", "identifier": "Apache-2.0" },
-    "description": "The Owlee API for error tracking, uptime monitors and status pages, web analytics and short links, OpenTelemetry data, and the workspace itself. Scripts, code generators, and AI tools call it with a personal API token.\n\n## Authentication\n\nSend an API token in the `Authorization` header: `Authorization: Bearer owl_...`. Create a token in **Settings > API & MCP**. Owlee shows a token once. A token belongs to one user in one workspace, and its workspace comes from the token. If the request has an `X-Owlee-Workspace` header that names another workspace, the result is 404. A token can never do more than its owner's current role allows. A missing, unknown, expired, or paused token gets 401.\n\n## Scopes\n\nA token has scopes of the form `<product>:<access>`. This version has `errors:read`, `errors:write`, `errors:delete`, `replays:read`, `projects:read`, `projects:write`, `projects:delete`, `status:read`, `status:write`, `status:delete`, `agents:read`, `agents:write`, `agents:delete`, `notifications:read`, `notifications:write`, `notifications:delete`, `insights:read`, `insights:write`, `insights:delete`, `domains:read`, `domains:write`, `domains:delete`, `telemetry:read`, `sources:read`, `sources:write`, `sources:delete`, `workspace:read`, `workspace:write`, `workspace:delete`, `members:read`, `members:write`, `members:delete`, `audit:read`, `privacy:read`, `privacy:delete`, `admin:read`, `admin:write`, and `admin:delete`. `replays:read` reaches replay recordings, and `errors:read` reaches the replay list and metadata. The scope `sourcemaps:write` is for source map uploads with sentry-cli and the Sentry bundler plugins, and reaches no route in this document. The request method gives the scope a route needs: `GET` and `HEAD` need `read`, `DELETE` needs `delete`, and the other methods need `write`. Each operation names its scope in `x-required-scope`. A token without that scope gets 403 with the code `missing_scope`. A member of the workspace (not an owner or admin) gets 403 `forbidden` on routes that change data. Only an installation admin can create a token with `admin` scopes, and only the workspace owner one with `workspace:delete`.\n\n## Resource limits\n\nA token can be limited to some projects and error apps. A resource outside the limit is hidden: a list leaves it out, and a lookup by id returns 404, the same as a resource in another workspace. A limited token that creates an app outside its listed projects gets 403 `resource_not_allowed`. Routes about the whole workspace (members, invitations, the audit log, privacy requests, notification channels, domains, inviting members and changing their roles, creating a project, renaming and deleting the workspace, and the `admin` routes) need a token without a resource limit, and a limited token gets 403 `resource_not_allowed`.\n\n## Errors\n\nAn error response is a JSON problem document (RFC 9457 shape) with the fields `type` (a URI), `title`, `status` (the HTTP status), `code` (a stable machine-readable code such as `not_found`, `missing_scope`, `resource_not_allowed`, `validation_failed`, or `bad_request`), `detail` (a sentence for a person), and, on 422 only, `fields` (an object that maps each invalid field to a message). Branch on `code`, not on `title` or `detail`.\n\n## Paging\n\nList routes that page return `nextCursor`. Send it back as the `cursor` query parameter to get the next page. `nextCursor` is `null` on the last page. A cursor is opaque.\n\n## Versioning\n\nThis document is v1 of the API, at `/api/v1/openapi.json`. `/api/openapi.json` always serves the newest version. A new field or route raises the minor version of `info.version`. A removed or changed field or route makes a new major version with a new URL, and v1 stays while its routes exist.\n\n## MCP\n\nThe same token works with the remote MCP server at `/api/mcp` (Streamable HTTP, JSON responses). Its tools have the same names as the `operationId` of the matching operations here, such as `list_issues` and `update_issue_status`."
+    "description": "The Owlee API for error tracking, uptime monitors and status pages, web analytics and short links, OpenTelemetry data, and the workspace itself. Scripts, code generators, and AI tools call it with a personal API token.\n\n## Authentication\n\nSend an API token in the `Authorization` header: `Authorization: Bearer owl_...`. Create a token in **Settings > API & MCP**. Owlee shows a token once. A token belongs to one user in one workspace, and its workspace comes from the token. If the request has an `X-Owlee-Workspace` header that names another workspace, the result is 404. A token can never do more than its owner's current role allows. A missing, unknown, expired, or paused token gets 401.\n\n## Scopes\n\nA token has scopes of the form `<product>:<access>`. This version has `errors:read`, `errors:write`, `errors:delete`, `replays:read`, `projects:read`, `projects:write`, `projects:delete`, `status:read`, `status:write`, `status:delete`, `agents:read`, `agents:write`, `agents:delete`, `notifications:read`, `notifications:write`, `notifications:delete`, `insights:read`, `insights:write`, `insights:delete`, `domains:read`, `domains:write`, `domains:delete`, `telemetry:read`, `sources:read`, `sources:write`, `sources:delete`, `workspace:read`, `workspace:write`, `workspace:delete`, `members:read`, `members:write`, `members:delete`, `audit:read`, `privacy:read`, `privacy:delete`, `admin:read`, `admin:write`, and `admin:delete`. `replays:read` reaches replay recordings, and `errors:read` reaches the replay list and metadata. The scope `sourcemaps:write` is for source map and ProGuard mapping uploads with sentry-cli and the Sentry bundler and Gradle plugins, and reaches no route in this document. The request method gives the scope a route needs: `GET` and `HEAD` need `read`, `DELETE` needs `delete`, and the other methods need `write`. Each operation names its scope in `x-required-scope`. A token without that scope gets 403 with the code `missing_scope`. A member of the workspace (not an owner or admin) gets 403 `forbidden` on routes that change data. Only an installation admin can create a token with `admin` scopes, and only the workspace owner one with `workspace:delete`.\n\n## Resource limits\n\nA token can be limited to some projects and error apps. A resource outside the limit is hidden: a list leaves it out, and a lookup by id returns 404, the same as a resource in another workspace. A limited token that creates an app outside its listed projects gets 403 `resource_not_allowed`. Routes about the whole workspace (members, invitations, the audit log, privacy requests, notification channels, domains, inviting members and changing their roles, creating a project, renaming and deleting the workspace, and the `admin` routes) need a token without a resource limit, and a limited token gets 403 `resource_not_allowed`.\n\n## Errors\n\nAn error response is a JSON problem document (RFC 9457 shape) with the fields `type` (a URI), `title`, `status` (the HTTP status), `code` (a stable machine-readable code such as `not_found`, `missing_scope`, `resource_not_allowed`, `validation_failed`, or `bad_request`), `detail` (a sentence for a person), and, on 422 only, `fields` (an object that maps each invalid field to a message). Branch on `code`, not on `title` or `detail`.\n\n## Paging\n\nList routes that page return `nextCursor`. Send it back as the `cursor` query parameter to get the next page. `nextCursor` is `null` on the last page. A cursor is opaque.\n\n## Versioning\n\nThis document is v1 of the API, at `/api/v1/openapi.json`. `/api/openapi.json` always serves the newest version. A new field or route raises the minor version of `info.version`. A removed or changed field or route makes a new major version with a new URL, and v1 stays while its routes exist.\n\n## MCP\n\nThe same token works with the remote MCP server at `/api/mcp` (Streamable HTTP, JSON responses). Its tools have the same names as the `operationId` of the matching operations here, such as `list_issues` and `update_issue_status`."
   },
   "servers": [{ "url": "/api" }],
   "security": [{ "bearerAuth": [] }],
@@ -292,7 +292,7 @@
       "get": {
         "operationId": "list_sourcemap_bundles",
         "summary": "List an app's source map bundles",
-        "description": "The uploaded bundles linked to the app, newest first, at most `limit` per page (default and maximum 50). The file count, size, and last use are of this app's files.",
+        "description": "The uploaded bundles linked to the app, newest first, at most `limit` per page (default and maximum 50). A ProGuard mapping is a bundle of kind `proguard` with one file. The file count, size, and last use are of this app's files.",
         "tags": ["Source maps"],
         "x-required-scope": "errors:read",
         "parameters": [
@@ -4185,9 +4185,11 @@
       },
       "SourceMapBundle": {
         "type": "object",
-        "required": ["id", "release", "dist", "fileCount", "skippedCount", "size", "createdAt", "lastUsedAt"],
+        "required": ["id", "kind", "debugId", "release", "dist", "fileCount", "skippedCount", "size", "createdAt", "lastUsedAt"],
         "properties": {
           "id": { "type": "string" },
+          "kind": { "type": "string", "enum": ["sourcemap", "proguard"], "description": "A source map artifact bundle, or one ProGuard mapping." },
+          "debugId": { "type": ["string", "null"], "description": "The UUID of a ProGuard mapping. `null` for a source map bundle, and when the app has no file of the mapping left." },
           "release": { "type": ["string", "null"] },
           "dist": { "type": ["string", "null"] },
           "fileCount": { "type": "integer", "description": "Source maps of this app from the bundle." },
@@ -4385,13 +4387,14 @@
           "postContext": { "type": "array", "items": { "type": "string" } },
           "inApp": { "type": "boolean" },
           "minified": {
-            "description": "Where the frame pointed before a source map resolved it. `null` when no source map was used.",
+            "description": "Where the frame pointed before a source map or a ProGuard mapping resolved it. `null` when neither was used.",
             "oneOf": [
               {
                 "type": "object",
-                "required": ["url", "absPath", "function", "lineno", "colno"],
+                "required": ["kind", "url", "absPath", "function", "lineno", "colno"],
                 "properties": {
-                  "url": { "type": "string", "description": "The minified file the source map belongs to." },
+                  "kind": { "type": "string", "enum": ["sourcemap", "proguard"] },
+                  "url": { "type": "string", "description": "The minified file the source map belongs to, or the obfuscated class." },
                   "absPath": { "type": ["string", "null"] },
                   "function": { "type": ["string", "null"] },
                   "lineno": { "type": ["integer", "null"], "minimum": 0 },
@@ -4464,12 +4467,12 @@
           "exceptions": { "type": "array", "items": { "$ref": "#/components/schemas/Exception" } },
           "processingErrors": {
             "type": "array",
-            "description": "Source map problems found at ingest.",
+            "description": "Source map and ProGuard problems found at ingest. A `proguard_missing_mapping` entry has an empty `url`, and its `debugId` is the mapping's UUID.",
             "items": {
               "type": "object",
               "required": ["type", "url", "debugId"],
               "properties": {
-                "type": { "type": "string", "enum": ["js_no_source", "js_invalid_source", "js_too_many_sources"] },
+                "type": { "type": "string", "enum": ["js_no_source", "js_invalid_source", "js_too_many_sources", "proguard_missing_mapping"] },
                 "url": { "type": "string" },
                 "debugId": { "type": "string" }
               }

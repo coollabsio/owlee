@@ -45,6 +45,7 @@ func Register(r *app.Routes, a *app.App) {
 	r.Product(app.ProductErrors, "GET /error-issues/{id}/events/{event_id}/neighbors", h.eventNeighbors)
 	r.Product(app.ProductErrors, "GET /error-events/{id}", h.getEvent)
 	h.registerSourcemaps(r)
+	h.registerProguard(r)
 
 	// Recordings need the `replays:read` scope. `errors:read` reaches the
 	// replay list and metadata only.

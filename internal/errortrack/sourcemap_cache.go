@@ -180,8 +180,9 @@ func loadSourcemap(ctx context.Context, a *app.App, appID string, id uuid.UUID) 
 	var usedAt int64
 	var location, bundleID string
 	err := a.DB.QueryRowContext(ctx,
-		"SELECT map_gz, minified_gz, last_used_at, location, bundle_id FROM sourcemap_files "+
-			"WHERE app_id = $1 AND debug_id = $2",
+		"SELECT f.map_gz, f.minified_gz, f.last_used_at, f.location, f.bundle_id FROM sourcemap_files f "+
+			"JOIN sourcemap_bundles b ON b.id = f.bundle_id "+
+			"WHERE f.app_id = $1 AND f.debug_id = $2 AND b.kind = 'sourcemap'",
 		appID, id.String()).Scan(&mapGz, &minifiedGz, &usedAt, &location, &bundleID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
