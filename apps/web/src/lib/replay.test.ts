@@ -51,6 +51,23 @@ test("one history change shows once: the SDK records it as a navigation breadcru
   ]);
 });
 
+test("the timeline reads page loads and posthog-js page changes once each", () => {
+  const events = [
+    { type: 4, timestamp: 1_000, data: { href: "https://shop.example/cart", width: 1280, height: 720 } },
+    { type: 2, timestamp: 1_001, data: {} },
+    { type: 5, timestamp: 1_002, data: { tag: "$pageview", payload: { href: "https://shop.example/cart" } } },
+    { type: 6, timestamp: 1_100, data: { plugin: "rrweb/console@1", payload: { level: "log", payload: ["hi"] } } },
+    { type: 5, timestamp: 2_000, data: { tag: "$url_changed", payload: { href: "https://shop.example/checkout" } } },
+    { type: 4, timestamp: 2_001, data: { href: "https://shop.example/checkout" } },
+    { type: 4, timestamp: 3_000, data: { href: "https://shop.example/cart" } },
+  ];
+  expect(replayTimeline(events, [])).toEqual([
+    { kind: "navigation", atMs: 1_000, label: "https://shop.example/cart", detail: null },
+    { kind: "navigation", atMs: 2_000, label: "https://shop.example/checkout", detail: null },
+    { kind: "navigation", atMs: 3_000, label: "https://shop.example/cart", detail: null },
+  ]);
+});
+
 test("watch replay opens 5 seconds before the error, never before the start", () => {
   const replay = { id: "r1", startedMs: Date.parse("2026-11-23T10:00:00Z") };
   expect(watchReplayPath("a1", replay, "2026-11-23T10:01:00Z")).toBe("/errors/replays/a1/r1?t=55000");

@@ -29,7 +29,8 @@ import (
 // the address and user agent, as for the tracker. (insights::posthog)
 //
 // A `$exception` event goes to the error app the site names, through
-// app.Hooks.PosthogException, and nothing of it lands in analytics.
+// app.Hooks.PosthogException, and nothing of it lands in analytics. So do the
+// session recordings of posthog-js, through app.Hooks.PosthogRecording.
 
 const (
 	// posthogMaxBody is before and after gzip. A batch of 100 browser events is about 300 KiB.
@@ -53,6 +54,10 @@ func registerPosthog(r *app.Routes, s *service) {
 	for _, path := range []string{"/posthog/flags", "/posthog/flags/"} {
 		r.Ingest("POST "+path, flags)
 		r.Ingest("GET "+path, flags)
+		r.Ingest("OPTIONS "+path, preflight)
+	}
+	for _, path := range []string{"/posthog/s", "/posthog/s/"} {
+		r.Ingest("POST "+path, s.recordings)
 		r.Ingest("OPTIONS "+path, preflight)
 	}
 	r.Ingest("GET /posthog/array/{token}/config", s.remoteConfig)
@@ -102,8 +107,9 @@ func logsPreflight(w http.ResponseWriter, _ *http.Request) error {
 
 // remoteConfig is the config that PostHog's SDKs fetch at start-up. Without it
 // posthog-js stops gzipping its batches. It describes what the intake keeps:
-// no feature flags, autocapture, recordings, surveys or heatmaps, and
-// uncaught errors only when the site names an error app.
+// no feature flags, autocapture, surveys or heatmaps, uncaught errors only
+// when the site names an error app, and recordings only when that app stores
+// replays. posthog-js keeps its masking defaults, as the answer names none.
 // `autocapture_opt_out` must never be false, as false turns autocapture on.
 func (s *service) remoteConfig(w http.ResponseWriter, r *http.Request) error {
 	withCORS(w)
@@ -130,6 +136,10 @@ func (s *service) remoteConfig(w http.ResponseWriter, r *http.Request) error {
 	if site.posthogErrorAppID != nil {
 		config["autocaptureExceptions"] = true
 		config["errorTracking"] = obj{"autocaptureExceptions": true, "suppressionRules": []any{}}
+		// Relative to the api_host. No sample rate, minimum duration or network capture.
+		if site.posthogReplays {
+			config["sessionRecording"] = obj{"endpoint": "/s/", "consoleLogRecordingEnabled": true}
+		}
 	}
 	app.WriteJSON(w, http.StatusOK, config)
 	return nil
@@ -168,6 +178,62 @@ func (s *service) capture(w http.ResponseWriter, r *http.Request) error {
 	// `status` answers the legacy routes and `results` the v1 route. An event
 	// that v1 does not list counts as delivered.
 	app.WriteJSON(w, http.StatusOK, obj{"status": 1, "results": obj{}})
+	return nil
+}
+
+// recordings takes the session recordings that posthog-js sends to `/s/`:
+// gzip JSON, one request per session and window, of `$snapshot` events. They
+// pass the site's origin and domain checks, then go to the error app the site
+// names, whose replay rules apply. Without a link they are dropped with 200,
+// which posthog-js does not retry. Nothing lands in analytics.
+func (s *service) recordings(w http.ResponseWriter, r *http.Request) error {
+	withCORS(w)
+	client := app.ClientOf(s.a.Config, r)
+	// The bucket of Sentry envelopes with replay items alone.
+	if decision := s.a.Limits.ReplayIP.Check("replay-ip:" + client.LimitKey); !decision.Allowed {
+		return app.Limited(decision.RetryAfterSecs)
+	}
+	raw, refused, err := readIngestBody(w, r, s.a.Config.Ingest.ReplayMaxBodyBytes)
+	if refused {
+		return err
+	}
+	body, ok := parsePosthogBody(raw)
+	if !ok {
+		return invalidBody()
+	}
+	var bearer *string
+	if token, ok := app.BearerToken(r.Header); ok {
+		bearer = &token
+	}
+	token, events := unpackPosthog(body, bearer)
+	if token == nil {
+		return app.Field("api_key", "Project token is missing.")
+	}
+	site, err := s.findIntakeSite(r.Context(), *token)
+	if err != nil {
+		return err
+	}
+	if site == nil {
+		return app.Field("api_key", "Unknown project token.")
+	}
+	if err := s.admit(r.Context(), site, r.Header); err != nil {
+		return err
+	}
+	if site.posthogErrorAppID != nil && s.a.Hooks.PosthogRecording != nil {
+		var snapshots []map[string]any
+		for _, event := range events[:min(len(events), posthogMaxEvents)] {
+			object, _ := event.(map[string]any)
+			if other := eventToken(event); object["event"] == "$snapshot" && (other == nil || *other == *token) {
+				snapshots = append(snapshots, object)
+			}
+		}
+		if len(snapshots) > 0 {
+			if err := s.a.Hooks.PosthogRecording(r, *site.posthogErrorAppID, snapshots); err != nil {
+				return err
+			}
+		}
+	}
+	app.WriteJSON(w, http.StatusOK, obj{"status": 1})
 	return nil
 }
 

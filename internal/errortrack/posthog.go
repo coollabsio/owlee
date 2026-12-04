@@ -94,9 +94,14 @@ func posthogToSentry(r *http.Request, event map[string]any, at int64) map[string
 		out["sdk"] = sdk
 	}
 	// PostHog keys a recording by the session id. A key with `session` in it
-	// would be scrubbed as a secret.
+	// would be scrubbed as a secret. `replayId` links the replay, as the Sentry
+	// SDKs set it.
 	if session := stringField(props, "$session_id"); session != nil {
-		out["tags"] = map[string]any{"posthog_replay_id": *session}
+		tags := map[string]any{"posthog_replay_id": *session}
+		if replayID, ok := posthogReplayID(*session); ok {
+			tags["replayId"] = replayID
+		}
+		out["tags"] = tags
 	}
 	contexts := map[string]any{}
 	for name, keys := range map[string][2]string{

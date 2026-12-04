@@ -1869,7 +1869,7 @@
         "summary": "Send errors from PostHog SDKs to an error app",
         "tags": ["Sites"],
         "x-required-scope": "insights:write",
-        "description": "The error app that takes the `$exception` events of the site's PostHog SDKs, or `null` to drop them. The app's own rules apply to them. The app must be in the same workspace, and a token with a resource limit must reach it.",
+        "description": "The error app that takes the `$exception` events and the posthog-js session recordings of the site, or `null` to drop them. The app's own rules apply to them, and recordings need the app's replays on. The app must be in the same workspace, and a token with a resource limit must reach it.",
         "requestBody": {
           "required": true,
           "content": {
@@ -5191,7 +5191,7 @@
           "accept_without_origin": { "type": "boolean" },
           "posthog_error_app_id": {
             "type": ["string", "null"],
-            "description": "The error app that takes the `$exception` events of PostHog SDKs, or `null` when they are dropped."
+            "description": "The error app that takes the `$exception` events and the session recordings of PostHog SDKs, or `null` when they are dropped."
           },
           "posthog_log_source_id": { "type": ["string", "null"], "format": "uuid", "description": "The telemetry source that stores logs from PostHog SDKs. Null when the site refuses them." },
           "last_event_at": { "type": ["integer", "null"], "description": "Unix seconds." },

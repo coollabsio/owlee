@@ -29,8 +29,8 @@ IP geolocation databases are optional and are not bundled. DB-IP Lite, when
 you supply it through OWLEE_GEOIP_PATH, is a separate work from DB-IP
 (https://db-ip.com) and is not covered by the MIT notice above.
 
-Owlee serves array.js, web-vitals.js and web-vitals-with-attribution.js of
-posthog-js unmodified, from internal/insights/posthog-js.
+Owlee serves array.js, web-vitals.js, web-vitals-with-attribution.js and
+lazy-recorder.js of posthog-js unmodified, from internal/insights/posthog-js.
 
 posthog-js
 https://github.com/PostHog/posthog-js
@@ -39,3 +39,9 @@ Copyright 2015 Mixpanel, Inc.
 
 Licensed under the Apache License, Version 2.0, with parts under the MIT
 License. The full license is internal/insights/posthog-js/LICENSE.
+
+lazy-recorder.js bundles PostHog's fork of rrweb
+(https://github.com/rrweb-io/rrweb, Copyright (c) 2018 Contributors
+(https://github.com/rrweb-io/rrweb/graphs/contributors) and SmartX Inc.) and
+fflate (https://github.com/101arrowz/fflate, Copyright (c) 2026 Arjun Barrett),
+each under the MIT License, whose text is above.

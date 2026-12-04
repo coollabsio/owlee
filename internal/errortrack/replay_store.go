@@ -97,6 +97,19 @@ func storeSegment(ctx context.Context, db *platform.Database, appKey platform.Ap
 			return 0, err
 		}
 	}
+	if segment.segmentID == nextSegment {
+		// The update locks the replay row on Postgres, so two requests of one
+		// session take different ids. SQLite's write lock does the same.
+		if _, err := tx.ExecContext(ctx, "UPDATE replays SET segment_count = segment_count WHERE app_id = $1 AND replay_id = $2",
+			appID, segment.replayID); err != nil {
+			return 0, err
+		}
+		if err := tx.QueryRowContext(ctx,
+			"SELECT CAST(COALESCE(MAX(segment_id) + 1, 0) AS BIGINT) FROM replay_segments WHERE app_id = $1 AND replay_id = $2",
+			appID, segment.replayID).Scan(&segment.segmentID); err != nil {
+			return 0, err
+		}
+	}
 	addedSegment, err := added(tx.ExecContext(ctx,
 		"INSERT INTO replay_segments (app_id, replay_id, segment_id, time_ms, encoding, data) "+
 			"VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING",
