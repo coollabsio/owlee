@@ -32,13 +32,16 @@ func bit(flag bool) int64 {
 
 func bounce(pageviews, events int64) int64 { return bit(pageviews == 1 && events == 0) }
 
+// visit finds or starts the visit of an event. An SDK can send an event late,
+// after newer ones, so the event joins the last visit that started before it.
+// An event before all of them starts its own visit.
 func visit(ctx context.Context, tx *platform.Tx, site, session string, timestamp int64, pageview, custom bool) (string, error) {
 	var id string
 	var startedAt, lastAt, pageviews, events int64
 	err := tx.QueryRowContext(ctx,
 		"SELECT id, started_at, last_at, pageviews, events FROM insight_visits "+
-			"WHERE site_id = $1 AND session_id = $2 ORDER BY last_at DESC LIMIT 1",
-		site, session).Scan(&id, &startedAt, &lastAt, &pageviews, &events)
+			"WHERE site_id = $1 AND session_id = $2 AND started_at <= $3 ORDER BY started_at DESC LIMIT 1",
+		site, session, timestamp).Scan(&id, &startedAt, &lastAt, &pageviews, &events)
 	found := err == nil
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return "", err

@@ -1469,3 +1469,53 @@ func equal(t *testing.T, got, want any) {
 		t.Fatalf("got %s, want %s", jsonText(t, got), jsonText(t, want))
 	}
 }
+
+func TestALatePostHogEventLandsOnItsOwnDayAndVisit(t *testing.T) {
+	apptest.Each(t, func(t *testing.T, env *apptest.Env) {
+		editor := env.EditorSession(t)
+		domain := unique("late") + ".test"
+		site := createSite(t, env, &editor, domain)
+		now := time.Now().UTC()
+		send := func(at time.Time, path string) {
+			expect(t, call(t, env, nil, "POST", "/api/posthog/i/v1/analytics/events", m{
+				"created_at": now.Format(time.RFC3339),
+				"batch": []any{m{"event": "$pageview", "timestamp": at.Format(time.RFC3339),
+					"properties": m{"$current_url": "https://" + domain + path}}},
+			}, "Origin", "https://"+domain, "Authorization", "Bearer "+site["public_id"].(string)), 200)
+		}
+		send(now, "/now")
+		send(now.AddDate(0, 0, -2), "/offline")
+
+		ctx := context.Background()
+		days := map[string]int64{}
+		var visits int64
+		err := env.App.DB.QueryRowContext(ctx, "SELECT CAST(COUNT(DISTINCT visit_id) AS BIGINT) FROM insight_events WHERE site_id = $1", site["id"]).Scan(&visits)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, path := range []string{"/now", "/offline"} {
+			var timestamp, pageviews int64
+			if err := env.App.DB.QueryRowContext(ctx,
+				"SELECT e.timestamp, d.pageviews FROM insight_events e JOIN insight_daily d ON d.site_id = e.site_id "+
+					"AND d.day = e.timestamp - e.timestamp % 86400 WHERE e.site_id = $1 AND e.pathname = $2",
+				site["id"], path).Scan(&timestamp, &pageviews); err != nil {
+				t.Fatal(path, err)
+			}
+			if pageviews != 1 {
+				t.Fatalf("%s: %d page views on its day", path, pageviews)
+			}
+			days[path] = timestamp / 86400
+		}
+		if days["/now"]-days["/offline"] != 2 || visits != 2 {
+			t.Fatalf("days = %v, visits = %d", days, visits)
+		}
+		var bounces, totalTime int64
+		if err := env.App.DB.QueryRowContext(ctx, "SELECT CAST(SUM(bounces) AS BIGINT), CAST(SUM(total_time) AS BIGINT) FROM insight_daily WHERE site_id = $1",
+			site["id"]).Scan(&bounces, &totalTime); err != nil {
+			t.Fatal(err)
+		}
+		if bounces != 2 || totalTime != 0 {
+			t.Fatalf("bounces = %d, total time = %d", bounces, totalTime)
+		}
+	})
+}

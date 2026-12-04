@@ -134,7 +134,7 @@ func (s *service) acceptEvent(ctx context.Context, headers http.Header, client a
 	if err := s.admit(ctx, site, headers); err != nil {
 		return err
 	}
-	return s.store(ctx, site, headers, client, payload, sdkPlatform{})
+	return s.store(ctx, site, headers, client, payload, sdkPlatform{}, nowSecs())
 }
 
 // sdkPlatform is the OS and device type that a native or server SDK reports.
@@ -195,8 +195,10 @@ func (s *service) admit(ctx context.Context, site *intakeSite, headers http.Head
 	return nil
 }
 
-// store stores one event that admit let in. A bot's event is accepted and not stored.
-func (s *service) store(ctx context.Context, site *intakeSite, headers http.Header, client app.Client, payload eventPayload, sdk sdkPlatform) error {
+// store stores one event that admit let in, at the unix time at. The visitor
+// hash takes the month of the receive time, as older salts are deleted. A
+// bot's event is accepted and not stored.
+func (s *service) store(ctx context.Context, site *intakeSite, headers http.Header, client app.Client, payload eventPayload, sdk sdkPlatform, at int64) error {
 	db := s.a.DB
 	siteID := site.id
 	intake := s.a.AnalyticsIntake
@@ -257,7 +259,7 @@ func (s *service) store(ctx context.Context, site *intakeSite, headers http.Head
 	where := locate(geoOf(s.a).reader, headers, client.Hops, client.IP, s.a.Config.Ingest.AnalyticsGeo)
 	browser, os, device := ParseUserAgent(ua)
 	session := sessionID(salt, siteID, client.IP, ua, now)
-	event.timestamp, event.sessionID = now, &session
+	event.timestamp, event.sessionID = at, &session
 	event.title = clippedNonEmpty(payload.title, strings.TrimSpace, 500)
 	event.hostname = clippedNonEmpty(payload.hostname, strings.ToLower, 100)
 	event.screen = clippedNonEmpty(payload.screen, nil, 11)

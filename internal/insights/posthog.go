@@ -8,6 +8,7 @@ import (
 	"math"
 	"net/http"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/coollabsio/owlee/internal/app"
@@ -27,6 +28,10 @@ const (
 	posthogMaxBody = 1024 * 1024
 	// posthogMaxEvents: PostHog's server and mobile SDKs send at most 100 events in one batch.
 	posthogMaxEvents = 100
+	// posthogFuture is PostHog's FUTURE_EVENT_HOURS_CUTOFF_MILLIS: a later event time becomes the receive time.
+	posthogFuture = 23 * time.Hour
+	// posthogLateDays: an event time older than this, or than the analytics retention, becomes the receive time.
+	posthogLateDays = 7
 )
 
 // registerPosthog mounts the intake at /api/posthog, the host to give a PostHog SDK.
@@ -101,6 +106,9 @@ func (s *service) storeBatch(ctx context.Context, headers http.Header, client ap
 	if err := s.admit(ctx, site, headers); err != nil {
 		return err
 	}
+	now := time.Now()
+	sent := sentAt(headers, body)
+	oldest := now.AddDate(0, 0, -int(min(posthogLateDays, s.a.Config.Ingest.AnalyticsRetentionDays)))
 	for range len(events) - min(len(events), posthogMaxEvents) {
 		s.a.AnalyticsIntake.Dropped(site.id, app.DropMalformed)
 	}
@@ -114,7 +122,8 @@ func (s *service) storeBatch(ctx context.Context, headers http.Header, client ap
 		if !ok {
 			continue
 		}
-		if err := s.store(ctx, site, headers, client, payload, sdk); err != nil {
+		at := eventTime(event, sent, now, oldest)
+		if err := s.store(ctx, site, headers, client, payload, sdk, at); err != nil {
 			if firstErr == nil {
 				firstErr = err
 			}
@@ -126,6 +135,60 @@ func (s *service) storeBatch(ctx context.Context, headers http.Header, client ap
 		return firstErr
 	}
 	return nil
+}
+
+// sentAt is when the SDK sent the request, by the device's clock: the v1
+// `PostHog-Request-Timestamp` header or `created_at`, or the legacy batch's
+// `sent_at`. posthog-js sets `sent_at` again on each retry.
+func sentAt(headers http.Header, body any) *time.Time {
+	object, _ := body.(map[string]any)
+	values := []any{nil, object["created_at"], object["sent_at"]}
+	if header := HeaderText(headers, "PostHog-Request-Timestamp"); header != nil {
+		values[0] = *header
+	}
+	for _, value := range values {
+		if at, ok := parseTime(value); ok {
+			return &at
+		}
+	}
+	return nil
+}
+
+// eventTime is when an event happened, in unix seconds, as PostHog's capture
+// computes it: the event's `timestamp` moved by the device's clock skew
+// (sent - now), or now minus `offset` milliseconds. Without a timestamp it is
+// now. A time more than 23 hours ahead or before oldest is now too, so a wrong
+// device clock cannot put an event in a day that is gone or still to come.
+func eventTime(event any, sent *time.Time, now, oldest time.Time) int64 {
+	object, _ := event.(map[string]any)
+	at := now
+	if stamp, ok := parseTime(object["timestamp"]); ok {
+		at = stamp
+		options, _ := object["options"].(map[string]any)
+		if sent != nil && options["disable_skew_correction"] != true {
+			at = stamp.Add(now.Sub(*sent))
+		}
+	}
+	if offset, ok := object["offset"].(json.Number); ok {
+		// A time.Duration holds about 292 years, and more is older than oldest anyway.
+		if ms, err := offset.Int64(); err == nil && ms > -1e12 && ms < 1e12 {
+			at = now.Add(-time.Duration(ms) * time.Millisecond)
+		}
+	}
+	if at.Sub(now) > posthogFuture || at.Before(oldest) {
+		at = now
+	}
+	return at.Unix()
+}
+
+// parseTime reads an RFC 3339 time, as the SDKs send.
+func parseTime(value any) (time.Time, bool) {
+	text, ok := value.(string)
+	if !ok {
+		return time.Time{}, false
+	}
+	at, err := time.Parse(time.RFC3339, strings.TrimSpace(text))
+	return at, err == nil
 }
 
 // parseJSON reads a body as serde_json reads a Value.
