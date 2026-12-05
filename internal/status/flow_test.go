@@ -1653,3 +1653,18 @@ func TestFlowIncidentListsPageByCursor(t *testing.T) {
 		}
 	})
 }
+
+func TestFlowMonitorTestRefusesTheCloudMetadataAddress(t *testing.T) {
+	apptest.Each(t, func(t *testing.T, env *apptest.Env) {
+		ada := env.EditorSession(t)
+		for jobType, url := range map[string]string{"tcp": "169.254.169.254:80", "http": "http://169.254.169.254/latest/meta-data/"} {
+			code, tested := call(t, env, &ada, "POST", "/api/monitors/test", obj{"project_id": ada.ProjectID, "name": "Try", "job_type": jobType, "url": url, "timeout_ms": 2000})
+			wantCode(t, code, 200, tested, jobType)
+			is(t, at(tested, "status"), "failure", jobType+" status")
+			message, _ := at(tested, "error").(string)
+			if !strings.HasSuffix(message, "the address 169.254.169.254 is not allowed for monitors") {
+				t.Errorf("%s error: %s", jobType, show(tested))
+			}
+		}
+	})
+}

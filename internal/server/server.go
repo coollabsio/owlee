@@ -195,13 +195,14 @@ func ready(a *app.App) app.Handler {
 // Serve starts the scheduler, listens on the configured address, and runs
 // until ctx ends, then finishes the requests in flight.
 func Serve(ctx context.Context, a *app.App) error {
-	// Register sets a.Hooks, which the scheduler's first tick reads.
+	// Register sets a.Hooks, which the first retention run reads.
 	handler := Handler(a)
 	listener, err := net.Listen("tcp", a.Config.ListenAddr().String())
 	if err != nil {
 		return err
 	}
 	app.Go("scheduler", func() { status.Start(ctx, a) })
+	app.Go("retention", func() { status.Retain(ctx, a) })
 	slog.Info(fmt.Sprintf("Owlee listening on http://%s", listener.Addr()))
 	server := &http.Server{Handler: handler, ReadHeaderTimeout: 30 * time.Second, IdleTimeout: idleTimeout}
 	failed := make(chan error, 1)

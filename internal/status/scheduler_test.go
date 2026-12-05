@@ -272,75 +272,113 @@ func TestOnlyTheLockOwnerSchedulesUntilTheLockExpires(t *testing.T) {
 	}
 }
 
-func TestTheSchedulerPrunesOnItsFirstTickAndThenHourly(t *testing.T) {
+func TestRetentionRunsApartFromTheTickAndOnlyWithTheSchedulerLock(t *testing.T) {
 	env := apptest.New(t)
 	session := env.EditorSession(t)
 	id := createMonitor(t, env, &session, "API", newTarget(t, 200).URL, 1)
 	ctx := context.Background()
 	start := platform.Now()
 	old := start.Millis() - env.App.Config.Ingest.CheckRetentionDays*86_400_000 - 1_000
-	insertOld := func() {
-		t.Helper()
-		if _, err := env.App.DB.ExecContext(ctx,
-			"INSERT INTO check_results (id, monitor_id, status, latency_ms, region, checked_at) VALUES ($1, $2, 'success', 1, 'local', $3)",
-			platform.NewID().String(), id.String(), old); err != nil {
-			t.Fatal(err)
-		}
+	if _, err := env.App.DB.ExecContext(ctx,
+		"INSERT INTO check_results (id, monitor_id, status, latency_ms, region, checked_at) VALUES ($1, $2, 'success', 1, 'local', $3)",
+		platform.NewID().String(), id.String(), old); err != nil {
+		t.Fatal(err)
 	}
 	var expired atomic.Int64
 	env.App.Hooks.PruneExpired = func(context.Context) error {
 		expired.Add(1)
 		return nil
 	}
-	scheduler := status.NewScheduler(start)
+	stale := func() int64 {
+		t.Helper()
+		var n int64
+		if err := env.App.DB.QueryRowContext(ctx,
+			"SELECT CAST(COUNT(*) AS BIGINT) FROM check_results WHERE checked_at = $1", old).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
 
-	insertOld()
-	if err := scheduler.Tick(ctx, env.App, start); err != nil {
+	if err := status.NewScheduler(start).Tick(ctx, env.App, start); err != nil {
 		t.Fatal(err)
 	}
-	if checkCount(t, env, id) != 1 || expired.Load() != 1 {
-		t.Fatalf("first tick: %d checks left, hook ran %d times", checkCount(t, env, id), expired.Load())
+	if stale() != 1 || expired.Load() != 0 {
+		t.Fatalf("a tick pruned: %d old checks left, hook ran %d times", stale(), expired.Load())
 	}
 
-	insertOld()
-	if err := scheduler.Tick(ctx, env.App, platform.FromMillis(start.Millis()+3_599_000)); err != nil {
+	// Another process holds the lock.
+	if _, err := env.App.DB.ExecContext(ctx, "UPDATE scheduler_lock SET owner = 'other', expires_at = $1", start.Millis()+30_000); err != nil {
 		t.Fatal(err)
 	}
-	if expired.Load() != 1 {
-		t.Fatal("pruned again within the hour")
+	if status.GuardedRetain(ctx, env.App, start) || stale() != 1 || expired.Load() != 0 {
+		t.Fatalf("retention ran without the lock: %d old checks left, hook ran %d times", stale(), expired.Load())
 	}
-	if err := scheduler.Tick(ctx, env.App, platform.FromMillis(start.Millis()+3_600_000)); err != nil {
-		t.Fatal(err)
+
+	later := platform.FromMillis(start.Millis() + 31_000)
+	if !status.GuardedRetain(ctx, env.App, later) {
+		t.Fatal("retention did not run after the other lock expired")
 	}
-	if expired.Load() != 2 {
-		t.Fatalf("after an hour the hook ran %d times, want 2", expired.Load())
-	}
-	var stale int64
-	if err := env.App.DB.QueryRowContext(ctx,
-		"SELECT CAST(COUNT(*) AS BIGINT) FROM check_results WHERE monitor_id = $1 AND checked_at = $2", id.String(), old).Scan(&stale); err != nil || stale != 0 {
-		t.Fatalf("%d old check results left, %v", stale, err)
+	if stale() != 0 || expired.Load() != 1 {
+		t.Fatalf("%d old checks left, hook ran %d times", stale(), expired.Load())
 	}
 }
 
-func TestTheSchedulerRunsAgainAfterATickThatPanics(t *testing.T) {
-	env := apptest.New(t)
-	var ticks atomic.Int64
-	survived := make(chan struct{})
-	// Retention runs on the first tick, and again on the next one when the first did not finish.
-	env.App.Hooks.PruneExpired = func(ctx context.Context) error {
-		if ticks.Add(1) == 1 {
-			panic("retention exploded")
+func TestPruneDeletesOldCheckResultsInBatches(t *testing.T) {
+	apptest.Each(t, func(t *testing.T, env *apptest.Env) {
+		session := env.EditorSession(t)
+		id := createMonitor(t, env, &session, "API", newTarget(t, 200).URL, 1)
+		ctx := context.Background()
+		// More than two batches. The Postgres database is shared, so the rows
+		// are older than any other test's, and only they are pruned.
+		if _, err := env.App.DB.ExecContext(ctx,
+			"WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1201) "+
+				"INSERT INTO check_results (id, monitor_id, status, latency_ms, region, checked_at) "+
+				"SELECT $1 || '-' || i, $1, 'success', 1, 'local', 1 FROM n", id.String()); err != nil {
+			t.Fatal(err)
 		}
-		close(survived)
-		<-ctx.Done()
+		if err := status.Prune(ctx, env.App.DB, 2); err != nil {
+			t.Fatal(err)
+		}
+		var left int64
+		if err := env.App.DB.QueryRowContext(ctx,
+			"SELECT CAST(COUNT(*) AS BIGINT) FROM check_results WHERE monitor_id = $1 AND checked_at = 1", id.String()).Scan(&left); err != nil || left != 0 {
+			t.Fatalf("%d old check results left, %v", left, err)
+		}
+	})
+}
+
+func TestRetentionGoesOnAfterAStepFails(t *testing.T) {
+	env := apptest.New(t)
+	ctx := context.Background()
+	// Deleting check results fails while the table has another name.
+	if _, err := env.App.DB.ExecContext(ctx, "ALTER TABLE check_results RENAME TO check_results_away"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { env.App.DB.ExecContext(ctx, "ALTER TABLE check_results_away RENAME TO check_results") })
+	var expired atomic.Int64
+	env.App.Hooks.PruneExpired = func(context.Context) error {
+		expired.Add(1)
 		return nil
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go status.Start(ctx, env.App)
-	select {
-	case <-survived:
-	case <-time.After(15 * time.Second):
-		t.Fatal("no tick ran after the one that panicked")
+	if !status.GuardedRetain(ctx, env.App, platform.Now()) || expired.Load() != 1 {
+		t.Fatalf("after a failed step the hook ran %d times", expired.Load())
+	}
+}
+
+func TestRetentionRunsAgainAfterARunThatPanics(t *testing.T) {
+	env := apptest.New(t)
+	var runs atomic.Int64
+	env.App.Hooks.PruneExpired = func(context.Context) error {
+		if runs.Add(1) == 1 {
+			panic("retention exploded")
+		}
+		return nil
+	}
+	ctx := context.Background()
+	if status.GuardedRetain(ctx, env.App, platform.Now()) {
+		t.Fatal("a run that panicked counts as done")
+	}
+	if !status.GuardedRetain(ctx, env.App, platform.Now()) || runs.Load() != 2 {
+		t.Fatalf("the hook ran %d times", runs.Load())
 	}
 }

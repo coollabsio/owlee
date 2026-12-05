@@ -73,12 +73,9 @@ func Register(r *app.Routes, a *app.App) {
 	r.Open("POST /agent/results", h.agentResult)
 }
 
-const pruneEveryMs = 3_600_000
-
 // scheduler is what the loop remembers between ticks.
 type scheduler struct {
 	started     platform.TimestampMillis
-	lastPruned  int64
 	lastRecheck int64
 }
 
@@ -98,6 +95,63 @@ func Start(ctx context.Context, a *app.App) {
 		case <-time.After(time.Second):
 		}
 	}
+}
+
+const (
+	retainEvery = time.Hour
+	// A run that takes longer ends here. The deletes are batched, so the next
+	// run goes on where this one stopped.
+	retainLimit = 15 * time.Minute
+	// How often a process that did not run retention asks for the lock again.
+	retainPoll = time.Minute
+)
+
+// Retain deletes expired rows hourly until ctx ends, apart from the scheduler
+// loop, so a large backlog does not hold up the checks. Like the checks, it
+// runs only in the process that holds the scheduler lock. `serve` calls it
+// once, in its own goroutine.
+func Retain(ctx context.Context, a *app.App) {
+	var lastRun time.Time
+	for {
+		if time.Since(lastRun) >= retainEvery && guardedRetain(ctx, a, platform.Now()) {
+			lastRun = time.Now()
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(retainPoll):
+		}
+	}
+}
+
+// guardedRetain runs retention when this process holds the scheduler lock,
+// and says whether it did. A panic ends the run, and the next poll tries again.
+func guardedRetain(ctx context.Context, a *app.App, at platform.TimestampMillis) (ran bool) {
+	defer app.Recover("retention")
+	now := at.Millis()
+	leader, err := trySchedulerLock(ctx, a.DB, a.SchedulerID, now)
+	if err != nil || !leader {
+		if err != nil && ctx.Err() == nil {
+			logError("retention lock failed", err)
+		}
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, retainLimit)
+	defer cancel()
+	// A step that fails is logged, and the next step runs.
+	retentionMs := saturatingMul(a.Config.Ingest.CheckRetentionDays, 86_400_000)
+	if err := prune(ctx, a.DB, now-retentionMs); err != nil {
+		logError("check retention failed", err)
+	}
+	if a.Hooks.PruneExpired != nil {
+		if err := a.Hooks.PruneExpired(ctx); err != nil {
+			logError("ingest retention failed", err)
+		}
+	}
+	if err := a.DB.ReclaimFreePages(ctx); err != nil {
+		logError("incremental vacuum failed", err)
+	}
+	return true
 }
 
 // guardedTick keeps the loop alive when a tick panics: the next tick runs a second later.
@@ -154,21 +208,6 @@ func (s *scheduler) tick(ctx context.Context, a *app.App, at platform.TimestampM
 		}
 	})
 	storage.Tick(ctx, a, now)
-	if now-s.lastPruned >= pruneEveryMs {
-		retentionMs := saturatingMul(a.Config.Ingest.CheckRetentionDays, 86_400_000)
-		if err := prune(ctx, a.DB, now-retentionMs); err != nil {
-			return err
-		}
-		if a.Hooks.PruneExpired != nil {
-			if err := a.Hooks.PruneExpired(ctx); err != nil {
-				logError("ingest retention failed", err)
-			}
-		}
-		if err := a.DB.ReclaimFreePages(ctx); err != nil {
-			logError("incremental vacuum failed", err)
-		}
-		s.lastPruned = now
-	}
 	if now-s.lastRecheck >= saturatingMul(a.Config.Ingest.DomainRecheckSecs, 1000) {
 		cleared, err := accounts.RecheckVerified(ctx, a)
 		switch {

@@ -52,7 +52,7 @@ func runProbe(ctx context.Context, clients app.HTTPClients, j *job) Probe {
 	if j.JobType == JobHTTP {
 		return httpProbe(ctx, clients, j, timeout, started)
 	}
-	return tcpProbe(ctx, j, timeout, started)
+	return tcpProbe(ctx, clients.Dial, j, timeout, started)
 }
 
 func isToken(name string) bool {
@@ -143,7 +143,7 @@ func timedOut(timeout time.Duration) *string {
 	return &message
 }
 
-func tcpProbe(ctx context.Context, j *job, timeout time.Duration, started time.Time) Probe {
+func tcpProbe(ctx context.Context, dial func(ctx context.Context, network, address string) (net.Conn, error), j *job, timeout time.Duration, started time.Time) Probe {
 	host, port, ok := ParseTCPTarget(j.URL)
 	if !ok {
 		message := "TCP target must look like host:port."
@@ -151,7 +151,7 @@ func tcpProbe(ctx context.Context, j *job, timeout time.Duration, started time.T
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", net.JoinHostPort(host, strconv.Itoa(int(port))))
+	conn, err := dial(ctx, "tcp", net.JoinHostPort(host, strconv.Itoa(int(port))))
 	if err == nil {
 		conn.Close()
 		return Probe{LatencyMs: elapsedMs(started)}

@@ -767,12 +767,29 @@ func countsSince(ctx context.Context, db platform.Querier, monitorIDs []platform
 		})
 }
 
+// prune deletes check results and notification deliveries older than
+// olderThan, in batches, so no one statement holds the SQLite write lock for
+// long. A failed table does not stop the other.
 func prune(ctx context.Context, db platform.Querier, olderThan int64) error {
-	if _, err := db.ExecContext(ctx, "DELETE FROM check_results WHERE checked_at < $1", olderThan); err != nil {
-		return err
+	return errors.Join(
+		deleteBatches(ctx, db, "DELETE FROM check_results WHERE id IN "+
+			"(SELECT id FROM check_results WHERE checked_at < $1 LIMIT 500)", olderThan),
+		deleteBatches(ctx, db, "DELETE FROM notification_deliveries WHERE id IN "+
+			"(SELECT id FROM notification_deliveries WHERE created_at < $1 LIMIT 500)", olderThan),
+	)
+}
+
+func deleteBatches(ctx context.Context, db platform.Querier, query string, before int64) error {
+	for {
+		result, err := db.ExecContext(ctx, query, before)
+		if err != nil {
+			return err
+		}
+		deleted, err := result.RowsAffected()
+		if err != nil || deleted < 500 {
+			return err
+		}
 	}
-	_, err := db.ExecContext(ctx, "DELETE FROM notification_deliveries WHERE created_at < $1", olderThan)
-	return err
 }
 
 type Page struct {

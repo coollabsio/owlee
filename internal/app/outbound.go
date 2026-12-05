@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -23,7 +24,8 @@ import (
 // POST. IP literals are refused when the URL is saved, by CheckWebhookURL.
 // The Webhook client dials only public addresses, whatever the host was, so
 // the address that is checked is the address that is dialed.
-// Monitors are not covered: checking internal targets is their job.
+// Monitors are not covered: checking internal targets is their job. They have
+// their own, narrower refusal in [MonitorAddress].
 
 const PrivateRefused = "This URL points to a private or local address. Set OWLEE_ALLOW_PRIVATE_WEBHOOKS=true to allow it."
 
@@ -42,6 +44,32 @@ func CheckWebhookURL(raw string) error {
 
 // ErrPrivateAddress is the refusal of a webhook to a private or local address.
 var ErrPrivateAddress = errors.New(PrivateRefused)
+
+// A check that this server runs may not reach link-local addresses, where
+// clouds serve instance metadata and credentials, nor unspecified and
+// multicast addresses. Loopback and private addresses are refused only with
+// OWLEE_MONITOR_PRIVATE_TARGETS=false: self-hosted servers check their own network.
+
+// awsMetadataV6 is the IPv6 address of the AWS instance metadata service.
+var awsMetadataV6 = netip.MustParseAddr("fd00:ec2::254")
+
+// RefusedAddressError is the refusal of a check that this server runs to an address.
+type RefusedAddressError struct{ Addr netip.Addr }
+
+func (e *RefusedAddressError) Error() string {
+	return "the address " + e.Addr.String() + " is not allowed for monitors"
+}
+
+// MonitorAddress is a [RefusedAddressError] when a check that this server runs
+// may not connect to addr.
+func MonitorAddress(addr netip.Addr, privateTargets bool) error {
+	addr = addr.Unmap().WithZone("")
+	if addr.IsLinkLocalUnicast() || addr.IsUnspecified() || addr.IsMulticast() || addr == awsMetadataV6 ||
+		!privateTargets && !IsPublic(addr) {
+		return &RefusedAddressError{Addr: addr}
+	}
+	return nil
+}
 
 // ParseURL reads raw as the URL standard does (https://url.spec.whatwg.org),
 // as browsers do: `127.1`, `0x7f.0.0.1`,
@@ -204,6 +232,8 @@ type HTTPClients struct {
 	Direct *http.Client
 	// No redirects, no proxy, and host names resolve to public addresses only.
 	Webhook *http.Client
+	// The dial of Follow and Direct, for TCP checks.
+	Dial func(ctx context.Context, network, address string) (net.Conn, error)
 }
 
 var userAgent = "Owlee/" + platform.Version
@@ -256,39 +286,33 @@ func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastRe
 
 // NewHTTPClients builds the clients. None asks for compression: they send no
 // Accept-Encoding, so a monitor sees the body as the server sent it.
-func NewHTTPClients() HTTPClients {
+func NewHTTPClients() HTTPClients { return newHTTPClients(nil) }
+
+// MonitorHTTPClients are the clients of the checks this server runs. Follow,
+// Direct and Dial refuse the addresses that [MonitorAddress] refuses. Agents
+// check from their own network and use [NewHTTPClients].
+func MonitorHTTPClients(privateTargets bool) HTTPClients {
+	return newHTTPClients(func(addr netip.Addr) error { return MonitorAddress(addr, privateTargets) })
+}
+
+// allowed is nil when Follow, Direct and Dial may dial any address.
+func newHTTPClients(allowed func(netip.Addr) error) HTTPClients {
+	dialer := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}
 	base := http.DefaultTransport.(*http.Transport).Clone()
 	base.DisableCompression = true
+	dial := dialer.DialContext
+	if allowed != nil {
+		dial = guardedDial(dialer, allowed)
+		base.DialContext = dial
+	}
 	webhook := base.Clone()
 	webhook.Proxy = nil
-	dialer := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}
-	webhook.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
-		host, port, err := net.SplitHostPort(address)
-		if err != nil {
-			return nil, err
+	webhook.DialContext = guardedDial(dialer, func(addr netip.Addr) error {
+		if !IsPublic(addr) {
+			return ErrPrivateAddress
 		}
-		// Every address is checked here, also an IP literal: net/http maps
-		// the host before it dials, so this is the one place that sees the
-		// address the connection goes to.
-		var addrs []netip.Addr
-		if literal, err := netip.ParseAddr(host); err == nil {
-			addrs = []netip.Addr{literal}
-		} else if addrs, err = net.DefaultResolver.LookupNetIP(ctx, "ip", host); err != nil {
-			return nil, err
-		}
-		var lastErr error = ErrPrivateAddress
-		for _, addr := range addrs {
-			if !IsPublic(addr) {
-				continue
-			}
-			conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(addr.Unmap().String(), port))
-			if err == nil {
-				return conn, nil
-			}
-			lastErr = err
-		}
-		return nil, lastErr
-	}
+		return nil
+	})
 	return HTTPClients{
 		Follow: &http.Client{Transport: userAgentTransport{base}, CheckRedirect: func(next *http.Request, via []*http.Request) error {
 			if len(via) > 5 {
@@ -299,5 +323,38 @@ func NewHTTPClients() HTTPClients {
 		}},
 		Direct:  &http.Client{Transport: userAgentTransport{base}, CheckRedirect: noRedirect},
 		Webhook: &http.Client{Transport: userAgentTransport{webhook}, CheckRedirect: noRedirect},
+		Dial:    dial,
+	}
+}
+
+// guardedDial dials the first address of the host that allowed lets through.
+// Every address is checked here, also an IP literal: net/http maps the host
+// before it dials, and every redirect dials again, so this is the one place
+// that sees the address the connection goes to.
+func guardedDial(dialer *net.Dialer, allowed func(netip.Addr) error) func(ctx context.Context, network, address string) (net.Conn, error) {
+	return func(ctx context.Context, network, address string) (net.Conn, error) {
+		host, port, err := net.SplitHostPort(address)
+		if err != nil {
+			return nil, err
+		}
+		var addrs []netip.Addr
+		if literal, err := netip.ParseAddr(host); err == nil {
+			addrs = []netip.Addr{literal}
+		} else if addrs, err = net.DefaultResolver.LookupNetIP(ctx, "ip", host); err != nil {
+			return nil, err
+		}
+		var lastErr error
+		for _, addr := range addrs {
+			if err := allowed(addr); err != nil {
+				lastErr = cmp.Or(lastErr, err)
+				continue
+			}
+			conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(addr.Unmap().String(), port))
+			if err == nil {
+				return conn, nil
+			}
+			lastErr = err
+		}
+		return nil, cmp.Or(lastErr, error(&net.DNSError{Err: "no such host", Name: host, IsNotFound: true}))
 	}
 }

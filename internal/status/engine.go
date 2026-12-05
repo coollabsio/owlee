@@ -79,7 +79,7 @@ func trial(ctx context.Context, a *app.App, monitor *Monitor) (Outcome, error) {
 		reason := unreadableRequest
 		return Outcome{Status: CheckFailure, Error: &reason}, nil
 	}
-	probe := runProbe(ctx, a.HTTP, newJob(monitor, request))
+	probe := runProbe(ctx, a.MonitorHTTP, newJob(monitor, request))
 	// A caller that went away proves nothing about the target or the network.
 	if err := ctx.Err(); err != nil {
 		return Outcome{}, err

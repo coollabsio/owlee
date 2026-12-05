@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -483,11 +484,11 @@ func closedPort(t *testing.T) string {
 }
 
 func TestTCPProbeWordsARefusedConnectionWithItsOSError(t *testing.T) {
-	probe := tcpProbe(context.Background(), &job{JobType: JobTCP, URL: closedPort(t)}, 2*time.Second, time.Now())
+	probe := tcpProbe(context.Background(), app.NewHTTPClients().Dial, &job{JobType: JobTCP, URL: closedPort(t)}, 2*time.Second, time.Now())
 	if probe.TransportError == nil || *probe.TransportError != "Connection refused (os error 111)" {
 		t.Fatalf("transport error = %v", probe.TransportError)
 	}
-	probe = tcpProbe(context.Background(), &job{JobType: JobTCP, URL: "nonsense"}, time.Second, time.Now())
+	probe = tcpProbe(context.Background(), app.NewHTTPClients().Dial, &job{JobType: JobTCP, URL: "nonsense"}, time.Second, time.Now())
 	if *probe.TransportError != "TCP target must look like host:port." || probe.LatencyMs != 0 {
 		t.Fatalf("bad target = %+v", probe)
 	}
@@ -730,4 +731,63 @@ func TestWithoutSecretsTakesAnyText(t *testing.T) {
 		}
 	}
 	walk("", 6)
+}
+
+func TestServerChecksRefuseLinkLocalAddresses(t *testing.T) {
+	clients := app.MonitorHTTPClients(true)
+	for target, address := range map[string]string{
+		"169.254.169.254:80":    "169.254.169.254",
+		"[fe80::1]:80":          "fe80::1",
+		"[fd00:ec2::254]:80":    "fd00:ec2::254",
+		"0.0.0.0:80":            "0.0.0.0",
+		"[::ffff:a9fe:a9fe]:80": "169.254.169.254",
+	} {
+		want := "the address " + address + " is not allowed for monitors"
+		probe := tcpProbe(context.Background(), clients.Dial, &job{JobType: JobTCP, URL: target}, 2*time.Second, time.Now())
+		if probe.TransportError == nil || *probe.TransportError != want {
+			t.Errorf("tcp %s: transport error = %v", target, probe.TransportError)
+		}
+		probe = httpProbe(context.Background(), clients, &job{JobType: JobHTTP, URL: "http://" + target + "/latest/meta-data/", Method: "GET"}, 2*time.Second, time.Now())
+		if probe.TransportError == nil || *probe.TransportError != "error sending request: "+want {
+			t.Errorf("http %s: transport error = %v", target, probe.TransportError)
+		}
+	}
+}
+
+func TestServerChecksRefuseARedirectToALinkLocalAddress(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "http://169.254.169.254/latest/meta-data/", http.StatusFound)
+	}))
+	defer server.Close()
+	probe := httpProbe(context.Background(), app.MonitorHTTPClients(true), &job{JobType: JobHTTP, URL: server.URL, Method: "GET", FollowRedirects: true}, 2*time.Second, time.Now())
+	if probe.TransportError == nil || !strings.HasSuffix(*probe.TransportError, "the address 169.254.169.254 is not allowed for monitors") {
+		t.Fatalf("transport error = %v", probe.TransportError)
+	}
+}
+
+func TestServerChecksReachLoopbackUnlessPrivateTargetsAreOff(t *testing.T) {
+	var hits atomic.Int64
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits.Add(1) }))
+	defer server.Close()
+	target := strings.TrimPrefix(server.URL, "http://")
+
+	allowed := app.MonitorHTTPClients(true)
+	if probe := httpProbe(context.Background(), allowed, &job{JobType: JobHTTP, URL: server.URL, Method: "GET"}, 2*time.Second, time.Now()); probe.TransportError != nil {
+		t.Fatalf("http: %s", *probe.TransportError)
+	}
+	if probe := tcpProbe(context.Background(), allowed.Dial, &job{JobType: JobTCP, URL: target}, 2*time.Second, time.Now()); probe.TransportError != nil {
+		t.Fatalf("tcp: %s", *probe.TransportError)
+	}
+
+	refused := app.MonitorHTTPClients(false)
+	want := "the address 127.0.0.1 is not allowed for monitors"
+	if probe := httpProbe(context.Background(), refused, &job{JobType: JobHTTP, URL: server.URL, Method: "GET"}, 2*time.Second, time.Now()); probe.TransportError == nil || *probe.TransportError != "error sending request: "+want {
+		t.Fatalf("http: transport error = %v", probe.TransportError)
+	}
+	if probe := tcpProbe(context.Background(), refused.Dial, &job{JobType: JobTCP, URL: target}, 2*time.Second, time.Now()); probe.TransportError == nil || *probe.TransportError != want {
+		t.Fatalf("tcp: transport error = %v", probe.TransportError)
+	}
+	if hits.Load() != 1 {
+		t.Fatalf("%d requests reached the server, want 1", hits.Load())
+	}
 }

@@ -16,6 +16,14 @@ func (s *Scheduler) Tick(ctx context.Context, a *app.App, at platform.TimestampM
 	return s.tick(ctx, a, at)
 }
 
+func GuardedRetain(ctx context.Context, a *app.App, at platform.TimestampMillis) bool {
+	return guardedRetain(ctx, a, at)
+}
+
+func Prune(ctx context.Context, db platform.Querier, olderThan int64) error {
+	return prune(ctx, db, olderThan)
+}
+
 func Execute(ctx context.Context, a *app.App, id platform.ID) error { return execute(ctx, a, id) }
 
 func Submit(ctx context.Context, a *app.App, id platform.ID, outcome Outcome, region string) error {

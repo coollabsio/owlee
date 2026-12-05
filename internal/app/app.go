@@ -156,6 +156,8 @@ type App struct {
 	Config    *platform.Config
 	Passwords platform.PasswordService
 	HTTP      HTTPClients
+	// The clients of the checks this server runs, see [MonitorHTTPClients].
+	MonitorHTTP HTTPClients
 	// A new id per process. The scheduler lock names its owner with it.
 	SchedulerID string
 	// Monitor ids with a check in flight.
@@ -190,6 +192,7 @@ func New(db *platform.Database, config *platform.Config) (*App, error) {
 		Config:          config,
 		Passwords:       passwords,
 		HTTP:            NewHTTPClients(),
+		MonitorHTTP:     MonitorHTTPClients(config.MonitorPrivateTargets),
 		SchedulerID:     platform.NewID().String(),
 		Inflight:        &Inflight{},
 		Limits:          NewLimits(&config.Ingest),
