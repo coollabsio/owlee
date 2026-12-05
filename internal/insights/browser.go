@@ -5,6 +5,8 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+
+	"github.com/coollabsio/owlee/internal/accounts"
 )
 
 // The default bot patterns of isbot 0.1.3 (MIT, Bryan Morgan).
@@ -86,6 +88,6 @@ func hostOf(value string) (string, bool) {
 		host, _, _ = strings.Cut(host, "]")
 		return asciiLower(host), true
 	}
-	host, err := CleanHost(hostport)
+	host, err := accounts.CleanHost(hostport)
 	return host, err == ""
 }

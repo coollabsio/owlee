@@ -800,18 +800,20 @@ type Page struct {
 	Slug        string
 	Published   bool
 	HomepageURL *string
-	CreatedAt   platform.TimestampMillis
-	UpdatedAt   platform.TimestampMillis
+	// A custom hostname that also serves the page, or nil.
+	Hostname  *string
+	CreatedAt platform.TimestampMillis
+	UpdatedAt platform.TimestampMillis
 }
 
-const pageColumns = "id, project_id, title, description, slug, published, homepage_url, created_at, updated_at"
+const pageColumns = "id, project_id, title, description, slug, published, homepage_url, hostname, created_at, updated_at"
 
 func scanPage(row scanner) (Page, error) {
 	var page Page
 	var published int64
-	var homepage sql.NullString
-	err := row.Scan(&page.ID, &page.ProjectID, &page.Title, &page.Description, &page.Slug, &published, &homepage, &page.CreatedAt, &page.UpdatedAt)
-	page.Published, page.HomepageURL = platform.Flag(published), stringPtr(homepage)
+	var homepage, hostname sql.NullString
+	err := row.Scan(&page.ID, &page.ProjectID, &page.Title, &page.Description, &page.Slug, &published, &homepage, &hostname, &page.CreatedAt, &page.UpdatedAt)
+	page.Published, page.HomepageURL, page.Hostname = platform.Flag(published), stringPtr(homepage), stringPtr(hostname)
 	return page, err
 }
 
@@ -862,21 +864,26 @@ func pageBySlug(ctx context.Context, db platform.Querier, slug string) (*Page, e
 	return optional(scanPage(db.QueryRowContext(ctx, "SELECT "+pageColumns+" FROM status_pages WHERE slug = $1", slug)))
 }
 
+// pageByHostname has no workspace either: a hostname routes public traffic.
+func pageByHostname(ctx context.Context, db platform.Querier, hostname string) (*Page, error) {
+	return optional(scanPage(db.QueryRowContext(ctx, "SELECT "+pageColumns+" FROM status_pages WHERE hostname = $1", hostname)))
+}
+
 func insertPage(ctx context.Context, db platform.Querier, page *Page) error {
 	_, err := db.ExecContext(ctx,
-		"INSERT INTO status_pages (id, project_id, title, description, slug, published, homepage_url, created_at, updated_at) "+
-			"VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+		"INSERT INTO status_pages (id, project_id, title, description, slug, published, homepage_url, hostname, created_at, updated_at) "+
+			"VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
 		page.ID.String(), page.ProjectID.String(), page.Title, page.Description, page.Slug, platform.Bit(page.Published),
-		nullText(page.HomepageURL), page.CreatedAt.Millis(), page.UpdatedAt.Millis())
+		nullText(page.HomepageURL), nullText(page.Hostname), page.CreatedAt.Millis(), page.UpdatedAt.Millis())
 	return err
 }
 
 func updatePage(ctx context.Context, db platform.Querier, page *Page) error {
 	_, err := db.ExecContext(ctx,
 		"UPDATE status_pages SET title = $1, description = $2, slug = $3, published = $4, "+
-			"homepage_url = $5, updated_at = $6 WHERE id = $7",
+			"homepage_url = $5, hostname = $6, updated_at = $7 WHERE id = $8",
 		page.Title, page.Description, page.Slug, platform.Bit(page.Published), nullText(page.HomepageURL),
-		page.UpdatedAt.Millis(), page.ID.String())
+		nullText(page.Hostname), page.UpdatedAt.Millis(), page.ID.String())
 	return err
 }
 

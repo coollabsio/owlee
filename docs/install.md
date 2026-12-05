@@ -58,7 +58,7 @@ docker compose -f deploy/compose.yaml start owlee
 
 ### Reverse proxy and TLS
 
-Owlee serves plain HTTP. Put a proxy in front of it for TLS. The proxy must pass the `Host` header, which link domains need, and add the client address to `X-Forwarded-For`.
+Owlee serves plain HTTP. Put a proxy in front of it for TLS. The proxy must pass the `Host` header, which link domains and status page hostnames need, and add the client address to `X-Forwarded-For`.
 
 Owlee reads `X-Forwarded-For` only from a peer in `OWLEE_TRUSTED_PROXIES`. The default is loopback and private networks, which include Docker's networks. `OWLEE_PROXY_HOPS` is the number of proxies that add to the header, and Owlee takes the address that many entries from the right. With the default `0`, Owlee ignores the header and every visitor has the proxy's address. They then share one rate limit, analytics cannot tell them apart by address, and the server logs a warning. Set `OWLEE_PROXY_HOPS=1` for one proxy, and `2` when Cloudflare is also in front. `deploy/compose.yaml` sets `1`.
 
@@ -91,7 +91,74 @@ server {
 }
 ```
 
-Add the same block for each link domain that you add for short links.
+Short-link hosts and status page hostnames are custom hostnames. You can add a block for each of them, or configure the proxy one time with on-demand TLS, as the next section shows.
+
+#### Custom hostnames with on-demand TLS
+
+Caddy can get the certificate of a hostname at its first TLS handshake. Before it does, it asks Owlee: `GET /api/tls-allowed?domain=<hostname>`. Owlee answers `200` when the hostname is an enabled short-link host or the hostname of a published status page, and a verified domain of its workspace covers it. Any other hostname gets `404`, so Caddy requests no certificate for it. After this setup, a new custom hostname needs no change to the proxy. The customer adds the DNS records, and you verify the domain in Owlee.
+
+```text
+{
+	on_demand_tls {
+		ask http://127.0.0.1:8080/api/tls-allowed
+	}
+}
+
+status.example.com {
+	reverse_proxy 127.0.0.1:8080
+}
+
+https:// {
+	tls {
+		on_demand
+	}
+	reverse_proxy 127.0.0.1:8080
+}
+```
+
+Caddy uses the most specific site first, so `status.example.com` and your other sites keep their blocks. Only other hostnames go to the `https://` block. Ports 80 and 443 must reach Caddy for the ACME challenge.
+
+**Coolify with the Caddy proxy.** The Coolify Caddy proxy is [caddy-docker-proxy](https://github.com/lucaslorentz/caddy-docker-proxy), which makes the Caddyfile from Docker labels. The proxy type applies to all resources of the server.
+
+1. In **Servers > Proxy**, add this label to the Caddy service of the proxy compose. Global options must be labels on the proxy container. Replace `<owlee-container>` with the container name of the Owlee resource. The proxy reaches it on the Docker network.
+
+   ```text
+   caddy.on_demand_tls.ask=http://<owlee-container>:8080/api/tls-allowed
+   ```
+
+2. In the Owlee resource, add these container labels. Keep the labels that Coolify makes for the Owlee domain.
+
+   ```text
+   caddy_1=https://
+   caddy_1.tls.on_demand=
+   caddy_1.reverse_proxy={{upstreams 8080}}
+   ```
+
+3. Restart the proxy and redeploy Owlee. The proxy saves the Caddyfile that it made as `Caddyfile.autosave` in its config directory. Read it to make sure that it has the `on_demand_tls` block and the `https://` site.
+
+#### Custom hostnames with Traefik
+
+Traefik, the default Coolify proxy, has no on-demand TLS. It gets certificates only for the hostnames in its router rules. Owlee can give it those rules: Traefik's HTTP provider polls `GET /api/traefik`, every 5 seconds by default, and Owlee answers with one router for each custom hostname that it serves. A new hostname reaches Traefik at the next poll after its domain is verified, and Traefik then gets its certificate.
+
+1. Set two variables on the Owlee resource and redeploy it:
+
+   ```bash
+   OWLEE_TRAEFIK_TOKEN=<openssl rand -hex 32>
+   OWLEE_TRAEFIK_UPSTREAM=http://<owlee-container>:8080
+   ```
+
+   The upstream is the URL at which Traefik reaches Owlee on the Docker network. The routers use the certificate resolver `letsencrypt` and the entry points `http` and `https`, the names of the Coolify proxy. Change them with `OWLEE_TRAEFIK_CERT_RESOLVER`, `OWLEE_TRAEFIK_HTTP_ENTRYPOINT` and `OWLEE_TRAEFIK_HTTPS_ENTRYPOINT`.
+
+2. In **Servers > Proxy**, add these arguments to the `command` of the Traefik service and restart the proxy:
+
+   ```yaml
+   - '--providers.http.endpoint=http://<owlee-container>:8080/api/traefik'
+   - '--providers.http.headers.Authorization=Bearer <the token>'
+   ```
+
+3. Open the Traefik dashboard, or the proxy logs, and look for the routers `owlee-host-1@http` and `owlee-host-1-http@http`.
+
+Each hostname gets a TLS router with the certificate resolver, and a router on the plain HTTP entry point that redirects to HTTPS. The answer names the hostnames of every workspace, so Owlee answers `401` without the token and `404` when `OWLEE_TRAEFIK_TOKEN` is not set. Only DNS names in ASCII reach a rule.
 
 ## Postgres
 
@@ -142,7 +209,7 @@ Requests that change data with the session cookie must come from `OWLEE_PUBLIC_O
 
 In production, `owlee serve` does not start without `OWLEE_PUBLIC_ORIGIN`. Any command refuses a value that is not a bare `http://` or `https://` origin, such as one with a path. A loopback host or plain `http://` starts with a warning, for a test machine or a LAN install.
 
-Every response sends `Content-Security-Policy`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `Cross-Origin-Opener-Policy: same-origin`, and a `Permissions-Policy` that turns off the camera, microphone, geolocation, and payments. Scripts, styles, images, and fonts load only from Owlee's origin. Public status pages (`/status/{slug}`) and share pages (`/share/...`) can be embedded in an iframe on any site. Every other page refuses framing. When `OWLEE_PUBLIC_ORIGIN` is https, Owlee sends `Strict-Transport-Security: max-age=31536000` ([Reverse proxy and TLS](#reverse-proxy-and-tls)).
+Every response sends `Content-Security-Policy`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `Cross-Origin-Opener-Policy: same-origin`, and a `Permissions-Policy` that turns off the camera, microphone, geolocation, and payments. Scripts, styles, images, and fonts load only from Owlee's origin. Public status pages (`/status/{slug}`, and `/` on the custom hostname of a status page) and share pages (`/share/...`) can be embedded in an iframe on any site. Every other page refuses framing. When `OWLEE_PUBLIC_ORIGIN` is https, Owlee sends `Strict-Transport-Security: max-age=31536000` ([Reverse proxy and TLS](#reverse-proxy-and-tls)).
 
 Secrets saved in the database are encrypted with `OWLEE_APP_KEY`, base64 of 32 bytes (`openssl rand -base64 32`). Production does not start without it. Development uses a fixed public key and logs a warning. Keep the key with your backups. With another key, Owlee cannot read the saved SMTP password; it logs a warning, and the root user must enter the password again in Admin.
 

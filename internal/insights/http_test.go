@@ -650,6 +650,12 @@ func TestOneVerifiedDomainCoversItsSitesAndLinkHosts(t *testing.T) {
 		ctx := context.Background()
 		editor := env.EditorSession(t)
 		expect(t, call(t, env, &editor, "POST", "/api/link-hosts", m{"hostname": "Owlee.Example.com"}), 422)
+		for _, hostname := range []string{"bücher.example", "a_b.example", "a`)||host(`b.example"} {
+			refused := expect(t, call(t, env, &editor, "POST", "/api/link-hosts", m{"hostname": hostname}), 422)
+			if !strings.Contains(refused.body, `"fields":{"hostname":"Use letters a to z, digits, hyphens, and dots. Write an international name in its xn-- form."}`) {
+				t.Fatalf("%s: %s", hostname, refused.body)
+			}
+		}
 
 		brand := unique("brand") + ".test"
 		site := createSite(t, env, &editor, "www."+brand)
@@ -1102,7 +1108,7 @@ func TestDomainAndLinkBodies(t *testing.T) {
 		domains := expect(t, call(t, env, &editor, "GET", "/api/domains", nil), 200)
 		domain := row(t, domains, "domain", hostname)
 		token := strings.TrimPrefix(domain["verify_value"].(string), "owlee-verify=")
-		want = fmt.Sprintf(`[{"created_at":%d,"domain":"%s","id":"%s","link_hosts":[{"hostname":"%s","id":"%s"}],"sites":[],"verified":false,"verified_at":null,"verify_name":"_owlee-verify.%s","verify_value":"owlee-verify=%s"}]`,
+		want = fmt.Sprintf(`[{"created_at":%d,"domain":"%s","id":"%s","link_hosts":[{"hostname":"%s","id":"%s"}],"sites":[],"status_pages":[],"verified":false,"verified_at":null,"verify_name":"_owlee-verify.%s","verify_value":"owlee-verify=%s"}]`,
 			int64(domain["created_at"].(float64)), hostname, domain["id"], hostname, host["id"], hostname, token)
 		if domains.body != want {
 			t.Fatalf("%s\n%s", domains.body, want)

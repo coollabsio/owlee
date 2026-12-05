@@ -207,6 +207,21 @@ type Config struct {
 	AppKey    AppKey
 	// Asks the coolLabs CDN for the latest Owlee release (OWLEE_UPDATE_CHECK).
 	UpdateCheck bool
+	// The Traefik HTTP provider endpoint (OWLEE_TRAEFIK_*). Nil turns it off.
+	Traefik *TraefikConfig
+}
+
+// TraefikConfig is what `GET /api/traefik` needs to give Traefik a router for
+// each custom hostname that Owlee serves.
+type TraefikConfig struct {
+	// The bearer token that Traefik sends. Never logged.
+	Token string
+	// The URL at which Traefik reaches Owlee, such as http://owlee:8080.
+	Upstream       string
+	CertResolver   string
+	HTTPEntryPoint string
+	// The TLS entry point.
+	HTTPSEntryPoint string
 }
 
 var (
@@ -353,7 +368,54 @@ func ConfigFromEnv() (Config, error) {
 	if err := applyIngestEnv(&config.Ingest); err != nil {
 		return Config{}, err
 	}
+	traefik, err := traefikFromEnv()
+	if err != nil {
+		return Config{}, err
+	}
+	config.Traefik = traefik
 	return config, nil
+}
+
+// traefikFromEnv is nil unless OWLEE_TRAEFIK_TOKEN is set. The defaults are
+// the names of the Coolify proxy.
+func traefikFromEnv() (*TraefikConfig, error) {
+	token, set := optional("OWLEE_TRAEFIK_TOKEN")
+	if !set {
+		return nil, nil
+	}
+	// The value is a secret, so the message does not repeat it.
+	if len(token) < 32 || strings.ContainsFunc(token, func(c rune) bool { return c <= ' ' || c > '~' }) {
+		return nil, errors.New("OWLEE_TRAEFIK_TOKEN must be 32 or more visible ASCII characters. Make one with `openssl rand -hex 32`")
+	}
+	upstream, set := optional("OWLEE_TRAEFIK_UPSTREAM")
+	if !set {
+		return nil, errors.New("OWLEE_TRAEFIK_UPSTREAM is required with OWLEE_TRAEFIK_TOKEN. Set it to the URL at which Traefik reaches Owlee, such as http://owlee:8080")
+	}
+	origin, ok := parseOrigin(upstream)
+	if !ok {
+		return nil, fmt.Errorf("OWLEE_TRAEFIK_UPSTREAM must be an http:// or https:// URL with no path, such as http://owlee:8080: %s", upstream)
+	}
+	traefik := &TraefikConfig{Token: token, Upstream: origin, CertResolver: "letsencrypt", HTTPEntryPoint: "http", HTTPSEntryPoint: "https"}
+	for name, value := range map[string]*string{
+		"OWLEE_TRAEFIK_CERT_RESOLVER":    &traefik.CertResolver,
+		"OWLEE_TRAEFIK_HTTP_ENTRYPOINT":  &traefik.HTTPEntryPoint,
+		"OWLEE_TRAEFIK_HTTPS_ENTRYPOINT": &traefik.HTTPSEntryPoint,
+	} {
+		if text, set := optional(name); set {
+			if !traefikName(text) {
+				return nil, invalid(name, text)
+			}
+			*value = text
+		}
+	}
+	return traefik, nil
+}
+
+// traefikName is a Traefik entry point or resolver name: letters, digits, `-` and `_`.
+func traefikName(value string) bool {
+	return !strings.ContainsFunc(value, func(c rune) bool {
+		return !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_')
+	})
 }
 
 func (c *Config) ApplyListen(listen netip.AddrPort) {

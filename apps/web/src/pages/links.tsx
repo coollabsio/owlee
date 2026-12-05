@@ -6,7 +6,7 @@ import { type Column, DataTable } from "@/components/data-table";
 import { Button, ConfirmDialog, Dialog, ErrorText, Field, Input, LayerCard, PageHeader, Select, Skeleton, Spinner, StatusBadge } from "@/components/ui";
 import { ProjectField, ProjectTag } from "@/components/project";
 import { CodeBlock, ZoneDownload } from "@/components/setup-guide";
-import { api, type LinkHost, type InsightLink, type InsightRow, type LinkOverview, type Meta } from "@/lib/api";
+import { ApiError, api, type LinkHost, type InsightLink, type InsightRow, type LinkOverview, type Meta } from "@/lib/api";
 import { pointRecord } from "@/lib/dns";
 import { useCanEdit } from "@/lib/me";
 import { useListScope, useProjectChoice } from "@/lib/workspace";
@@ -61,6 +61,7 @@ export function LinksPage() {
       setPointId(host.id);
     },
   });
+  const hostError = createHost.error instanceof ApiError ? createHost.error.fields?.hostname : undefined;
   const deleteHost = useMutation({
     mutationFn: (id: string) => api(`/api/link-hosts/${id}`, { method: "DELETE" }),
     onSuccess: async () => {
@@ -132,8 +133,8 @@ export function LinksPage() {
       </LayerCard>
       <Dialog open={canEdit && openHost} title="New link host" onClose={() => setOpenHost(false)}>
         <form className="space-y-4" onSubmit={(event: FormEvent) => { event.preventDefault(); createHost.mutate(); }}>
-          <Field label="Hostname"><Input required value={hostname} onChange={(event) => setHostname(event.target.value)} placeholder="go.example.com" /></Field>
-          <ErrorText error={createHost.error} />
+          <Field label="Hostname" error={hostError}><Input required value={hostname} onChange={(event) => setHostname(event.target.value)} placeholder="go.example.com" /></Field>
+          {hostError ? null : <ErrorText error={createHost.error} />}
           <Button variant="primary" type="submit" disabled={createHost.isPending}>{createHost.isPending ? <><Spinner />Saving…</> : "Save link host"}</Button>
         </form>
       </Dialog>

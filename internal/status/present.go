@@ -284,6 +284,7 @@ type pageResponse struct {
 	Slug        string                   `json:"slug"`
 	Published   bool                     `json:"published"`
 	HomepageURL *string                  `json:"homepage_url"`
+	Hostname    *string                  `json:"hostname"`
 	CreatedAt   platform.TimestampMillis `json:"created_at"`
 	Components  []componentResponse      `json:"components"`
 }
@@ -305,6 +306,7 @@ func presentPage(page *Page, parts []Component) pageResponse {
 		Slug:        page.Slug,
 		Published:   page.Published,
 		HomepageURL: page.HomepageURL,
+		Hostname:    page.Hostname,
 		CreatedAt:   page.CreatedAt,
 		Components:  make([]componentResponse, 0, len(parts)),
 	}
