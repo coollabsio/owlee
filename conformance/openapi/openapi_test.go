@@ -4,11 +4,13 @@ package openapi
 import (
 	"fmt"
 	"maps"
+	"net/http"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/coollabsio/owlee/conformance/harness"
 )
@@ -231,6 +233,13 @@ func TestEveryDocumentedOperationMatchesTheRouter(t *testing.T) {
 			}
 		}
 		r := api.Send(harness.Req{Method: op.method, Path: uri, Body: body})
+		// The server's scheduler checks the seeded monitor too, and a manual
+		// check during its run answers 409. Its check of the local target
+		// takes milliseconds, so try again.
+		for try := 0; op.id == "run_monitor_check" && r.Status == http.StatusConflict && try < 50; try++ {
+			time.Sleep(20 * time.Millisecond)
+			r = api.Send(harness.Req{Method: op.method, Path: uri, Body: body})
+		}
 		expected, schema := op.status, op.schema
 		if status, ok := environmental[op.id]; ok {
 			expected = status
