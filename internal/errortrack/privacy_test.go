@@ -98,7 +98,8 @@ func TestErrorEventsAreScrubbedHashedExportedAndErased(t *testing.T) {
 			`"request":{"data":{"amount":5,"password":"[Filtered]"},"headers":[["Authorization","[Filtered]"],["Accept","text/html"]],"url":"https://shop.example/pay"},`+
 			`"user":{}}`)
 		equal(t, text(get(t, env, &admin, "/api/privacy/errors?user=203.0.113.9").json(t), "events", 0, "id"), anonymous)
-		equal(t, count(t, env, "SELECT CAST(COUNT(*) AS BIGINT) FROM events WHERE user_key IS NULL"), 0)
+		// Only this app's events: on Postgres, other packages' tests share the database.
+		equal(t, count(t, env, "SELECT CAST(COUNT(*) AS BIGINT) FROM events WHERE user_key IS NULL AND app_id = $1", target.id), 0)
 	})
 }
 
