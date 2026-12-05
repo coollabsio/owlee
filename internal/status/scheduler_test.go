@@ -272,6 +272,31 @@ func TestOnlyTheLockOwnerSchedulesUntilTheLockExpires(t *testing.T) {
 	}
 }
 
+func TestAStoppedProcessGivesUpTheSchedulerLock(t *testing.T) {
+	env := apptest.New(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		status.Run(ctx, env.App)
+	}()
+	waitFor(t, "the process never took the scheduler lock", func() bool {
+		var owner string
+		err := env.App.DB.QueryRowContext(context.Background(), "SELECT owner FROM scheduler_lock WHERE id = 1").Scan(&owner)
+		return err == nil && owner == env.App.SchedulerID
+	})
+	cancel()
+	select {
+	case <-stopped:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run did not return after its context ended")
+	}
+	taken, err := status.TrySchedulerLock(context.Background(), env.App.DB, "next-process", platform.Now().Millis())
+	if err != nil || !taken {
+		t.Fatalf("the next process could not take the lock at once: %v, %v", taken, err)
+	}
+}
+
 func TestRetentionRunsApartFromTheTickAndOnlyWithTheSchedulerLock(t *testing.T) {
 	env := apptest.New(t)
 	session := env.EditorSession(t)

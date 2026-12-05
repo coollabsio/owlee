@@ -153,3 +153,34 @@ func TestPruneExpiredDeletesDeadSessionsAndUsedLinks(t *testing.T) {
 		}
 	})
 }
+
+func TestPruneExpiredDeletesOldAuditEventsAndIngestUsage(t *testing.T) {
+	apptest.Each(t, func(t *testing.T, env *apptest.Env) {
+		ctx := context.Background()
+		now := time.Now().UTC()
+		day := func(days int) string { return now.AddDate(0, 0, -days).Format("2006-01-02") }
+		auditAt := func(days int64) int64 { return now.UnixMilli() - days*86_400_000 }
+		// The Postgres database is shared, so the rows of this test carry a mark.
+		mark := "retention-" + unique()
+		// More than one batch of old rows.
+		for range 501 {
+			exec(t, env, "INSERT INTO audit_events (id, action, resource_type, occurred_at) VALUES ($1, 'old', $2, $3)",
+				platform.NewID().String(), mark, auditAt(366))
+			exec(t, env, "INSERT INTO ingest_usage (kind, subject_id, day, count) VALUES ('error', $1, $2, 1)", mark+unique(), day(91))
+		}
+		exec(t, env, "INSERT INTO audit_events (id, action, resource_type, occurred_at) VALUES ($1, 'kept', $2, $3)",
+			platform.NewID().String(), mark, auditAt(364))
+		exec(t, env, "INSERT INTO ingest_usage (kind, subject_id, day, count) VALUES ('error', $1, $2, 1), ('analytics', $1, $3, 1)",
+			mark, day(89), day(0))
+
+		if err := env.App.Hooks.PruneExpired(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if n := count(t, env, "SELECT CAST(COUNT(*) AS BIGINT) FROM audit_events WHERE resource_type = $1", mark); n != 1 {
+			t.Fatalf("%d audit events left, want the one from 364 days ago", n)
+		}
+		if n := count(t, env, "SELECT CAST(COUNT(*) AS BIGINT) FROM ingest_usage WHERE subject_id LIKE $1", mark+"%"); n != 2 {
+			t.Fatalf("%d ingest usage rows left, want today's and the one from 89 days ago", n)
+		}
+	})
+}

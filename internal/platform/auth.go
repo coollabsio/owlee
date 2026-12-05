@@ -101,16 +101,10 @@ func (s PasswordService) Verify(password, encoded string) (bool, error) {
 		parsed.memory < 8*parsed.parallelism {
 		return false, nil
 	}
-	keyLen := uint32(len(parsed.hash))
-	var key []byte
-	switch parsed.algorithm {
-	case "argon2id":
-		key = argon2.IDKey([]byte(password), parsed.salt, parsed.time, parsed.memory, uint8(parsed.parallelism), keyLen)
-	case "argon2i":
-		key = argon2.Key([]byte(password), parsed.salt, parsed.time, parsed.memory, uint8(parsed.parallelism), keyLen)
-	default:
+	if parsed.algorithm != "argon2id" {
 		return false, nil
 	}
+	key := argon2.IDKey([]byte(password), parsed.salt, parsed.time, parsed.memory, uint8(parsed.parallelism), uint32(len(parsed.hash)))
 	return subtle.ConstantTimeCompare(key, parsed.hash) == 1, nil
 }
 

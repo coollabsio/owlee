@@ -54,13 +54,17 @@ func classify(escapedPath string) pathClass {
 type securityHeaders struct {
 	appPolicy        string
 	embeddablePolicy string
+	// HSTS without includeSubDomains or preload: other hosts under the same
+	// parent domain may not serve https.
+	hsts bool
 }
 
 // The app bundle and its fonts load from this origin. The one inline script
 // in index.html (the saved theme, applied before first paint) is allowed by
 // its hash. Theme variables and React `style` props go through the CSSOM,
 // which CSP does not limit.
-func newSecurityHeaders(inlineScripts []string) securityHeaders {
+// hsts is true when the public origin is https.
+func newSecurityHeaders(inlineScripts []string, hsts bool) securityHeaders {
 	var hashes strings.Builder
 	for _, script := range inlineScripts {
 		sum := sha256.Sum256([]byte(script))
@@ -70,7 +74,7 @@ func newSecurityHeaders(inlineScripts []string) securityHeaders {
 		return "default-src 'self'; script-src 'self'" + hashes.String() + "; style-src 'self'; img-src 'self'; " +
 			"object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors " + frameAncestors
 	}
-	return securityHeaders{appPolicy: policy("'none'"), embeddablePolicy: policy("*")}
+	return securityHeaders{appPolicy: policy("'none'"), embeddablePolicy: policy("*"), hsts: hsts}
 }
 
 func (s securityHeaders) apply(headers http.Header, class pathClass) {
@@ -94,6 +98,9 @@ func (s securityHeaders) apply(headers http.Header, class pathClass) {
 	}
 	headers.Set("Cross-Origin-Opener-Policy", "same-origin")
 	headers.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()")
+	if s.hsts {
+		headers.Set("Strict-Transport-Security", "max-age=31536000")
+	}
 }
 
 // headerWriter adds the headers when the handler writes the status, so a
@@ -117,6 +124,8 @@ type headerWriter struct {
 	head      bool
 	status    int
 	bodyBytes int
+	// The body bytes sent, for the access log.
+	sent int
 }
 
 func (w *headerWriter) WriteHeader(status int) {
@@ -131,8 +140,8 @@ func (w *headerWriter) WriteHeader(status int) {
 			status = http.StatusRequestTimeout
 		}
 		w.headers.apply(header, w.class)
+		w.status = status
 		if w.head {
-			w.status = status
 			return
 		}
 	}
@@ -150,7 +159,9 @@ func (w *headerWriter) Write(data []byte) (int, error) {
 	if w.timedOut {
 		return len(data), nil
 	}
-	return w.ResponseWriter.Write(data)
+	n, err := w.ResponseWriter.Write(data)
+	w.sent += n
+	return n, err
 }
 
 // finish sends the held status line of a HEAD response. The handler has returned.

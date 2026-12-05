@@ -15,10 +15,15 @@ import (
 
 // Retention deletes raw ingest rows in batches. Analytics daily rollups stay,
 // because those are what the dashboards read. An issue stays while it has a
-// stored event, and goes once its last event has aged out. Dead sessions and
-// used or expired email links go too.
+// stored event, and goes once its last event has aged out. Dead sessions,
+// used or expired email links, audit events after a year and daily ingest
+// counts after 90 days go too.
 
-const pruneBatch = 500
+const (
+	pruneBatch               = 500
+	auditRetentionDays       = 365
+	ingestUsageRetentionDays = 90
+)
 
 type PruneStats struct {
 	ErrorEvents     uint64
@@ -26,7 +31,7 @@ type PruneStats struct {
 	AnalyticsEvents uint64
 }
 
-// PruneExpired applies every retention setting. status.Retain calls it
+// PruneExpired applies every retention setting. status.Run calls it
 // hourly through app.Hooks.PruneExpired. A step that fails does not stop the
 // next one, and the error joins the errors of all steps.
 func PruneExpired(ctx context.Context, a *app.App) (PruneStats, error) {
@@ -56,6 +61,14 @@ func PruneExpired(ctx context.Context, a *app.App) (PruneStats, error) {
 		SpansBeforeUs:       saturatingMul(nowMs-saturatingMul(ingest.TraceRetentionDays, 86_400_000), 1000),
 		RollupsBeforeMinute: floorDiv(nowMs-saturatingMul(ingest.RollupRetentionDays, 86_400_000), 60_000),
 	}))
+	// The audit log keeps a year.
+	keepErr(deleteBatches(ctx, a.DB, "DELETE FROM audit_events WHERE id IN "+
+		"(SELECT id FROM audit_events WHERE occurred_at < $1 LIMIT 500)", nowMs-saturatingMul(auditRetentionDays, 86_400_000)))
+	// Quotas read only today's row. A deleted site or app leaves its rows,
+	// as the table has no foreign key.
+	keepErr(deleteBatches(ctx, a.DB, "DELETE FROM ingest_usage WHERE (kind, subject_id, day) IN "+
+		"(SELECT kind, subject_id, day FROM ingest_usage WHERE day < $1 LIMIT 500)",
+		now.AddDate(0, 0, -ingestUsageRetentionDays).Format("2006-01-02")))
 	// Loading this month's salt deletes last month's, even with no analytics traffic.
 	keepErr(insights.LoadSalt(ctx, a, nowUnix))
 	stats, err := PruneBefore(ctx, a.DB, errorBefore, analyticsBefore)

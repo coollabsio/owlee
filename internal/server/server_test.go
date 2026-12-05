@@ -2,6 +2,7 @@ package server
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"fmt"
 	"go/ast"
@@ -9,6 +10,7 @@ import (
 	"go/token"
 	"io"
 	"io/fs"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -130,6 +132,62 @@ func TestSecurityHeadersReadThePathAsTheClientSentIt(t *testing.T) {
 		if !framable && (!strings.HasSuffix(policy, "frame-ancestors 'none'") || frameOptions != "DENY") {
 			t.Errorf("%s may not be framed: %q, X-Frame-Options %q", path, policy, frameOptions)
 		}
+	}
+}
+
+func TestHSTSOnlyWhenThePublicOriginIsHTTPS(t *testing.T) {
+	for origin, want := range map[string]string{
+		"https://owlee.example.com": "max-age=31536000",
+		"http://127.0.0.1:43123":    "",
+	} {
+		config := TestingConfig(filepath.Join(t.TempDir(), "owlee.sqlite"))
+		config.PublicOrigin = origin
+		a, err := Boot(context.Background(), config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { a.DB.Close() })
+		listener := httptest.NewServer(Handler(a))
+		for _, path := range []string{"/", "/api/health", "/status/acme"} {
+			response, err := http.Get(listener.URL + path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			response.Body.Close()
+			if got := response.Header.Get("Strict-Transport-Security"); got != want {
+				t.Errorf("%s %s: Strict-Transport-Security %q, want %q", origin, path, got, want)
+			}
+		}
+		listener.Close()
+	}
+}
+
+func TestTheAccessLogHasTheRouteAndNoSecrets(t *testing.T) {
+	var out bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&out, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	listener := httptest.NewServer(Handler(testApp(t)))
+	defer listener.Close()
+	for _, path := range []string{"/api/monitors/0190a6c5-secret-id?token=query-secret", "/invite/invite-secret", "/api/health"} {
+		response, err := http.Get(listener.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		response.Body.Close()
+	}
+	logged := out.String()
+	for _, want := range []string{
+		"method=GET route=/api/monitors/{id} status=401",
+		"method=GET route=/invite/{token} status=200",
+		"method=GET route=/api/health status=200",
+	} {
+		if !strings.Contains(logged, want) {
+			t.Errorf("no %q in the access log:\n%s", want, logged)
+		}
+	}
+	if strings.Contains(logged, "secret") {
+		t.Errorf("the access log has a secret:\n%s", logged)
 	}
 }
 

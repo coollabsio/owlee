@@ -33,6 +33,10 @@ const requestTimeout = 60 * time.Second
 // so the proxy closes first and never sends a request into a closed connection.
 const idleTimeout = 120 * time.Second
 
+// How long requests in flight may finish at shutdown. Container runtimes
+// commonly kill the process 10 s after the stop signal.
+const shutdownLimit = 10 * time.Second
+
 // Migrations is the runner over the embedded migration files.
 func Migrations() (*platform.MigrationRunner, error) {
 	catalog, err := platform.LoadMigrations(migrations.Files)
@@ -123,9 +127,10 @@ func newHandler(a *app.App, timeout time.Duration, extra func(*app.Routes)) http
 
 	dist := web.Dist()
 	assets := staticAssets{files: dist, statusPageMeta: a.Hooks.StatusPageMeta}
-	headers := newSecurityHeaders(inlineScripts(dist))
+	headers := newSecurityHeaders(inlineScripts(dist), a.Config.SecureCookies())
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		deadline := time.Now().Add(timeout)
+		started := time.Now()
+		deadline := started.Add(timeout)
 		ctx, cancel := context.WithDeadline(r.Context(), deadline)
 		defer cancel()
 		r = r.WithContext(ctx)
@@ -136,6 +141,7 @@ func newHandler(a *app.App, timeout time.Duration, extra func(*app.Routes)) http
 		_ = http.NewResponseController(w).SetReadDeadline(deadline)
 		r = dropFragment(r)
 		writer := &headerWriter{ResponseWriter: w, headers: headers, class: classify(r.URL.EscapedPath()), deadline: deadline, head: r.Method == http.MethodHead}
+		defer func() { logRequest(r, writer, started) }()
 		defer writer.finish()
 		w = writer
 		if routes.Serve(w, r) {
@@ -201,8 +207,18 @@ func Serve(ctx context.Context, a *app.App) error {
 	if err != nil {
 		return err
 	}
-	app.Go("scheduler", func() { status.Start(ctx, a) })
-	app.Go("retention", func() { status.Retain(ctx, a) })
+	// The jobs end and give up the scheduler lock before Serve returns and
+	// the caller closes the database.
+	jobs, stopJobs := context.WithCancel(ctx)
+	jobsDone := make(chan struct{})
+	app.Go("scheduler", func() {
+		defer close(jobsDone)
+		status.Run(jobs, a)
+	})
+	defer func() {
+		stopJobs()
+		<-jobsDone
+	}()
 	slog.Info(fmt.Sprintf("Owlee listening on http://%s", listener.Addr()))
 	server := &http.Server{Handler: handler, ReadHeaderTimeout: 30 * time.Second, IdleTimeout: idleTimeout}
 	failed := make(chan error, 1)
@@ -213,8 +229,11 @@ func Serve(ctx context.Context, a *app.App) error {
 	case <-ctx.Done():
 	}
 	slog.Info("shutting down")
-	if err := server.Shutdown(context.Background()); err != nil {
-		return err
+	shutdown, cancel := context.WithTimeout(context.Background(), shutdownLimit)
+	defer cancel()
+	if err := server.Shutdown(shutdown); err != nil {
+		slog.Warn("requests still running at shutdown were cut off", "error", err)
+		server.Close()
 	}
 	if err := <-failed; !errors.Is(err, http.ErrServerClosed) {
 		return err

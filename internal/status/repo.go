@@ -1539,6 +1539,12 @@ func recentAudit(ctx context.Context, db platform.Querier, workspaceID platform.
 	})
 }
 
+// releaseSchedulerLock gives up the lock if owner holds it.
+func releaseSchedulerLock(ctx context.Context, db platform.Querier, owner string) error {
+	_, err := db.ExecContext(ctx, "DELETE FROM scheduler_lock WHERE id = 1 AND owner = $1", owner)
+	return err
+}
+
 func trySchedulerLock(ctx context.Context, db platform.Querier, owner string, now int64) (bool, error) {
 	var winner string
 	err := db.QueryRowContext(ctx,

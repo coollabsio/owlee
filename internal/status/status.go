@@ -5,6 +5,7 @@ package status
 import (
 	"context"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/coollabsio/owlee/internal/accounts"
@@ -83,9 +84,24 @@ func newScheduler(started platform.TimestampMillis) *scheduler {
 	return &scheduler{started: started, lastRecheck: started.Millis()}
 }
 
-// Start runs the scheduler loop until ctx ends. `serve` calls it once, in its
-// own goroutine.
-func Start(ctx context.Context, a *app.App) {
+// Run runs the scheduler and retention loops until ctx ends, waits for both,
+// and then gives up the scheduler lock, so the next process takes over at
+// once instead of when the lock expires. `serve` calls it once.
+func Run(ctx context.Context, a *app.App) {
+	var loops sync.WaitGroup
+	loops.Add(2)
+	app.Go("scheduler", func() { defer loops.Done(); start(ctx, a) })
+	app.Go("retention", func() { defer loops.Done(); retain(ctx, a) })
+	loops.Wait()
+	released, cancel := app.Detached(ctx, 5*time.Second)
+	defer cancel()
+	if err := releaseSchedulerLock(released, a.DB, a.SchedulerID); err != nil {
+		logError("releasing the scheduler lock failed", err)
+	}
+}
+
+// start runs the scheduler loop until ctx ends.
+func start(ctx context.Context, a *app.App) {
 	state := newScheduler(platform.Now())
 	for {
 		state.guardedTick(ctx, a, platform.Now())
@@ -106,11 +122,10 @@ const (
 	retainPoll = time.Minute
 )
 
-// Retain deletes expired rows hourly until ctx ends, apart from the scheduler
+// retain deletes expired rows hourly until ctx ends, apart from the scheduler
 // loop, so a large backlog does not hold up the checks. Like the checks, it
-// runs only in the process that holds the scheduler lock. `serve` calls it
-// once, in its own goroutine.
-func Retain(ctx context.Context, a *app.App) {
+// runs only in the process that holds the scheduler lock.
+func retain(ctx context.Context, a *app.App) {
 	var lastRun time.Time
 	for {
 		if time.Since(lastRun) >= retainEvery && guardedRetain(ctx, a, platform.Now()) {

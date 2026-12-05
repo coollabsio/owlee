@@ -33,6 +33,8 @@ const (
 // route is what the router knows about a matched route. Handlers reach it
 // through the request context.
 type route struct {
+	// The path as registered, such as "/api/monitors/{id}".
+	path      string
 	group     group
 	product   APIProduct
 	bodyLimit int64
@@ -142,6 +144,7 @@ func (rs *Routes) add(prefix, pattern string, matched *route) {
 			current = next
 		}
 	}
+	matched.path = prefix + path
 	if current.methods == nil {
 		current.methods = make(map[string]*route)
 	}
@@ -229,6 +232,8 @@ func (rs *Routes) Serve(w http.ResponseWriter, r *http.Request) bool {
 		}
 		r.SetPathValue(value.name, decoded)
 	}
+	// Like ServeMux, on the caller's request too: the access log reads it.
+	r.Pattern = pathRoute.path
 	r = r.WithContext(context.WithValue(r.Context(), routeKey{}, pathRoute))
 	if err := rs.guard(pathRoute, r); err != nil {
 		WriteError(w, r, err)
