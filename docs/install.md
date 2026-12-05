@@ -134,7 +134,7 @@ Caddy uses the most specific site first, so `status.example.com` and your other 
    caddy_1.reverse_proxy={{upstreams 8080}}
    ```
 
-3. Restart the proxy and redeploy Owlee. The proxy saves the Caddyfile that it made as `Caddyfile.autosave` in its config directory. Read it to make sure that it has the `on_demand_tls` block and the `https://` site.
+3. Restart the proxy and redeploy Owlee. The proxy saves the Caddyfile that it made as `/config/caddy/Caddyfile.autosave` in the proxy container. Read it to make sure that it has the `on_demand_tls` block and the `https://` site.
 
 #### Custom hostnames with Traefik
 
@@ -147,7 +147,7 @@ Traefik, the default Coolify proxy, has no on-demand TLS. It gets certificates o
    OWLEE_TRAEFIK_UPSTREAM=http://<owlee-container>:8080
    ```
 
-   The upstream is the URL at which Traefik reaches Owlee on the Docker network. The routers use the certificate resolver `letsencrypt` and the entry points `http` and `https`, the names of the Coolify proxy. Change them with `OWLEE_TRAEFIK_CERT_RESOLVER`, `OWLEE_TRAEFIK_HTTP_ENTRYPOINT` and `OWLEE_TRAEFIK_HTTPS_ENTRYPOINT`.
+   The upstream is the URL at which Traefik reaches Owlee on the Docker network. The routers use the certificate resolver `letsencrypt` and the entry points `http` and `https`, the names of the Coolify proxy. Change them with `OWLEE_TRAEFIK_CERT_RESOLVER`, `OWLEE_TRAEFIK_HTTP_ENTRYPOINT` and `OWLEE_TRAEFIK_HTTPS_ENTRYPOINT`, for example when the Coolify server uses another certificate resolver.
 
 2. In **Servers > Proxy**, add these arguments to the `command` of the Traefik service and restart the proxy:
 
