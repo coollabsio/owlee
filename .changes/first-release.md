@@ -9,7 +9,7 @@ Uptime monitoring, status pages, error tracking, logs, traces, web analytics and
 - Error tracking for the official Sentry SDKs, with source maps, ProGuard and R8 mappings for Android, session replay, spike protection and inbound filters
 - OpenTelemetry (OTLP/HTTP) logs with search and live tail, and traces with a span view
 - Cookieless web analytics with Core Web Vitals, and short links on your own verified domains
-- A PostHog-compatible intake at `/api/posthog`: PostHog SDKs for web, mobile apps and servers send events to an analytics site, and their errors, logs and posthog-js recordings to the error app and telemetry source that the site names
+- A PostHog-compatible intake at `/api/posthog`: PostHog SDKs for web, mobile apps and servers send events to an analytics site, and their errors, logs and posthog-js recordings to the error app and telemetry source that the site names. `POST /decide` checks a project token with `401` for an unknown token, also at the root of the host for clients that drop the host's path
 - Workspaces, invitations, an audit log, scoped API tokens, an MCP server with a tool for each API operation, and an OpenAPI description
 - SQLite by default, or Postgres. `owlee backup` copies the database while Owlee runs. An S3 bucket in `Admin > Storage` can hold replays and source maps
 - `Admin > Users` shows the accounts with their workspaces and last activity

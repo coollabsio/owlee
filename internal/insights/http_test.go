@@ -1572,6 +1572,27 @@ func TestAResentPostHogBatchIsCountedOnce(t *testing.T) {
 	})
 }
 
+// TestConvexChecksAPostHogTokenAtDecide: Convex posts the token of a new
+// PostHog log stream to `/decide` at the host's root and fails the stream on
+// any 4xx, so a site's public id must pass and anything else must not.
+func TestConvexChecksAPostHogTokenAtDecide(t *testing.T) {
+	apptest.Each(t, func(t *testing.T, env *apptest.Env) {
+		editor := env.EditorSession(t)
+		site := createSite(t, env, &editor, unique("decide")+".test")
+		for _, path := range []string{"/decide?v=3", "/decide/", "/api/posthog/decide", "/api/posthog/decide/?v=3"} {
+			for _, key := range []string{"api_key", "token"} {
+				got := expect(t, call(t, env, nil, "POST", path, m{key: site["public_id"], "distinct_id": "convex-verification"}), 200)
+				if !strings.Contains(got.body, `"featureFlags":{}`) {
+					t.Fatalf("%s: %s", path, got.body)
+				}
+			}
+			expect(t, call(t, env, nil, "POST", path, m{"api_key": "pub_nope", "distinct_id": "convex-verification"}), 401)
+			expect(t, call(t, env, nil, "POST", path, m{"distinct_id": "convex-verification"}), 401)
+			expect(t, call(t, env, nil, "POST", path, nil), 401)
+		}
+	})
+}
+
 func TestPostHogScriptsLoadFromTheIntake(t *testing.T) {
 	env := apptest.New(t)
 	script := func(path string, status int) response {
