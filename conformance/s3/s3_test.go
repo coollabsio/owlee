@@ -101,7 +101,12 @@ func TestS3ListPagesThroughEveryObjectWithoutThePrefix(t *testing.T) {
 	r.fake.Age(48 * time.Hour)
 	young := "owlee/replays/a1/r2/1"
 	r.fake.Plant(young, []byte("x"))
-	r.sweep(func() bool { return len(r.fake.Keys()) == len(foreign)+2 })
+	// The sweep deletes the orphans of a page before it lists the next one, so
+	// the keys are already right before the last page of sourcemaps/ is listed.
+	listed := r.fake.LastPages("owlee/sourcemaps/")
+	r.sweep(func() bool {
+		return len(r.fake.Keys()) == len(foreign)+2 && r.fake.LastPages("owlee/sourcemaps/") > listed
+	})
 	// Only orphans of Owlee's form that are older than a day go. A row's object stays.
 	want := append(append([]string{}, foreign...), young, r.object(id, 0))
 	got := r.fake.Keys()

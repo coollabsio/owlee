@@ -40,12 +40,13 @@ type Fake struct {
 	fail      bool
 	pageSize  int
 	listCalls []url.Values
+	lastPages map[string]int
 }
 
 // Start serves a fake on a free local port until the test ends.
 func Start(t testing.TB) *Fake {
 	t.Helper()
-	fake := &Fake{objects: map[string]object{}, pageSize: 1000}
+	fake := &Fake{objects: map[string]object{}, pageSize: 1000, lastPages: map[string]int{}}
 	server := httptest.NewServer(fake)
 	t.Cleanup(server.Close)
 	fake.Endpoint = server.URL
@@ -131,6 +132,15 @@ func (f *Fake) ListCalls() []url.Values {
 	return append([]url.Values(nil), f.listCalls...)
 }
 
+// LastPages is how many list requests of prefix got a page that is not
+// truncated: a client that pages to the end has listed everything when this
+// goes up.
+func (f *Fake) LastPages(prefix string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.lastPages[prefix]
+}
+
 func (f *Fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(r.Body)
 	f.mu.Lock()
@@ -192,6 +202,7 @@ func (f *Fake) list(w http.ResponseWriter, query url.Values) {
 		fmt.Fprintf(&out, "<IsTruncated>true</IsTruncated><NextContinuationToken>%s</NextContinuationToken>", escape(page[len(page)-1]))
 	} else {
 		out.WriteString("<IsTruncated>false</IsTruncated>")
+		f.lastPages[prefix]++
 	}
 	for _, key := range page {
 		found := f.objects[key]
