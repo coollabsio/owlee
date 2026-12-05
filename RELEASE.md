@@ -16,7 +16,15 @@ Owlee version, and `scripts/version.sh` prints it. Only `main` releases.
     scripts/change.sh --notes
     ```
 
-3. Select the version. The script commits and tags it, then asks to push:
+3. Write the license texts of the current dependencies, and commit `THIRD_PARTY_LICENSES` when it changed. The image
+   and the release ship the file:
+
+    ```sh
+    (cd apps/web && bun install --frozen-lockfile)
+    scripts/third-party-licenses.sh
+    ```
+
+4. Select the version. The script commits and tags it, then asks to push:
 
     ```sh
     scripts/release.sh
@@ -24,13 +32,25 @@ Owlee version, and `scripts/version.sh` prints it. Only `main` releases.
 
     The first release takes the version in `internal/platform/version.go` (`0.1.0`) as it is.
 
-4. The tag push runs two workflows. Both run the CI tests first:
-    - `.github/workflows/image.yml` tags the image `<version>`, `<major>.<minor>` and `latest` on ghcr.io
-    - `.github/workflows/release.yml` creates the GitHub release `v<version>` with the static binaries
-      (`owlee-<arch>-linux`, which the agent setup downloads), `LICENSE`, `NOTICE`, `SHA256SUMS` and the notes of the
-      version's section in `CHANGELOG.md`. Then it waits up to 30 minutes for the image `<version>` on ghcr.io, and
-      sets the version in `https://cdn.coollabs.io/owlee/version.json` with `scripts/sync-cdn.sh`. Without the image,
-      the job fails and the CDN keeps the old version
+5. The tag push runs `.github/workflows/release.yml`. A push to `main` runs the same workflow up to the image, with
+   the image tags `main` and `<short sha>`. Each job starts when the one before it passed:
+    1. `ci` runs the CI tests (`.github/workflows/ci.yml`) and builds the static binaries
+       (`owlee-<arch>-linux`), which the next jobs use
+    2. `build` fails when the tag is not `v` plus the version in `internal/platform/version.go`. It builds and pushes
+       the image of each architecture under `<short sha>-<arch>`, then starts it on an
+       empty volume with `OWLEE_APP_KEY` and `OWLEE_PUBLIC_ORIGIN` and waits up to 60 seconds for `200` from
+       `/api/health/ready`
+    3. `merge manifest` tags the multi-arch image `<version>`, `<major>.<minor>` and `latest` on ghcr.io (a
+       pre-release gets only `<version>`) and attests its build provenance
+    4. `publish release` creates the GitHub release `v<version>` with the static binaries (which the agent setup
+       downloads), `owlee.spdx.json` (the SBOM of the `linux/amd64` image), `LICENSE`, `NOTICE`,
+       `THIRD_PARTY_LICENSES`, `SHA256SUMS` and the notes of the version's section in `CHANGELOG.md`. It attests the
+       build provenance of the binaries
+    5. `sync cdn` sets the version in `https://cdn.coollabs.io/owlee/version.json` with `scripts/sync-cdn.sh`. A
+       pre-release skips it
+
+    A failed job stops the jobs after it. A failed smoke test leaves the public image tags as they were, and the CDN
+    announces a version only after its image and release exist.
 
 > [!TIP]
 > To take back the release commit and tag before the push:
@@ -40,6 +60,18 @@ Owlee version, and `scripts/version.sh` prints it. Only `main` releases.
 > ```
 
 When a release run fails, fix the cause and run the failed jobs again. Do not move a pushed tag.
+
+## Verify a release
+
+The build provenance of the binaries and the image is signed by the workflow run that built them. To check it:
+
+```sh
+gh attestation verify owlee-x86_64-linux --repo coollabsio/owlee
+gh attestation verify oci://ghcr.io/coollabsio/owlee:<version> --repo coollabsio/owlee
+```
+
+The attestation of the image is stored on ghcr.io next to it, as an artifact that refers to the manifest list. The
+tags keep the plain manifest list that Coolify pulls.
 
 ## Change files
 

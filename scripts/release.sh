@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Releases Owlee from main: writes the change files into CHANGELOG.md, sets the version, commits
 # `chore(release): <version>` and tags it `v<version>`. The push of the tag runs the release
-# (`.github/workflows/release.yml` and `.github/workflows/image.yml`). See RELEASE.md.
+# (`.github/workflows/release.yml`). See RELEASE.md.
 set -euo pipefail
 
 OPTION="$*"

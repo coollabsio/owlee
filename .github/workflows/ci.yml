@@ -1,18 +1,18 @@
 name: ci
 
 on:
-  # image.yml runs these jobs for main, so a push to main does not run them twice.
+  # release.yml runs these jobs for main and release tags, so a push to main does not run them twice.
   push:
     branches-ignore: [main]
   pull_request:
-  # release.yml and image.yml run these jobs before they publish.
+  # release.yml runs these jobs before it publishes.
   workflow_call:
 
 permissions:
   contents: read
 
 jobs:
-  # image.yml and release.yml publish these binaries, so they do not compile again.
+  # release.yml publishes these binaries, so they do not compile again.
   static:
     name: static release build (${{ matrix.arch }})
     strategy:
@@ -77,6 +77,8 @@ jobs:
       # Build the UI first, so the binary embeds the real index.html.
       - name: Frontend build
         run: cd apps/web && bun install --frozen-lockfile && bun run build
+      - name: Frontend lint and tests
+        run: cd apps/web && bun run lint && bun test
       - name: Build
         run: CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/owlee" ./cmd/owlee
       - name: Vet
@@ -91,8 +93,8 @@ jobs:
         run: go test ./...
 
   # Pull requests and branch pushes run with -short, which skips the tests that
-  # wait out real timeouts. main and release tags (image.yml, release.yml) run
-  # the full suite before they publish.
+  # wait out real timeouts. main and release tags (release.yml) run the full
+  # suite before they publish.
   conformance:
     name: conformance (${{ matrix.database }})
     strategy:

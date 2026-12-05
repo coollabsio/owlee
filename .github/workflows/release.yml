@@ -1,30 +1,64 @@
-name: Release binaries
+name: Image and release
 
-# scripts/release.sh pushes a tag like v0.1.0, which publishes static Linux binaries, SHA256SUMS, LICENSE and
-# NOTICE. The agent setup in the dashboard downloads them from releases/latest/download/owlee-<arch>-linux.
+# One run per push, so the CI tests run once:
+#   ci -> build and smoke-test the image of each arch -> multi-arch manifest and tags -> GitHub release -> CDN.
+# A push to main publishes the image tags main and <short sha>, and redeploys owlee.coollabs.io.
+# A tag v0.1.0 from scripts/release.sh publishes the image tags 0.1.0, 0.1 and latest, then the GitHub release with
+# the static binaries (the agent setup downloads releases/latest/download/owlee-<arch>-linux), then the version on the
+# CDN. A pre-release tag such as v0.2.0-rc.1 publishes only the image tag 0.2.0-rc.1 and a GitHub pre-release.
 on:
   push:
+    branches: [main]
     tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  REGISTRY: ghcr.io
+  # The GitHub repository is coollabsio/owlee. This publishes
+  # ghcr.io/<owner>/owlee.
+  IMAGE: ghcr.io/${{ github.repository_owner }}/owlee
 
 jobs:
-  # ci builds and uploads the static binaries (owlee-<arch>-linux).
+  # ci builds and uploads the static binaries (owlee-<arch>-linux), which the
+  # image and the release use, so they do not compile again.
   ci:
     name: ci
     uses: ./.github/workflows/ci.yml
 
-  release:
-    name: publish release
-    runs-on: ubuntu-24.04
+  build-push:
+    name: build (${{ matrix.arch }})
     needs: ci
+    permissions:
+      contents: read
+      packages: write
+      # buildx's type=gha cache exporter writes to the Actions cache.
+      actions: write
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            binary: x86_64
+            platform: linux/amd64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            binary: aarch64
+            platform: linux/aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # scripts/release.sh tags the commit that sets the version in internal/platform/version.go.
       - name: Check the tag against the version
+        if: github.ref_type == 'tag'
         run: |
           version="$(bash scripts/version.sh)"
           [ "${GITHUB_REF_NAME}" = "v${version}" ] || {
@@ -32,12 +66,206 @@ jobs:
             exit 1
           }
 
+      # The static binary from ci. Artifacts lose the executable bit.
+      - name: Download binary
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: owlee-${{ matrix.binary }}-linux
+          path: ${{ runner.temp }}/server
+      - name: Prepare binary
+        run: |
+          mv "${RUNNER_TEMP}/server/owlee-${{ matrix.binary }}-linux" "${RUNNER_TEMP}/server/owlee"
+          chmod +x "${RUNNER_TEMP}/server/owlee"
+
+      - name: Resolve short SHA
+        id: version
+        run: echo "short_sha=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Image tags
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ${{ env.IMAGE }}
+          flavor: |
+            latest=false
+          tags: |
+            type=raw,value=${{ steps.version.outputs.short_sha }}-${{ matrix.arch }}
+            type=raw,value=main-${{ matrix.arch }},enable={{is_default_branch}}
+
+      - name: Build and push (${{ matrix.arch }})
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: ${{ matrix.platform }}
+          # Replaces the Dockerfile's server stage, so the image does not compile again.
+          build-contexts: server=${{ runner.temp }}/server
+          push: true
+          # Plain single-arch manifest. An attestation index makes the
+          # imagetools merge below a nested index Coolify cannot pull. The
+          # provenance is attested apart, in merge-manifest.
+          provenance: false
+          sbom: false
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.arch }}
+
+      # Starts the pushed image as production runs it, on an empty volume, on
+      # this arch's native runner. No public tag points at the image before
+      # this passes.
+      - name: Smoke test
+        env:
+          IMAGE_REF: ${{ env.IMAGE }}@${{ steps.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          docker volume create owlee-smoke
+          docker run -d --name owlee-smoke -p 127.0.0.1:8080:8080 -v owlee-smoke:/var/lib/owlee \
+            -e OWLEE_APP_KEY="$(openssl rand -base64 32)" \
+            -e OWLEE_PUBLIC_ORIGIN=http://127.0.0.1:8080 \
+            "${IMAGE_REF}"
+          for _ in $(seq 60); do
+            curl -fs -o /dev/null http://127.0.0.1:8080/api/health/ready && exit 0
+            sleep 1
+          done
+          docker logs owlee-smoke
+          echo "${IMAGE_REF} did not answer 200 on /api/health/ready within 60 seconds" >&2
+          exit 1
+
+  merge-manifest:
+    name: merge manifest
+    runs-on: ubuntu-24.04
+    needs: build-push
+    permissions:
+      packages: write
+      # Attestation of the image.
+      id-token: write
+      attestations: write
+    outputs:
+      digest: ${{ steps.manifest.outputs.digest }}
+    steps:
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Create and publish multi-arch manifest
+        id: manifest
+        env:
+          IMAGE: ${{ env.IMAGE }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          short="${GITHUB_SHA::7}"
+          # SHA-arch tags are the imagetools inputs. main-amd64 and
+          # main-aarch64 are also pushed above, but a later run can move
+          # those tags before this job reads them.
+          args=(
+            "${IMAGE}:${short}-amd64"
+            "${IMAGE}:${short}-aarch64"
+            --tag "${IMAGE}:${short}"
+          )
+          if [ "${GITHUB_REF_TYPE}" = "branch" ] && [ "${GITHUB_REF_NAME}" = "${DEFAULT_BRANCH}" ]; then
+            args+=(--tag "${IMAGE}:main")
+          elif [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            version="${GITHUB_REF_NAME#v}"
+            args+=(--tag "${IMAGE}:${version}")
+            # latest is the newest stable release, not the tip of main.
+            if [[ "${version}" =~ ^([0-9]+)\.([0-9]+)\.[0-9]+$ ]]; then
+              args+=(--tag "${IMAGE}:${BASH_REMATCH[1]}.${BASH_REMATCH[2]}" --tag "${IMAGE}:latest")
+            fi
+          fi
+          docker buildx imagetools create "${args[@]}"
+
+          docker buildx imagetools inspect "${IMAGE}:${short}"
+          raw="$(docker buildx imagetools inspect --raw "${IMAGE}:${short}")"
+          if ! printf '%s\n' "${raw}" | jq -e '
+            (.manifests | length) == 2
+            and (([.manifests[] | select(.platform.os == "linux" and .platform.architecture == "amd64")] | length) == 1)
+            and (([.manifests[] | select(.platform.os == "linux" and (.platform.architecture == "arm64" or .platform.architecture == "aarch64"))] | length) == 1)
+            and (([.manifests[] | select(.platform.architecture == "unknown" or .annotations["vnd.docker.reference.type"] == "attestation-manifest")] | length) == 0)
+          ' >/dev/null; then
+            printf '%s\n' "${raw}"
+            echo "expected a plain linux/amd64 + linux/arm64 manifest list" >&2
+            exit 1
+          fi
+          echo "digest=$(docker buildx imagetools inspect "${IMAGE}:${short}" --format '{{json .Manifest}}' | jq -r .digest)" >> "$GITHUB_OUTPUT"
+
+      # The attestation is a separate OCI artifact that refers to the
+      # manifest list, so the tags keep the plain list above.
+      - name: Attest the image
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.manifest.outputs.digest }}
+          push-to-registry: true
+          create-storage-record: false
+
+      # Each push to main redeploys owlee.coollabs.io, which runs the :main
+      # image. COOLIFY_TOKEN is a deploy-only token.
+      - name: Deploy main to Coolify
+        if: github.ref == 'refs/heads/main' && github.repository == 'coollabsio/owlee'
+        env:
+          COOLIFY_TOKEN: ${{ secrets.COOLIFY_TOKEN }}
+        run: |
+          curl -fsS -X POST -H "Authorization: Bearer ${COOLIFY_TOKEN}" \
+            "https://app.coolify.io/api/v1/deploy?uuid=jkatadjg8ysb57f7lvymouaf"
+
+  release:
+    name: publish release
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    needs: merge-manifest
+    permissions:
+      contents: write
+      # Pulls the image for its SBOM.
+      packages: read
+      # Attestation of the binaries.
+      id-token: write
+      attestations: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
       - name: Download artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: owlee-*-linux
           path: dist
           merge-multiple: true
+
+      - name: Attest the binaries
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/owlee-*-linux
+
+      # SPDX of the linux/amd64 image: the Debian packages and the Go modules
+      # of the binary.
+      - name: SBOM
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          image: ${{ env.IMAGE }}@${{ needs.merge-manifest.outputs.digest }}
+          registry-username: ${{ github.actor }}
+          registry-password: ${{ secrets.GITHUB_TOKEN }}
+          format: spdx-json
+          output-file: dist/owlee.spdx.json
+          upload-artifact: false
+          upload-release-assets: false
 
       - name: Create release
         env:
@@ -53,37 +281,20 @@ jobs:
           if [[ "${GITHUB_REF_NAME}" == *-* ]]; then
             flags+=(--prerelease --latest=false)
           fi
-          cp LICENSE NOTICE dist/
-          (cd dist && sha256sum owlee-*-linux LICENSE NOTICE > SHA256SUMS)
+          cp LICENSE NOTICE THIRD_PARTY_LICENSES dist/
+          (cd dist && sha256sum owlee-*-linux owlee.spdx.json LICENSE NOTICE THIRD_PARTY_LICENSES > SHA256SUMS)
           gh release create "${GITHUB_REF_NAME}" dist/* --repo "${GITHUB_REPOSITORY}" --title "${GITHUB_REF_NAME}" "${flags[@]}"
 
   # https://cdn.coollabs.io/owlee/version.json has the latest stable version.
+  # The image tag is on ghcr.io already: release needs merge-manifest.
   cdn:
     name: sync cdn
-    if: ${{ !contains(github.ref_name, '-') }}
+    if: github.ref_type == 'tag' && !contains(github.ref_name, '-')
     runs-on: ubuntu-24.04
     needs: release
-    permissions:
-      contents: read
-      packages: read
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      # image.yml publishes the image in its own run. The CDN announces a
-      # version only when its image is on ghcr.io.
-      - name: Wait for the image
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          echo "${GH_TOKEN}" | docker login ghcr.io --username "${GITHUB_ACTOR}" --password-stdin
-          image="ghcr.io/coollabsio/owlee:${GITHUB_REF_NAME#v}"
-          for _ in $(seq 60); do
-            docker manifest inspect "${image}" > /dev/null 2>&1 && exit 0
-            sleep 30
-          done
-          echo "${image} is not on ghcr.io after 30 minutes" >&2
-          exit 1
 
       - name: Set the latest version on the CDN
         env:
