@@ -1,5 +1,5 @@
 import { keepPreviousData, useInfiniteQuery, useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { type Column, DataTable } from "@/components/data-table";
 import { Button, ConfirmDialog, ErrorText, Field, Input, LayerCard, LoadMore, NotFound, PageHeader, Select, Skeleton, Spinner, StatusBadge, Switch } from "@/components/ui";
@@ -257,23 +257,21 @@ function ReplayPlayer({ segments, seek, onState }: { segments: RrwebEvent[][]; s
   const ready = useRef(false);
   const posted = useRef(0);
   const seeked = useRef<number | null>(null);
-  const latest = useRef({ segments, seek, onState });
-  latest.current = { segments, seek, onState };
 
   function send(message: ToPlayer) {
     frame.current?.contentWindow?.postMessage(message, location.origin);
   }
-  function flush() {
-    const { segments: all, seek: wanted } = latest.current;
-    if (!ready.current || all.length === 0) return;
-    if (posted.current === 0) send({ type: "load", events: mergeSegments(all) });
-    else if (all.length > posted.current) send({ type: "append", events: mergeSegments(all.slice(posted.current)) });
-    posted.current = all.length;
-    if (wanted && seeked.current !== wanted.key) {
-      seeked.current = wanted.key;
-      send({ type: "seek", timeMs: wanted.timeMs });
+  const flush = useEffectEvent(() => {
+    if (!ready.current || segments.length === 0) return;
+    if (posted.current === 0) send({ type: "load", events: mergeSegments(segments) });
+    else if (segments.length > posted.current) send({ type: "append", events: mergeSegments(segments.slice(posted.current)) });
+    posted.current = segments.length;
+    if (seek && seeked.current !== seek.key) {
+      seeked.current = seek.key;
+      send({ type: "seek", timeMs: seek.timeMs });
     }
-  }
+  });
+  const report = useEffectEvent((timeMs: number, playing: boolean) => onState(timeMs, playing));
 
   useEffect(() => {
     function receive(event: MessageEvent) {
@@ -285,13 +283,13 @@ function ReplayPlayer({ segments, seek, onState }: { segments: RrwebEvent[][]; s
         seeked.current = null;
         flush();
       } else if (message.type === "state") {
-        latest.current.onState(message.timeMs, message.playing);
+        report(message.timeMs, message.playing);
       }
     }
     window.addEventListener("message", receive);
     return () => window.removeEventListener("message", receive);
   }, []);
-  useEffect(flush, [segments, seek]);
+  useEffect(() => flush(), [segments, seek]);
 
   return <iframe ref={frame} src="/replay-player.html" title="Replay player" className="block h-[600px] w-full rounded-b-lg bg-black" />;
 }
@@ -336,10 +334,13 @@ export function ReplayPage() {
   const startedMs = detail.data?.startedMs ?? null;
   const loaded = events.length > 0;
 
+  const seekToStart = useEffectEvent(() => {
+    if (hasStartAt) setSeek({ timeMs: Math.max(0, (startedMs ?? origin) + startAt - origin), key: 0 });
+  });
+  // Once, when the first events arrive.
   useEffect(() => {
-    if (!loaded || !hasStartAt) return;
-    setSeek({ timeMs: Math.max(0, (startedMs ?? origin) + startAt - origin), key: 0 });
-  }, [loaded]); // Once, when the first events arrive.
+    if (loaded) seekToStart();
+  }, [loaded]);
 
   if (detail.isLoading) {
     return (
@@ -353,7 +354,7 @@ export function ReplayPage() {
     return <NotFound error={detail.error} title="Replay not found" body="This replay was deleted, or it is past the retention of its app." back={{ to: "/errors/replays", label: "All replays" }} />;
   }
   const data = detail.data;
-  const jump = (atMs: number) => setSeek({ timeMs: Math.max(0, atMs - origin), key: Date.now() });
+  const jump = (atMs: number) => setSeek((previous) => ({ timeMs: Math.max(0, atMs - origin), key: (previous?.key ?? 0) + 1 }));
   const currentAt = origin + now.timeMs;
   const facts = [
     data.startedMs != null ? fullTime(iso(data.startedMs)) : null,

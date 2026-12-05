@@ -279,10 +279,9 @@ export function RangePicker({
   onChange: (range: RangeSpec) => void;
 }) {
   const [custom, setCustom] = useState(range.kind === "custom");
-  const now = Date.now();
-  const initial = resolveRange(range, now, options);
-  const [from, setFrom] = useState(toLocalInput(new Date(initial.from).toISOString()));
-  const [to, setTo] = useState(toLocalInput(new Date(initial.to).toISOString()));
+  const [initial] = useState(() => resolveRange(range, Date.now(), options));
+  const [from, setFrom] = useState(() => toLocalInput(new Date(initial.from).toISOString()));
+  const [to, setTo] = useState(() => toLocalInput(new Date(initial.to).toISOString()));
   const fromMs = new Date(from).getTime();
   const toMs = new Date(to).getTime();
   const invalid = customRangeError(fromMs, toMs, options);

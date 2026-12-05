@@ -2,7 +2,7 @@ import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useParams } from "react-router";
 import { UptimeBars } from "@/components/charts";
-import { Button, Empty, LayerCard, LoadMore, Skeleton, StatusBadge } from "@/components/ui";
+import { Empty, LayerCard, LoadMore, Skeleton, StatusBadge } from "@/components/ui";
 import { ApiError, api, flattenPages, withCursor, type Paged, type PublicIncident, type PublicPage } from "@/lib/api";
 import { formatTime, percent, stateLabel } from "@/lib/utils";
 
@@ -89,7 +89,7 @@ export function PublicStatusPage() {
   const loadOlder = wantOlder
     ? { hasNextPage: older.isLoading || older.hasNextPage, isFetchingNextPage: older.isFetching, fetchNextPage: older.fetchNextPage }
     : { hasNextPage: Boolean(olderFrom), isFetchingNextPage: false, fetchNextPage: () => setWantOlder(true) };
-  const maintenances = page.maintenances.filter((item) => item.active || new Date(item.starts_at).getTime() > Date.now());
+  const maintenances = page.maintenances.filter((item) => item.active || new Date(item.starts_at).getTime() > query.dataUpdatedAt);
   return (
     <div className="min-h-svh bg-[var(--ui-canvas)] text-[var(--ui-fg)]">
       <div className="mx-auto flex max-w-3xl flex-col gap-6 px-4 py-12 sm:py-16">
@@ -99,7 +99,7 @@ export function PublicStatusPage() {
             {page.description ? <p className="mt-1 text-[0.8125rem] text-[var(--ui-fg-faint)]">{page.description}</p> : null}
           </div>
           {page.homepage_url ? (
-            <a className="shrink-0" href={page.homepage_url}><Button type="button">Homepage</Button></a>
+            <a className="button shrink-0" href={page.homepage_url}>Homepage</a>
           ) : null}
         </header>
         <LayerCard title="Current status" actions={<StatusBadge tone={banner.tone}>{banner.label}</StatusBadge>}>

@@ -136,7 +136,7 @@ function WindowForm({ item, onDone }: { item?: Maintenance; onDone: () => void }
   const initialMonitors = item?.monitor_ids ?? [];
   const [monitorId, setMonitorId] = useState(initialMonitors.length > 1 ? keepMonitors : (initialMonitors[0] ?? ""));
   const [starts, setStarts] = useState(toLocalInput(item?.starts_at));
-  const [ends, setEnds] = useState(toLocalInput(item?.ends_at ?? new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString()));
+  const [ends, setEnds] = useState(() => toLocalInput(item?.ends_at ?? new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString()));
   const [fields, setFields] = useState<Record<string, string>>({});
   const save = useMutation({
     mutationFn: () =>

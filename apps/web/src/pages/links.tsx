@@ -173,7 +173,7 @@ export function LinksPage() {
 
 export function LinkDetailPage() {
   const { linkId } = useParams();
-  const to = Math.floor(Date.now() / 1000);
+  const [to] = useState(() => Math.floor(Date.now() / 1000));
   const query = `from=${to - 30 * 86_400}&to=${to}`;
   const link = useQuery({
     queryKey: ["link", linkId],

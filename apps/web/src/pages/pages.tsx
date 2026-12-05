@@ -239,7 +239,7 @@ export function PageEditor() {
       <PageHeader
         title={canEdit ? "Edit status page" : "Status page"}
         description="Choose a slug and the monitors that appear on it."
-        actions={page?.published ? <Link to={`/status/${page.slug}`}><Button type="button">View public page</Button></Link> : null}
+        actions={page?.published ? <Link className="button" to={`/status/${page.slug}`}>View public page</Link> : null}
       />
       <fieldset disabled={!canEdit} className="contents">
       <LayerCard title="Details" description={page?.published ? `Public URL: /status/${page.slug}` : "What customers see at the top of the page."}>

@@ -634,6 +634,7 @@ export function RowActions({ label, actions }: { label: string; actions: RowActi
             <div
               ref={panel}
               role="menu"
+              tabIndex={-1}
               aria-label={`Actions for ${label}`}
               className="listbox-panel row-actions-menu"
               style={{

@@ -294,7 +294,7 @@ function SetupGuide({ app, open, onToggle }: { app: ErrorApp; open: boolean; onT
   const guide = guideFor(platform);
   const { hash } = useLocation();
   useEffect(() => {
-    if (hash === `#${UPLOAD_STEP}` && !guideFor(platform).sourceMaps) setPlatform("javascript");
+    if (hash === `#${UPLOAD_STEP}`) setPlatform((current) => (guideFor(current).sourceMaps ? current : "javascript"));
   }, [hash]);
   const { copied, copy } = useCopy();
   const heading = (

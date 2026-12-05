@@ -8,6 +8,7 @@ import { type Column, DataTable, type SortDirection } from "@/components/data-ta
 import { Button, ConfirmDialog, Input, LayerCard, LoadMore, PageHeader, Select } from "@/components/ui";
 import { api, flattenPages, withCursor, type ErrorApp, type Issue, type IssueFeed } from "@/lib/api";
 import { useCanEdit } from "@/lib/me";
+import { parseSavedViews, type SavedView } from "@/lib/saved-views";
 import { cn, fullTime, oneOf, splitTitle, timeAgo } from "@/lib/utils";
 import { useListScope } from "@/lib/workspace";
 import type { IssueLocationState } from "@/pages/issue-detail";
@@ -309,13 +310,12 @@ export function IssuesPage() {
   );
 }
 
-type SavedView = { name: string; query: string };
 const VIEWS_KEY = "owlee-error-views";
 
 function ViewsMenu({ current, onApply }: { current: string; onApply: (query: string) => void }) {
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
-  const [views, setViews] = useState<SavedView[]>(() => JSON.parse(localStorage.getItem(VIEWS_KEY) ?? "[]") as SavedView[]);
+  const [views, setViews] = useState(() => parseSavedViews(localStorage.getItem(VIEWS_KEY)));
   const root = useRef<HTMLDivElement>(null);
   const active = views.find((view) => view.query === current);
 
