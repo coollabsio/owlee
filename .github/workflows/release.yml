@@ -1,7 +1,7 @@
 name: Release binaries
 
-# scripts/release.sh pushes a tag like v0.1.0, which publishes static Linux binaries. The agent setup in
-# the dashboard downloads them from releases/latest/download/owlee-<arch>-linux.
+# scripts/release.sh pushes a tag like v0.1.0, which publishes static Linux binaries, SHA256SUMS, LICENSE and
+# NOTICE. The agent setup in the dashboard downloads them from releases/latest/download/owlee-<arch>-linux.
 on:
   push:
     tags: ["v*"]
@@ -21,7 +21,7 @@ jobs:
     needs: ci
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # scripts/release.sh tags the commit that sets the version in internal/platform/version.go.
       - name: Check the tag against the version
@@ -33,7 +33,7 @@ jobs:
           }
 
       - name: Download artifacts
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: owlee-*-linux
           path: dist
@@ -53,6 +53,8 @@ jobs:
           if [[ "${GITHUB_REF_NAME}" == *-* ]]; then
             flags+=(--prerelease --latest=false)
           fi
+          cp LICENSE NOTICE dist/
+          (cd dist && sha256sum owlee-*-linux LICENSE NOTICE > SHA256SUMS)
           gh release create "${GITHUB_REF_NAME}" dist/* --repo "${GITHUB_REPOSITORY}" --title "${GITHUB_REF_NAME}" "${flags[@]}"
 
   # https://cdn.coollabs.io/owlee/version.json has the latest stable version.
@@ -61,9 +63,27 @@ jobs:
     if: ${{ !contains(github.ref_name, '-') }}
     runs-on: ubuntu-24.04
     needs: release
+    permissions:
+      contents: read
+      packages: read
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # image.yml publishes the image in its own run. The CDN announces a
+      # version only when its image is on ghcr.io.
+      - name: Wait for the image
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "${GH_TOKEN}" | docker login ghcr.io --username "${GITHUB_ACTOR}" --password-stdin
+          image="ghcr.io/coollabsio/owlee:${GITHUB_REF_NAME#v}"
+          for _ in $(seq 60); do
+            docker manifest inspect "${image}" > /dev/null 2>&1 && exit 0
+            sleep 30
+          done
+          echo "${image} is not on ghcr.io after 30 minutes" >&2
+          exit 1
 
       - name: Set the latest version on the CDN
         env:

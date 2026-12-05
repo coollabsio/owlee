@@ -24,11 +24,13 @@ jobs:
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.5
       # The binary embeds the UI.
       - name: Frontend build
         run: cd apps/web && bun install --frozen-lockfile && bun run build
@@ -42,7 +44,7 @@ jobs:
           ./owlee-${{ matrix.arch }}-linux --version
           test "$(./owlee-${{ matrix.arch }}-linux --version)" = "owlee $(scripts/version.sh)"
       - name: Upload binary
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: owlee-${{ matrix.arch }}-linux
           path: owlee-${{ matrix.arch }}-linux
@@ -55,14 +57,16 @@ jobs:
       # internal/ tests share this database.
       OWLEE_TEST_POSTGRES_URL: postgres://owlee:owlee@127.0.0.1:5432/owlee_unit?sslmode=disable
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache-dependency-path: |
             go.sum
             conformance/go.sum
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.5
       - name: Start Postgres
         run: |
           docker run -d --name pg -p 127.0.0.1:5432:5432 \
@@ -99,14 +103,16 @@ jobs:
     env:
       SHORT: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')) && '' || '-short' }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache-dependency-path: |
             go.sum
             conformance/go.sum
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.5
       # A service container cannot pass server flags, and the suite opens one
       # pool per parallel test, past the default 100 connections. Each test makes
       # and drops its own database from this server URL.

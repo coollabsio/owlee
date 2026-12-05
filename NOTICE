@@ -45,3 +45,16 @@ lazy-recorder.js bundles PostHog's fork of rrweb
 (https://github.com/rrweb-io/rrweb/graphs/contributors) and SmartX Inc.) and
 fflate (https://github.com/101arrowz/fflate, Copyright (c) 2026 Arjun Barrett),
 each under the MIT License, whose text is above.
+
+The replay player of the web app (apps/web/src/player) bundles rrweb-player
+and rrweb, with rrweb-snapshot, rrdom, @rrweb/replay, @rrweb/packer,
+@rrweb/types and @rrweb/utils (https://github.com/rrweb-io/rrweb, Copyright (c)
+2018 Contributors (https://github.com/rrweb-io/rrweb/graphs/contributors) and
+SmartX Inc.). They bundle the Svelte runtime
+(https://github.com/sveltejs/svelte, Copyright (c) 2016-23 Svelte contributors
+(https://github.com/sveltejs/svelte/graphs/contributors)), @xstate/fsm
+(https://github.com/statelyai/xstate, Copyright (c) 2015 David Khourshid), mitt
+(https://github.com/developit/mitt, Copyright (c) 2021 Jason Miller),
+base64-arraybuffer (https://github.com/niklasvh/base64-arraybuffer, Copyright
+(c) 2012 Niklas von Hertzen) and fflate (above).
+Each is under the MIT License, whose text is above.

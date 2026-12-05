@@ -27,8 +27,10 @@ Owlee version, and `scripts/version.sh` prints it. Only `main` releases.
 4. The tag push runs two workflows. Both run the CI tests first:
     - `.github/workflows/image.yml` tags the image `<version>`, `<major>.<minor>` and `latest` on ghcr.io
     - `.github/workflows/release.yml` creates the GitHub release `v<version>` with the static binaries
-      (`owlee-<arch>-linux`, which the agent setup downloads) and the notes of the version's section in `CHANGELOG.md`.
-      Then it sets the version in `https://cdn.coollabs.io/owlee/version.json` with `scripts/sync-cdn.sh`
+      (`owlee-<arch>-linux`, which the agent setup downloads), `LICENSE`, `NOTICE`, `SHA256SUMS` and the notes of the
+      version's section in `CHANGELOG.md`. Then it waits up to 30 minutes for the image `<version>` on ghcr.io, and
+      sets the version in `https://cdn.coollabs.io/owlee/version.json` with `scripts/sync-cdn.sh`. Without the image,
+      the job fails and the CDN keeps the old version
 
 > [!TIP]
 > To take back the release commit and tag before the push:

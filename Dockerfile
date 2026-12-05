@@ -10,7 +10,7 @@ COPY apps/web/ ./
 RUN bun run build
 
 # Matches the go directive in go.mod, so the toolchain is not downloaded again.
-FROM golang:1.27.4-bookworm AS build
+FROM golang:1.27.4-trixie AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
@@ -28,7 +28,7 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /owlee ./cmd/owlee
 FROM scratch AS server
 COPY --from=build /owlee /owlee
 
-FROM debian:bookworm-20261123-slim
+FROM debian:trixie-20261123-slim
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates sqlite3 postgresql-client \
     && rm -rf /var/lib/apt/lists/* \
@@ -36,6 +36,7 @@ RUN apt-get update \
     && mkdir -p /var/lib/owlee \
     && chown -R 65532:65532 /var/lib/owlee
 COPY --from=server /owlee /owlee
+COPY LICENSE NOTICE /usr/share/doc/owlee/
 ENV OWLEE_ENV=production \
     OWLEE_BIND=0.0.0.0 \
     OWLEE_PORT=8080 \
