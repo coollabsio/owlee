@@ -56,6 +56,12 @@ func registerPosthog(r *app.Routes, s *service) {
 		r.Ingest("GET "+path, flags)
 		r.Ingest("OPTIONS "+path, preflight)
 	}
+	// Convex checks a stream's token at the host's root, as it drops the
+	// host's path, so /decide answers there too.
+	for _, path := range []string{"/decide", "/decide/"} {
+		r.Ingest("POST /posthog"+path, s.decide)
+		r.Root("POST "+path, s.decide)
+	}
 	for _, path := range []string{"/posthog/s", "/posthog/s/"} {
 		r.Ingest("POST "+path, s.recordings)
 		r.Ingest("OPTIONS "+path, preflight)
@@ -149,12 +155,43 @@ func (s *service) remoteConfig(w http.ResponseWriter, r *http.Request) error {
 // at start-up then logs no error.
 func flags(w http.ResponseWriter, _ *http.Request) error {
 	withCORS(w)
-	app.WriteJSON(w, http.StatusOK, obj{
-		"flags":                     obj{},
-		"featureFlags":              obj{},
-		"featureFlagPayloads":       obj{},
-		"errorsWhileComputingFlags": false,
-	})
+	app.WriteJSON(w, http.StatusOK, noFlags)
+	return nil
+}
+
+var noFlags = obj{
+	"flags":                     obj{},
+	"featureFlags":              obj{},
+	"featureFlagPayloads":       obj{},
+	"errorsWhileComputingFlags": false,
+}
+
+// decide is the legacy flags route, which Convex calls once to check the
+// token of a new PostHog log stream. Unlike /flags, it answers 401 for a
+// missing or unknown token, so a wrong token fails when the stream is made.
+func (s *service) decide(w http.ResponseWriter, r *http.Request) error {
+	client := app.ClientOf(s.a.Config, r)
+	if decision := s.a.Limits.AnalyticsIP.Check("analytics-ip:" + client.LimitKey); !decision.Allowed {
+		return app.Limited(decision.RetryAfterSecs)
+	}
+	raw, refused, err := readIngestBody(w, r, posthogMaxBody)
+	if refused {
+		return err
+	}
+	body, _ := parsePosthogBody(raw)
+	object, _ := body.(map[string]any)
+	token := tokenIn(object)
+	if token == nil {
+		return app.Unauthorized()
+	}
+	site, err := s.findIntakeSite(r.Context(), *token)
+	if err != nil {
+		return err
+	}
+	if site == nil {
+		return app.Unauthorized()
+	}
+	app.WriteJSON(w, http.StatusOK, noFlags)
 	return nil
 }
 
