@@ -3,6 +3,7 @@ package status
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"strings"
 	"unicode"
@@ -907,6 +908,18 @@ func (h handlers) publishedPage(r *http.Request) (*Page, error) {
 		return nil, app.NotFound()
 	}
 	return page, nil
+}
+
+func (h handlers) statusPageMeta(ctx context.Context, slug string) (string, string, bool) {
+	page, err := pageBySlug(ctx, h.a.DB, slug)
+	if err != nil {
+		slog.Error("status page meta", "slug", slug, "error", err)
+		return "", "", false
+	}
+	if page == nil || !page.Published {
+		return "", "", false
+	}
+	return page.Title, page.Description, true
 }
 
 func (h handlers) publicIncidents(ctx context.Context, pageID platform.ID, parts []Component, paging app.Paging) (app.Paged[publicIncident], error) {

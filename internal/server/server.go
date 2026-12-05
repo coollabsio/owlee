@@ -122,7 +122,7 @@ func newHandler(a *app.App, timeout time.Duration, extra func(*app.Routes)) http
 	}
 
 	dist := web.Dist()
-	assets := staticAssets{files: dist}
+	assets := staticAssets{files: dist, statusPageMeta: a.Hooks.StatusPageMeta}
 	headers := newSecurityHeaders(inlineScripts(dist))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		deadline := time.Now().Add(timeout)

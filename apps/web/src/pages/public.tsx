@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useParams } from "react-router";
 import { UptimeBars } from "@/components/charts";
 import { Button, Empty, LayerCard, LoadMore, Skeleton, StatusBadge } from "@/components/ui";
@@ -40,6 +40,15 @@ export function PublicStatusPage() {
     getNextPageParam: (page) => page.next_cursor ?? undefined,
     enabled: wantOlder && Boolean(olderFrom),
   });
+  const title = query.data?.title;
+  useEffect(() => {
+    if (!title) return;
+    const previous = document.title;
+    document.title = title;
+    return () => {
+      document.title = previous;
+    };
+  }, [title]);
   if (query.isLoading) {
     return (
       <div className="min-h-svh bg-[var(--ui-canvas)]" aria-busy="true">

@@ -1,8 +1,11 @@
 package server
 
 import (
+	"context"
+	"html"
 	"io/fs"
 	"net/http"
+	"net/url"
 	"path"
 	"strconv"
 	"strings"
@@ -12,6 +15,9 @@ import (
 // here, so a client-side route gets index.html.
 type staticAssets struct {
 	files fs.FS
+	// The title and description of a published status page. Nil in tests
+	// that serve no status pages.
+	statusPageMeta func(ctx context.Context, slug string) (title, description string, found bool)
 }
 
 // The content types by extension. Anything else is application/octet-stream.
@@ -51,7 +57,58 @@ func (s staticAssets) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
+	if slug, ok := statusSlug(name); ok && s.statusPageMeta != nil {
+		if title, description, found := s.statusPageMeta(r.Context(), slug); found {
+			index, err := fs.ReadFile(s.files, "index.html")
+			if err != nil {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			write(w, "index.html", withPageMeta(index, title, description), false)
+			return
+		}
+	}
 	s.serve(w, "index.html", false)
+}
+
+// statusSlug returns the slug of a public status page path, `status/{slug}`.
+func statusSlug(name string) (string, bool) {
+	escaped, found := strings.CutPrefix(name, "status/")
+	if !found || escaped == "" || strings.Contains(escaped, "/") {
+		return "", false
+	}
+	slug, err := url.PathUnescape(escaped)
+	return slug, err == nil
+}
+
+// withPageMeta replaces the title and the description of index.html with
+// those of a status page, for the tab and for link previews, which do not run
+// the app. It returns index unchanged when it has no title before its
+// description.
+func withPageMeta(index []byte, title, description string) []byte {
+	head, rest, found := strings.Cut(string(index), "<title>")
+	if !found {
+		return index
+	}
+	_, rest, found = strings.Cut(rest, `name="description"`)
+	if !found {
+		return index
+	}
+	_, tail, found := strings.Cut(rest, "/>")
+	if !found {
+		return index
+	}
+	if description == "" {
+		description = "Current status and incident history of " + title + "."
+	}
+	title, description = html.EscapeString(title), html.EscapeString(description)
+	tags := "<title>" + title + "</title>" +
+		`<meta name="description" content="` + description + `" />` +
+		`<meta property="og:type" content="website" />` +
+		`<meta property="og:title" content="` + title + `" />` +
+		`<meta property="og:description" content="` + description + `" />` +
+		`<meta name="twitter:card" content="summary" />`
+	return []byte(head + tags + tail)
 }
 
 func (s staticAssets) serve(w http.ResponseWriter, name string, immutable bool) {
@@ -60,6 +117,10 @@ func (s staticAssets) serve(w http.ResponseWriter, name string, immutable bool) 
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
+	write(w, name, contents, immutable)
+}
+
+func write(w http.ResponseWriter, name string, contents []byte, immutable bool) {
 	contentType := mimeTypes[strings.ToLower(strings.TrimPrefix(path.Ext(name), "."))]
 	if contentType == "" {
 		contentType = "application/octet-stream"

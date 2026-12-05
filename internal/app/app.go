@@ -142,6 +142,10 @@ type Hooks struct {
 	// one `/s/` request of a site that names the error app appID, and the app's
 	// replay rules apply. A refusal is an app error, such as app.Limited.
 	PosthogRecording func(r *http.Request, appID string, snapshots []map[string]any) error
+	// Set by status. The title and description of the published status page
+	// slug, which the web app's HTML carries for link previews. found is false
+	// for an unknown or unpublished page.
+	StatusPageMeta func(ctx context.Context, slug string) (title, description string, found bool)
 }
 
 // App is the state every handler and background job shares. Fields are set at

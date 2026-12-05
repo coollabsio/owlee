@@ -66,6 +66,7 @@ func Register(r *app.Routes, a *app.App) {
 	// No auth, so a bearer header changes nothing. Each handler rate limits.
 	r.Open("GET /public/{slug}", h.publicPage)
 	r.Open("GET /public/{slug}/incidents", h.publicPageIncidents)
+	a.Hooks.StatusPageMeta = h.statusPageMeta
 
 	r.Open("POST /agent/checks", h.agentChecks)
 	r.Open("POST /agent/heartbeat", h.agentHeartbeat)
