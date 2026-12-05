@@ -239,8 +239,10 @@ function AgentSetup({ token, onDone }: { token: string | null; onDone: () => voi
   const shown = token ?? "<token>";
   const docker = `docker run -d --name owlee-agent --restart unless-stopped --no-healthcheck -e OWLEE_AGENT_SERVER=${origin} -e OWLEE_AGENT_TOKEN=${shown} ${exampleChecks.map((variable) => `-e ${variable}`).join(" ")} ghcr.io/coollabsio/owlee:latest agent`;
   const binary = [
-    "curl -fsSL -o owlee https://github.com/coollabsio/owlee/releases/latest/download/owlee-$(uname -m)-linux",
-    "chmod +x owlee",
+    "base=https://github.com/coollabsio/owlee/releases/latest/download",
+    'curl -fsSL -O "$base/owlee-$(uname -m)-linux" -O "$base/SHA256SUMS"',
+    "sha256sum -c --ignore-missing SHA256SUMS",
+    'mv "owlee-$(uname -m)-linux" owlee && chmod +x owlee',
     `${exampleChecks.join(" ")} ./owlee agent --server ${origin} --token ${shown}`,
   ].join("\n");
   return (

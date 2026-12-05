@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Navigate, useLocation } from "react-router";
 import { type Access, account, admin, settings } from "@/app/nav";
+import { useDocumentTitle } from "@/components/ui";
 import { useAccess, useMe } from "@/lib/me";
 
 const areas = [settings, account, admin];
@@ -18,6 +19,7 @@ export function SettingsView({
   const me = useMe();
   const access = useAccess();
   const { pathname } = useLocation();
+  useDocumentTitle(title);
   const area = areas.find((product) =>
     product.groups.some((group) => group.links.some((link) => pathname === link.to || pathname.startsWith(`${link.to}/`))),
   );

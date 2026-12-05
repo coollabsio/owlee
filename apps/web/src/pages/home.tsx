@@ -7,6 +7,7 @@ import { Sparkline } from "@/components/error-charts";
 import { type Column, DataTable } from "@/components/data-table";
 import { ErrorText, LayerCard, PageHeader, Skeleton, StatusBadge } from "@/components/ui";
 import { api, type Dashboard, type DashboardFailing, type DashboardIncident, type DashboardIssue, type DashboardPageRow, type DashboardSite } from "@/lib/api";
+import type { TelemetrySource } from "@/lib/logs";
 import { duration, percent, stateLabel, timeAgo } from "@/lib/utils";
 import { useListScope } from "@/lib/workspace";
 
@@ -18,7 +19,7 @@ function tone(state: string): "success" | "warning" | "error" | "neutral" | "inf
   return "neutral";
 }
 
-type ProductId = "status" | "errors" | "analytics";
+type ProductId = "status" | "errors" | "observability" | "analytics";
 
 const setup: Record<ProductId, { title: string; text: string; actions: { to: string; label: string }[] }> = {
   status: {
@@ -31,6 +32,11 @@ const setup: Record<ProductId, { title: string; text: string; actions: { to: str
     text: "Collect exceptions from your apps, grouped into issues.",
     actions: [{ to: "/errors/apps", label: "Connect an app" }],
   },
+  observability: {
+    title: "Logs and traces",
+    text: "Search logs and follow traces sent from OpenTelemetry SDKs and Collectors.",
+    actions: [{ to: "/sources", label: "Create a source" }],
+  },
   analytics: {
     title: "Web analytics",
     text: "Cookieless visitor stats and short links for your sites.",
@@ -41,11 +47,12 @@ const setup: Record<ProductId, { title: string; text: string; actions: { to: str
   },
 };
 
-function inUse(data: Dashboard): Record<ProductId, boolean> {
+function inUse(data: Dashboard, sources: TelemetrySource[]): Record<ProductId, boolean> {
   const { up, down, degraded, pending, paused } = data.monitors;
   return {
     status: up + down + degraded + pending + paused > 0 || data.pages.length > 0 || data.incidents.open > 0,
     errors: data.errors.apps > 0,
+    observability: sources.length > 0,
     analytics: data.analytics.sites > 0 || data.analytics.links > 0,
   };
 }
@@ -101,7 +108,12 @@ export function HomePage() {
     queryFn: () => api<Dashboard>(scope.path("/api/dashboard")),
     refetchInterval: 15_000,
   });
-  const data = home.data;
+  // The dashboard has no telemetry counts; the Sources page shares this query.
+  const sources = useQuery({
+    queryKey: scope.key("telemetry-sources"),
+    queryFn: () => api<TelemetrySource[]>(scope.path("/api/telemetry-sources")),
+  });
+  const data = sources.isPending ? undefined : home.data;
 
   if (!data) {
     return (
@@ -122,15 +134,17 @@ export function HomePage() {
     );
   }
 
-  const used = inUse(data);
+  const sourceList = sources.data ?? [];
+  const used = inUse(data, sourceList);
 
-  if (!used.status && !used.errors && !used.analytics) {
+  if (!used.status && !used.errors && !used.observability && !used.analytics) {
     return (
       <div className="flex flex-col gap-6">
-        <PageHeader title="Get started" description="Owlee does three things. Set up the ones you need." />
-        <div className="grid gap-6 lg:grid-cols-3">
+        <PageHeader title="Get started" description="Owlee does four things. Set up the ones you need." />
+        <div className="grid gap-6 lg:grid-cols-2">
           <SetupCard id="status" />
           <SetupCard id="errors" />
+          <SetupCard id="observability" />
           <SetupCard id="analytics" />
         </div>
         <AiToolsCard />
@@ -155,8 +169,9 @@ export function HomePage() {
       <div className="grid items-start gap-6 lg:grid-cols-2">
         {used.errors ? <ErrorsCard errors={data.errors} /> : <SetupCard id="errors" />}
         {used.analytics ? <TrafficCard analytics={data.analytics} /> : <SetupCard id="analytics" />}
+        {used.observability ? <ObservabilityCard sources={sourceList} /> : <SetupCard id="observability" />}
+        {used.status ? null : <SetupCard id="status" />}
       </div>
-      {used.status ? null : <SetupCard id="status" />}
     </div>
   );
 }
@@ -407,6 +422,30 @@ const issueColumns: Column<DashboardIssue>[] = [
         <div className="text-[0.6875rem] text-[var(--ui-fg-faint)]">{timeAgo(issue.last_seen)}</div>
       </>
     ),
+  },
+];
+
+function ObservabilityCard({ sources }: { sources: TelemetrySource[] }) {
+  return (
+    <LayerCard title="Logs and traces" actions={<>{viewAll("/logs", "Logs")}{viewAll("/traces", "Traces")}{viewAll("/sources", "Sources")}</>} flush>
+      <DataTable hideHeader columns={sourceColumns} rows={sources} rowKey={(source) => source.id} rowLink={(source) => `/sources/${source.id}`} />
+    </LayerCard>
+  );
+}
+
+const sourceColumns: Column<TelemetrySource>[] = [
+  { key: "name", header: "Source", cell: (source) => <Link className="row-link" to={`/sources/${source.id}`}>{source.name}</Link> },
+  {
+    key: "state",
+    header: "State",
+    cellClassName: "text-right",
+    // As on the Sources page: no log yet means the source waits for its first data.
+    cell: (source) =>
+      source.firstLogAt === null && source.intake.logs.stored === 0 ? (
+        <StatusBadge>Waiting for data</StatusBadge>
+      ) : (
+        <StatusBadge tone="success">Receiving</StatusBadge>
+      ),
   },
 ];
 

@@ -3,7 +3,7 @@ import { type FormEvent, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { Search4 as Search } from "reicon-react";
 import { type Column, DataTable } from "@/components/data-table";
-import { Button, CardText, ConfirmDialog, Dialog, Empty, ErrorText, Field, FilterChips, FilterValue, Input, LayerCard, LoadMore, PageHeader, Select, Skeleton, Spinner, StatusBadge, Textarea } from "@/components/ui";
+import { Button, CardText, ConfirmDialog, Dialog, Empty, ErrorText, Field, FilterChips, FilterValue, Input, LayerCard, LoadMore, NotFound, PageHeader, Select, Skeleton, Spinner, StatusBadge, Textarea } from "@/components/ui";
 import { ProjectField, ProjectTag } from "@/components/project";
 import { ApiError, api, flattenPages, withCursor, type Incident, type Monitor, type Paged, type StatusPage } from "@/lib/api";
 import { useDebounced } from "@/pages/issue-detail";
@@ -171,7 +171,9 @@ export function IncidentDetailPage() {
       </div>
     );
   }
-  if (!incident) return <p className="field-error">{(query.error as Error | null)?.message ?? "Not found."}</p>;
+  if (!incident) {
+    return <NotFound error={query.error} title="Incident not found" body="This incident was deleted, or it belongs to a workspace you are not in." back={{ to: "/incidents", label: "All incidents" }} />;
+  }
   return (
     <div className="flex flex-col gap-6">
       <PageHeader

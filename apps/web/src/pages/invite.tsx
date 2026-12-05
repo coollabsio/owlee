@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { Button, ErrorText, Field, Input, Spinner } from "@/components/ui";
-import { ApiError, api, type InvitationLookup, type Meta, signOut, type User } from "@/lib/api";
+import { ApiError, api, type InvitationLookup, loginPath, type Meta, signOut, type User } from "@/lib/api";
 import { useMe } from "@/lib/me";
 import { switchWorkspace } from "@/lib/workspace";
 import { AuthShell } from "@/pages/auth";
@@ -66,7 +66,7 @@ export function InvitePage() {
             {wrongAccount ? ` Sign in as ${email} to accept this invite.` : ""}
           </p>
           {wrongAccount ? (
-            <Button className="w-full" onClick={() => void signOut().then(() => navigate("/login", { state: { from: here } }))}>
+            <Button className="w-full" onClick={() => void signOut().then(() => navigate(loginPath(here)))}>
               Sign out and switch account
             </Button>
           ) : null}
@@ -93,7 +93,7 @@ export function InvitePage() {
           </p>
         )
       ) : signedOut ? (
-        <Link className="button button-highlighted w-full" to="/login" state={{ from: here }}>
+        <Link className="button button-highlighted w-full" to={loginPath(here)}>
           Sign in to accept
         </Link>
       ) : (

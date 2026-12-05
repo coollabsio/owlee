@@ -1,9 +1,10 @@
 import { ChevronLeft, Download, Search4 as Search, SidebarLeft, SidebarRight2, X } from "reicon-react";
-import { type SyntheticEvent, useEffect, useState } from "react";
+import { type SyntheticEvent, Suspense, useEffect, useState } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
 import { type Access, account, admin, allowed, home, manage, type NavLinkItem, type Product, products, settings } from "@/app/nav";
 import { NewVersionNotice } from "@/app/NewVersionNotice";
 import { CommandPalette, modKeyLabel } from "@/components/command-palette";
+import { ErrorBoundary } from "@/components/error-boundary";
 import { ShortcutHelp } from "@/components/shortcut-help";
 import { toggleTheme } from "@/lib/shortcuts";
 import { IconTooltips } from "@/components/icon-tooltips";
@@ -390,7 +391,11 @@ export function Shell() {
         )}
       >
         <div className="app-content mx-auto w-full max-w-[87.5rem]">
-          <Outlet />
+          <ErrorBoundary resetKey={location.pathname}>
+            <Suspense fallback={null}>
+              <Outlet />
+            </Suspense>
+          </ErrorBoundary>
         </div>
       </main>
       {collapsed && tooltip ? (

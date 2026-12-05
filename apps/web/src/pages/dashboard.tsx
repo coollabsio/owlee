@@ -3,6 +3,7 @@ import { Link } from "react-router";
 import { UptimeBars } from "@/components/charts";
 import { type Column, DataTable } from "@/components/data-table";
 import { Empty, LayerCard, PageHeader, StatusBadge } from "@/components/ui";
+import { actionLabel } from "@/lib/activity";
 import { api, type Overview } from "@/lib/api";
 import { useCanEdit } from "@/lib/me";
 import { formatTime, percent, stateLabel, timeAgo } from "@/lib/utils";
@@ -161,7 +162,7 @@ const incidentColumns: Column<Overview["incidents"][number]>[] = [
 ];
 
 const activityColumns: Column<Overview["activity"][number]>[] = [
-  { key: "action", header: "Action", cell: (event) => event.action.replaceAll(".", " ") },
+  { key: "action", header: "Action", cell: (event) => actionLabel(event.action) },
   { key: "when", header: "When", cellClassName: "whitespace-nowrap text-right text-[var(--ui-fg-faint)]", cell: (event) => timeAgo(event.occurred_at) },
 ];
 

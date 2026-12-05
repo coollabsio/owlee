@@ -13,6 +13,9 @@ export class ApiError extends Error {
   }
 }
 
+/** The sign-in page, which returns to `from` afterwards. */
+export const loginPath = (from: string) => `/login?from=${encodeURIComponent(from)}`;
+
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const headers = new Headers(init?.headers);
   if (init?.body && !headers.has("content-type")) {
@@ -21,9 +24,23 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const workspaceId = currentWorkspaceId();
   if (workspaceId && !headers.has("x-owlee-workspace")) headers.set("x-owlee-workspace", workspaceId);
   const response = await fetch(path, { ...init, headers });
+  // The session ended while the app was open. Before `me` loads, a 401 only means "not signed in",
+  // and the auth endpoints answer 401 for a wrong password.
+  if (response.status === 401 && !path.startsWith("/api/auth/") && queryClient.getQueryData(["me"])) {
+    window.location.assign(loginPath(`${window.location.pathname}${window.location.search}`));
+  }
   if (response.status === 204) return undefined as T;
   const text = await response.text();
-  const data = text ? (JSON.parse(text) as Record<string, unknown>) : {};
+  let data: Record<string, unknown> | undefined;
+  try {
+    data = text ? (JSON.parse(text) as Record<string, unknown>) : {};
+  } catch {
+    // Not JSON: an HTML error page from a reverse proxy, such as a 502 while the server restarts.
+  }
+  if (!data) {
+    const message = response.status >= 500 ? "Server error" : response.ok ? "Unexpected response from the server" : "Request failed";
+    throw new ApiError(`${message} (${response.status})`, response.status);
+  }
   if (!response.ok) {
     throw new ApiError(
       typeof data.detail === "string" ? data.detail : "Request failed",

@@ -4,7 +4,7 @@ import { ChevronDown, X } from "reicon-react";
 import { Link, NavLink, useParams, useSearchParams } from "react-router";
 import { SeriesChart, Stat } from "@/components/charts";
 import { type Column, DataTable } from "@/components/data-table";
-import { CardText, CopyButton, Empty, ErrorText, LayerCard, LoadMore, PageHeader, Skeleton, StatusBadge } from "@/components/ui";
+import { CardText, CopyButton, ErrorText, LayerCard, LoadMore, NotFound, PageHeader, Skeleton, StatusBadge } from "@/components/ui";
 import { ApiError, api, flattenPages, withCursor } from "@/lib/api";
 import {
   hasFilter,
@@ -374,16 +374,16 @@ export function TracePage() {
     queryFn: () => api<TraceDetail>(scope.path(`/api/traces/${encodeURIComponent(traceId)}`)),
   });
   if (trace.isLoading) return <Skeleton className="h-64 w-full" />;
-  if (trace.error instanceof ApiError && trace.error.status === 404) {
+  if (!trace.data) {
     return (
-      <Empty
+      <NotFound
+        error={trace.error}
         title="Trace not found"
         body="No span, log, or error event you can see has this trace id. Spans can arrive a few seconds late, and old traces leave with retention."
-        action={<Link className="button" to="/traces">All traces</Link>}
+        back={{ to: "/traces", label: "All traces" }}
       />
     );
   }
-  if (!trace.data) return <ErrorText error={trace.error} />;
   return <TraceView key={trace.data.traceId} trace={trace.data} />;
 }
 

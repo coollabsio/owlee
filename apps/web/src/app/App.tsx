@@ -1,51 +1,72 @@
 import { useQuery } from "@tanstack/react-query";
-import { Navigate, Outlet, Route, Routes, useLocation } from "react-router";
-import { Shell } from "@/app/Shell";
-import { ApiError, api, type Project } from "@/lib/api";
+import { type ComponentType, lazy, Suspense } from "react";
+import { Link, Navigate, Outlet, Route, Routes, useLocation } from "react-router";
+import { ErrorBoundary } from "@/components/error-boundary";
+import { Empty } from "@/components/ui";
+import { ApiError, api, loginPath, type Project } from "@/lib/api";
 import { useMe } from "@/lib/me";
 import { savedProject, useSelectionVersion, WorkspaceContext, workspaceFor } from "@/lib/workspace";
-import {
-  ForgotPasswordPage,
-  LoginPage,
-  RegisterCompletePage,
-  RegisterPage,
-  ResetPasswordPage,
-  SetupPage,
-} from "@/pages/auth";
-import { AgentsPage } from "@/pages/agents";
-import { ApiTokensPage } from "@/pages/api-tokens";
-import { AnalyticsPage, VisitorPage } from "@/pages/analytics";
-import { DashboardPage } from "@/pages/dashboard";
-import { HomePage } from "@/pages/home";
-import { DomainsPage } from "@/pages/domains";
-import { LinkDetailPage, LinksPage } from "@/pages/links";
-import { LogsPage } from "@/pages/logs";
-import { SourceDetailPage, SourcesPage } from "@/pages/telemetry-sources";
-import { ServicePage, ServicesPage, TracePage, TracesPage } from "@/pages/traces";
-import { ErrorAppDetailPage, ErrorAppsPage } from "@/pages/error-apps";
-import { IncidentDetailPage, IncidentsPage } from "@/pages/incidents";
-import { IssueDetailPage } from "@/pages/issue-detail";
-import { IssuesPage } from "@/pages/issues";
-import { ReplayPage, ReplaysPage } from "@/pages/replays";
-import { MaintenancePage } from "@/pages/maintenance";
-import { MonitorDetailPage, MonitorsPage } from "@/pages/monitors";
-import { NotificationsPage } from "@/pages/notifications";
-import { PageEditor, PagesPage } from "@/pages/pages";
-import { PublicStatusPage } from "@/pages/public";
-import { SharePage } from "@/pages/share";
-import { ProfilePage, SecurityPage, SessionsPage } from "@/pages/profile";
-import { AppearancePage } from "@/pages/appearance";
-import { InvitePage } from "@/pages/invite";
-import { OnboardingPage } from "@/pages/onboarding";
-import { AdminEmailPage, AdminGeneralPage, AdminQuotasPage, AdminUsersPage } from "@/pages/admin";
-import { AdminStoragePage } from "@/pages/admin-storage";
-import {
-  WorkspaceDangerZonePage,
-  WorkspaceGeneralPage,
-  WorkspaceMembersPage,
-  WorkspacePrivacyPage,
-  WorkspaceProjectsPage,
-} from "@/pages/workspace-settings";
+
+/** A route module loads on first visit, so a status page visitor never downloads the dashboard. */
+function lazyPage<M extends Record<string, unknown>>(load: () => Promise<M>, name: keyof M) {
+  return lazy(async () => ({ default: (await load())[name] as ComponentType }));
+}
+
+const Shell = lazyPage(() => import("@/app/Shell"), "Shell");
+const ForgotPasswordPage = lazyPage(() => import("@/pages/auth"), "ForgotPasswordPage");
+const LoginPage = lazyPage(() => import("@/pages/auth"), "LoginPage");
+const RegisterCompletePage = lazyPage(() => import("@/pages/auth"), "RegisterCompletePage");
+const RegisterPage = lazyPage(() => import("@/pages/auth"), "RegisterPage");
+const ResetPasswordPage = lazyPage(() => import("@/pages/auth"), "ResetPasswordPage");
+const SetupPage = lazyPage(() => import("@/pages/auth"), "SetupPage");
+const AgentsPage = lazyPage(() => import("@/pages/agents"), "AgentsPage");
+const ApiTokensPage = lazyPage(() => import("@/pages/api-tokens"), "ApiTokensPage");
+const AnalyticsPage = lazyPage(() => import("@/pages/analytics"), "AnalyticsPage");
+const VisitorPage = lazyPage(() => import("@/pages/analytics"), "VisitorPage");
+const DashboardPage = lazyPage(() => import("@/pages/dashboard"), "DashboardPage");
+const HomePage = lazyPage(() => import("@/pages/home"), "HomePage");
+const DomainsPage = lazyPage(() => import("@/pages/domains"), "DomainsPage");
+const LinkDetailPage = lazyPage(() => import("@/pages/links"), "LinkDetailPage");
+const LinksPage = lazyPage(() => import("@/pages/links"), "LinksPage");
+const LogsPage = lazyPage(() => import("@/pages/logs"), "LogsPage");
+const SourceDetailPage = lazyPage(() => import("@/pages/telemetry-sources"), "SourceDetailPage");
+const SourcesPage = lazyPage(() => import("@/pages/telemetry-sources"), "SourcesPage");
+const ServicePage = lazyPage(() => import("@/pages/traces"), "ServicePage");
+const ServicesPage = lazyPage(() => import("@/pages/traces"), "ServicesPage");
+const TracePage = lazyPage(() => import("@/pages/traces"), "TracePage");
+const TracesPage = lazyPage(() => import("@/pages/traces"), "TracesPage");
+const ErrorAppDetailPage = lazyPage(() => import("@/pages/error-apps"), "ErrorAppDetailPage");
+const ErrorAppsPage = lazyPage(() => import("@/pages/error-apps"), "ErrorAppsPage");
+const IncidentDetailPage = lazyPage(() => import("@/pages/incidents"), "IncidentDetailPage");
+const IncidentsPage = lazyPage(() => import("@/pages/incidents"), "IncidentsPage");
+const IssueDetailPage = lazyPage(() => import("@/pages/issue-detail"), "IssueDetailPage");
+const IssuesPage = lazyPage(() => import("@/pages/issues"), "IssuesPage");
+const ReplayPage = lazyPage(() => import("@/pages/replays"), "ReplayPage");
+const ReplaysPage = lazyPage(() => import("@/pages/replays"), "ReplaysPage");
+const MaintenancePage = lazyPage(() => import("@/pages/maintenance"), "MaintenancePage");
+const MonitorDetailPage = lazyPage(() => import("@/pages/monitors"), "MonitorDetailPage");
+const MonitorsPage = lazyPage(() => import("@/pages/monitors"), "MonitorsPage");
+const NotificationsPage = lazyPage(() => import("@/pages/notifications"), "NotificationsPage");
+const PageEditor = lazyPage(() => import("@/pages/pages"), "PageEditor");
+const PagesPage = lazyPage(() => import("@/pages/pages"), "PagesPage");
+const PublicStatusPage = lazyPage(() => import("@/pages/public"), "PublicStatusPage");
+const SharePage = lazyPage(() => import("@/pages/share"), "SharePage");
+const ProfilePage = lazyPage(() => import("@/pages/profile"), "ProfilePage");
+const SecurityPage = lazyPage(() => import("@/pages/profile"), "SecurityPage");
+const SessionsPage = lazyPage(() => import("@/pages/profile"), "SessionsPage");
+const AppearancePage = lazyPage(() => import("@/pages/appearance"), "AppearancePage");
+const InvitePage = lazyPage(() => import("@/pages/invite"), "InvitePage");
+const OnboardingPage = lazyPage(() => import("@/pages/onboarding"), "OnboardingPage");
+const AdminEmailPage = lazyPage(() => import("@/pages/admin"), "AdminEmailPage");
+const AdminGeneralPage = lazyPage(() => import("@/pages/admin"), "AdminGeneralPage");
+const AdminQuotasPage = lazyPage(() => import("@/pages/admin"), "AdminQuotasPage");
+const AdminUsersPage = lazyPage(() => import("@/pages/admin"), "AdminUsersPage");
+const AdminStoragePage = lazyPage(() => import("@/pages/admin-storage"), "AdminStoragePage");
+const WorkspaceDangerZonePage = lazyPage(() => import("@/pages/workspace-settings"), "WorkspaceDangerZonePage");
+const WorkspaceGeneralPage = lazyPage(() => import("@/pages/workspace-settings"), "WorkspaceGeneralPage");
+const WorkspaceMembersPage = lazyPage(() => import("@/pages/workspace-settings"), "WorkspaceMembersPage");
+const WorkspacePrivacyPage = lazyPage(() => import("@/pages/workspace-settings"), "WorkspacePrivacyPage");
+const WorkspaceProjectsPage = lazyPage(() => import("@/pages/workspace-settings"), "WorkspaceProjectsPage");
 
 function RequireAuth() {
   // A workspace switch clears the cache; re-rendering here refetches `me` and remounts the app.
@@ -56,7 +77,7 @@ function RequireAuth() {
     return <div className="grid min-h-svh place-items-center text-sm text-muted-foreground">Opening Owlee…</div>;
   }
   if (me.error instanceof ApiError && me.error.status === 401) {
-    return <Navigate to="/login" replace state={{ from: `${location.pathname}${location.search}` }} />;
+    return <Navigate to={loginPath(`${location.pathname}${location.search}`)} replace />;
   }
   if (me.error) {
     return <div className="grid min-h-svh place-items-center px-6 text-sm text-destructive">{me.error.message}</div>;
@@ -86,8 +107,20 @@ function RequireWorkspace() {
   );
 }
 
+function NotFoundPage() {
+  return (
+    <Empty
+      title="Page not found"
+      body="No page lives at this address. The link may be old, or the item was deleted."
+      action={<Link className="button" to="/">Go to Home</Link>}
+    />
+  );
+}
+
 export function App() {
   return (
+    <ErrorBoundary>
+    <Suspense fallback={null}>
     <Routes>
       <Route path="/login" element={<LoginPage />} />
       <Route path="/register" element={<RegisterPage />} />
@@ -148,10 +181,12 @@ export function App() {
           <Route path="admin/email" element={<AdminEmailPage />} />
           <Route path="admin/quotas" element={<AdminQuotasPage />} />
           <Route path="admin/storage" element={<AdminStoragePage />} />
+          <Route path="*" element={<NotFoundPage />} />
         </Route>
         </Route>
       </Route>
-      <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
+    </Suspense>
+    </ErrorBoundary>
   );
 }

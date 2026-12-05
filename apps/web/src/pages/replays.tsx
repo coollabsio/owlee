@@ -2,7 +2,7 @@ import { keepPreviousData, useInfiniteQuery, useMutation, useQueries, useQuery, 
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { type Column, DataTable } from "@/components/data-table";
-import { Button, ConfirmDialog, ErrorText, Field, Input, LayerCard, LoadMore, PageHeader, Select, Skeleton, Spinner, StatusBadge, Switch } from "@/components/ui";
+import { Button, ConfirmDialog, ErrorText, Field, Input, LayerCard, LoadMore, NotFound, PageHeader, Select, Skeleton, Spinner, StatusBadge, Switch } from "@/components/ui";
 import { api, ApiError, flattenPages, withCursor, type ErrorApp } from "@/lib/api";
 import { useCanEdit } from "@/lib/me";
 import {
@@ -350,7 +350,7 @@ export function ReplayPage() {
     );
   }
   if (detail.isError || !detail.data) {
-    return <p className="text-[0.8125rem] text-[var(--ui-error)]">{(detail.error as Error)?.message || "Replay not found"}</p>;
+    return <NotFound error={detail.error} title="Replay not found" body="This replay was deleted, or it is past the retention of its app." back={{ to: "/errors/replays", label: "All replays" }} />;
   }
   const data = detail.data;
   const jump = (atMs: number) => setSeek({ timeMs: Math.max(0, atMs - origin), key: Date.now() });

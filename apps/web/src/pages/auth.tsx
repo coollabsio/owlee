@@ -324,13 +324,14 @@ function LoginForm() {
   const email = typedEmail ?? demo?.email ?? "";
   const password = typedPassword ?? demo?.password ?? "";
   const [fields, setFields] = useState<Record<string, string>>({});
-  const from = (location.state as { from?: unknown } | null)?.from;
+  const from = new URLSearchParams(location.search).get("from");
   const mutation = useMutation({
     mutationFn: () =>
       api<User>("/api/auth/login", { method: "POST", body: JSON.stringify({ email, password }) }),
     onSuccess: () => {
       client.clear();
-      navigate(typeof from === "string" && from.startsWith("/") ? from : "/", { replace: true });
+      // Only a path on this origin: `//host` would leave it.
+      navigate(from?.startsWith("/") && !from.startsWith("//") ? from : "/", { replace: true });
     },
     onError: (error) => {
       setFields(error instanceof ApiError ? (error.fields ?? {}) : {});

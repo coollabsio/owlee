@@ -7,7 +7,7 @@ import { Histogram } from "@/components/error-charts";
 import { ProcessingErrors, StackFrames } from "@/components/event-view";
 import { Badge } from "@/components/issue-badge";
 import { type Column, DataTable } from "@/components/data-table";
-import { Button, ConfirmDialog, ErrorText, Input, LayerCard, LoadMore, PageHeader, Select, Skeleton, Spinner, useCopy } from "@/components/ui";
+import { Button, ConfirmDialog, ErrorText, Input, LayerCard, LoadMore, NotFound, PageHeader, Select, Skeleton, Spinner, useCopy } from "@/components/ui";
 import { api, flattenPages, withCursor, type EventNeighbors, type EventPage, type EventSummary, type ExceptionInfo, type Issue, type IssueDetail, type NormalizedEvent } from "@/lib/api";
 import { useCanEdit } from "@/lib/me";
 import { TRACE_ID, traceLogsPath } from "@/lib/logs";
@@ -149,7 +149,7 @@ export function IssueDetailPage() {
     );
   }
   if (issue.isError || !issue.data) {
-    return <p className="text-[0.8125rem] text-[var(--ui-error)]">{(issue.error as Error)?.message || "Issue not found"}</p>;
+    return <NotFound error={issue.error} title="Issue not found" body="This issue was deleted, or its app belongs to a workspace you are not in." back={{ to: "/errors", label: "All issues" }} />;
   }
   const data = issue.data;
   const event = pickedOther ? picked.data : latest;

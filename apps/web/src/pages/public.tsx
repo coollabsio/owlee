@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { useParams } from "react-router";
 import { UptimeBars } from "@/components/charts";
 import { Button, Empty, LayerCard, LoadMore, Skeleton, StatusBadge } from "@/components/ui";
-import { api, flattenPages, withCursor, type Paged, type PublicIncident, type PublicPage } from "@/lib/api";
+import { ApiError, api, flattenPages, withCursor, type Paged, type PublicIncident, type PublicPage } from "@/lib/api";
 import { formatTime, percent, stateLabel } from "@/lib/utils";
 
 type Tone = "neutral" | "success" | "warning" | "error" | "info";
@@ -23,12 +23,15 @@ function tone(state: string): Tone {
   return "neutral";
 }
 
+const notFound = (error: unknown) => error instanceof ApiError && error.status === 404;
+
 export function PublicStatusPage() {
   const { slug = "" } = useParams();
   const query = useQuery({
     queryKey: ["public", slug],
     queryFn: () => api<PublicPage>(`/api/public/${slug}`),
-    refetchInterval: 15_000,
+    // A missing page stays missing; any other failure retries on the next tick.
+    refetchInterval: (query) => (notFound(query.state.error) ? false : 15_000),
   });
   // Older history loads on request, from where the page's first slice stops.
   const [wantOlder, setWantOlder] = useState(false);
@@ -68,7 +71,11 @@ export function PublicStatusPage() {
     return (
       <div className="grid min-h-svh place-items-center bg-[var(--ui-canvas)] px-4">
         <div className="w-full max-w-md">
-          <Empty title="Status page not found" body="Check the slug, or publish the page from the dashboard." />
+          {notFound(query.error) ? (
+            <Empty title="Status page not found" body="Check the address of the page." />
+          ) : (
+            <Empty title="Status page unavailable" body="The status page could not be loaded. Retrying…" />
+          )}
         </div>
       </div>
     );

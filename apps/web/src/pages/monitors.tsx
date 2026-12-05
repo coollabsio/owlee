@@ -4,7 +4,7 @@ import { Link, useLocation, useNavigate, useNavigationType, useParams, useSearch
 import { Search4 as Search } from "reicon-react";
 import { LatencyChart, UptimeBars } from "@/components/charts";
 import { type Column, DataTable, nextSort, type SortState, sortRows } from "@/components/data-table";
-import { Button, CardText, Collapsible, ConfirmDialog, Dialog, Empty, ErrorText, Field, Input, LayerCard, PageHeader, Select, Skeleton, Spinner, StatusBadge, Switch, Textarea } from "@/components/ui";
+import { Button, CardText, Collapsible, ConfirmDialog, Dialog, Empty, ErrorText, Field, Input, LayerCard, NotFound, PageHeader, Select, Skeleton, Spinner, StatusBadge, Switch, Textarea } from "@/components/ui";
 import { ProjectField, ProjectTag } from "@/components/project";
 import { ApiError, type Agent, api, type Assertion, type CheckOutcome, type Monitor, type Check, type MonitorDetail } from "@/lib/api";
 import { useCanEdit } from "@/lib/me";
@@ -333,7 +333,9 @@ export function MonitorDetailPage() {
       </div>
     );
   }
-  if (!monitor) return <p className="field-error">{(query.error as Error | null)?.message ?? "Monitor not found."}</p>;
+  if (!monitor) {
+    return <NotFound error={query.error} title="Monitor not found" body="This monitor was deleted, or it belongs to a workspace you are not in." back={{ to: "/monitors", label: "All monitors" }} />;
+  }
   // Sorts every check before paging, so a sort spans all pages.
   const checks = sortRows((monitor.recent ?? []).filter((check) => !failuresOnly || isProblem(check.status)), checkColumns, checksSort);
   const pages = Math.ceil(checks.length / checksPerPage);

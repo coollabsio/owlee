@@ -7,7 +7,7 @@ import { type Column, DataTable } from "@/components/data-table";
 import { Badge } from "@/components/issue-badge";
 import { ProjectField, ProjectTag } from "@/components/project";
 import { CodeBlock, GuideStep } from "@/components/setup-guide";
-import { Button, CopyInput, ConfirmDialog, Dialog, ErrorText, Field, FilterChips, FilterValue, Input, LayerCard, LoadMore, PageHeader, RowActions, Segmented, Select, Skeleton, Spinner, StatusBadge, Switch, Textarea, useCopy } from "@/components/ui";
+import { Button, ConfirmDialog, CopyInput, Dialog, ErrorText, Field, FilterChips, FilterValue, Input, LayerCard, LoadMore, NotFound, PageHeader, RowActions, Segmented, Select, Skeleton, Spinner, StatusBadge, Switch, Textarea, useCopy } from "@/components/ui";
 import { api, ApiError, type ErrorApp, flattenPages, type SourceMapBundle, type SourceMapBundlePage, withCursor } from "@/lib/api";
 import { useCanEdit } from "@/lib/me";
 import { type GuideCode, guideFor, isPlatformId, type PlatformGuide, type PlatformId, platformGuides, platformIds, type SourceMapTool, sourceMapUploads } from "@/lib/platform-guides";
@@ -210,7 +210,7 @@ export function ErrorAppDetailPage() {
     );
   }
   if (app.isError || !app.data) {
-    return <p className="text-[0.8125rem] text-[var(--ui-error)]">{(app.error as Error)?.message || "App not found"}</p>;
+    return <NotFound error={app.error} title="App not found" body="This app was deleted, or it belongs to a workspace you are not in." back={{ to: "/errors/apps", label: "All apps" }} />;
   }
   const data = app.data;
   const receiving = data.lastEventAt != null;

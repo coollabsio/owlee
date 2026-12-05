@@ -86,9 +86,11 @@ function read(): Appearance {
     // A broken entry falls back to the defaults.
   }
   const customTheme = saved.customTheme ? parseCustomTheme(serializeCustomTheme(saved.customTheme)) : null;
-  const theme = (["light", "system", "dark", "custom"] as const).find((mode) => mode === saved.theme) ?? "dark";
+  // The same default as the script in index.html: public pages follow the OS until a theme is saved.
+  const fallback = /^\/(status|share)\//.test(window.location.pathname) ? "system" : "dark";
+  const theme = (["light", "system", "dark", "custom"] as const).find((mode) => mode === saved.theme) ?? fallback;
   return {
-    theme: theme === "custom" && !customTheme ? "dark" : theme,
+    theme: theme === "custom" && !customTheme ? fallback : theme,
     customTheme,
     pageWidth: saved.pageWidth === "full" ? "full" : "centered",
     navStyle: saved.navStyle === "floating" ? "floating" : "default",

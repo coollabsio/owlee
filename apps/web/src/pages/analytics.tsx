@@ -1,10 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, type ReactNode, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
+import { toast } from "sonner";
 import { BarList, DailyBars, Stat } from "@/components/charts";
 import { CodeBlock, GuideStep } from "@/components/setup-guide";
 import { type Column, DataTable } from "@/components/data-table";
-import { Button, ConfirmDialog, Dialog, Empty, ErrorText, Field, Input, LayerCard, PageHeader, Select, Skeleton, Spinner, StatusBadge } from "@/components/ui";
+import { Button, ConfirmDialog, Dialog, Empty, ErrorText, Field, Input, LayerCard, NotFound, PageHeader, Select, Skeleton, Spinner, StatusBadge } from "@/components/ui";
 import { api, type ErrorApp, type InsightOverview, type InsightRow, type InsightSite } from "@/lib/api";
 import type { TelemetrySource } from "@/lib/logs";
 import { ProjectField, ProjectTag } from "@/components/project";
@@ -200,7 +201,9 @@ function SiteDetail({ siteId }: { siteId: string }) {
       </div>
     );
   }
-  if (!site || !landing) return <ErrorText error={query.error ?? new Error("Site not found.")} />;
+  if (!site || !landing) {
+    return <NotFound error={query.error} title="Site not found" body="This site was deleted, or it belongs to a workspace you are not in." back={{ to: "/analytics", label: "All sites" }} />;
+  }
 
   const view = parseView(params);
   const tab = view.tab ?? landing;
@@ -665,7 +668,10 @@ function NameCard({ site }: { site: InsightSite }) {
   const [name, setName] = useState(site.name);
   const save = useMutation({
     mutationFn: () => api<InsightSite>(`/api/sites/${site.id}`, { method: "PUT", body: JSON.stringify({ name, domain: site.domain, color: site.color }) }),
-    onSuccess: () => client.invalidateQueries({ queryKey: ["sites"] }),
+    onSuccess: () => {
+      toast.success("Site renamed");
+      return client.invalidateQueries({ queryKey: ["sites"] });
+    },
   });
   return (
     <LayerCard title="Site" description={`Tracks ${site.domain}.`}>
@@ -747,6 +753,7 @@ function SiteQuota({ site }: { site: InsightSite }) {
         body: JSON.stringify({ daily_quota: daily }),
       }),
     onSuccess: async (data) => {
+      toast.success("Daily cap saved");
       setValue(data.quota_override == null ? "" : String(data.quota_override));
       await client.invalidateQueries({ queryKey: ["sites"] });
       await client.invalidateQueries({ queryKey: ["dashboard"] });
@@ -813,7 +820,10 @@ function PostHogCard({ site }: { site: InsightSite }) {
         });
       }
     },
-    onSuccess: () => client.invalidateQueries({ queryKey: ["sites"] }),
+    onSuccess: () => {
+      toast.success("PostHog settings saved");
+      return client.invalidateQueries({ queryKey: ["sites"] });
+    },
   });
   const code = `posthog.init("${site.public_id}", {\n  api_host: "${site.posthog_host}",\n  cookieless_mode: "always",\n})`;
   const recordings = apps.data?.find((app) => app.id === site.posthog_error_app_id)?.replays.enabled ?? false;
@@ -892,7 +902,10 @@ function PublicCard({ site }: { site: InsightSite }) {
           sections: site.public_sections,
         }),
       }),
-    onSuccess: () => client.invalidateQueries({ queryKey: ["sites"] }),
+    onSuccess: () => {
+      toast.success("Sharing saved");
+      return client.invalidateQueries({ queryKey: ["sites"] });
+    },
   });
   return (
     <LayerCard title="Public dashboard" description="Share aggregate numbers without a login.">

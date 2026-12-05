@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
+import { toast } from "sonner";
 import { type Column, DataTable } from "@/components/data-table";
 import { Button, ConfirmDialog, Dialog, Empty, ErrorText, Field, FilterChips, FilterValue, Input, LayerCard, PageHeader, RowActions, Select, Skeleton, Spinner, StatusBadge, Textarea } from "@/components/ui";
 import { ProjectField, ProjectTag } from "@/components/project";
@@ -203,6 +204,7 @@ export function PageEditor() {
         }),
       }),
     onSuccess: async (saved) => {
+      toast.success("Status page saved");
       await client.invalidateQueries({ queryKey: ["pages"] });
       navigate(`/pages/${saved.id}`);
     },

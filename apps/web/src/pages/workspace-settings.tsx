@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { Link, useNavigate } from "react-router";
+import { toast } from "sonner";
 import { UserAvatar } from "@/components/profile-menu";
 import { ProjectDot } from "@/components/project";
 import { SettingsView } from "@/components/settings-view";
@@ -86,7 +87,10 @@ function NameCard() {
   const [name, setName] = useState(workspace.name);
   const save = useMutation({
     mutationFn: () => api("/api/workspace", { method: "PUT", body: JSON.stringify({ name: name.trim() }) }),
-    onSuccess: () => client.invalidateQueries({ queryKey: ["me"] }),
+    onSuccess: () => {
+      toast.success("Workspace renamed");
+      return client.invalidateQueries({ queryKey: ["me"] });
+    },
   });
   function submit(event: FormEvent) {
     event.preventDefault();

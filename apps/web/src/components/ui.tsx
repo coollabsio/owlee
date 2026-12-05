@@ -12,6 +12,8 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
+import { Link } from "react-router";
+import { ApiError } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 type ButtonVariant = "default" | "primary" | "highlighted" | "danger" | "error" | "ghost";
@@ -299,6 +301,7 @@ export function PageHeader({
   actions?: ReactNode;
   keepTitle?: boolean;
 }) {
+  useDocumentTitle(typeof title === "string" ? title : undefined);
   return (
     <div className={cn("page-header", !keepTitle && "is-mobile-title", !keepTitle && !actions && "is-empty-desktop")}>
       <div className="page-header-text">
@@ -771,6 +774,38 @@ export function Empty({
       </div>
     </LayerCard>
   );
+}
+
+/**
+ * A detail page whose item is gone: not found on a 404, on a 400 (the server's answer to an id
+ * in the URL that is not a UUID), or when the list lacks it, else the error.
+ */
+export function NotFound({
+  error,
+  title,
+  body,
+  back,
+}: {
+  error: unknown;
+  title: string;
+  body: string;
+  back: { to: string; label: string };
+}) {
+  if (error && !(error instanceof ApiError && (error.status === 404 || error.status === 400))) {
+    return <ErrorText error={error} />;
+  }
+  return <Empty title={title} body={body} action={<Link className="button" to={back.to}>{back.label}</Link>} />;
+}
+
+/** The tab reads "<title> · Owlee" while the caller is mounted. */
+export function useDocumentTitle(title: string | undefined) {
+  useEffect(() => {
+    if (!title) return;
+    document.title = `${title} · Owlee`;
+    return () => {
+      document.title = "Owlee";
+    };
+  }, [title]);
 }
 
 export function ErrorText({ error }: { error: unknown }) {

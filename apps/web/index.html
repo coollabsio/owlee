@@ -17,7 +17,8 @@
         var a = {};
         try { a = JSON.parse(localStorage.getItem("owlee-appearance")) || {}; } catch (e) {}
         var root = document.documentElement;
-        var theme = a.theme || "dark";
+        // Dark by default; public status and share pages follow the OS until a theme is saved.
+        var theme = a.theme || (/^\/(status|share)\//.test(location.pathname) ? "system" : "dark");
         var vars = theme === "custom" ? a.vars : null;
         var dark;
         if (vars) {

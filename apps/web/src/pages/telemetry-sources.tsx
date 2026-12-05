@@ -4,7 +4,7 @@ import { Link, useLocation, useNavigate, useParams } from "react-router";
 import { type Column, DataTable } from "@/components/data-table";
 import { ProjectField, ProjectTag } from "@/components/project";
 import { CodeBlock } from "@/components/setup-guide";
-import { Button, ConfirmDialog, CopyInput, Dialog, ErrorText, Field, Input, LayerCard, PageHeader, RowActions, Select, Skeleton, Spinner, StatusBadge } from "@/components/ui";
+import { Button, ConfirmDialog, CopyInput, Dialog, ErrorText, Field, Input, LayerCard, NotFound, PageHeader, RowActions, Select, Skeleton, Spinner, StatusBadge } from "@/components/ui";
 import { ApiError, api, type IntakeCounts } from "@/lib/api";
 import type { CreatedTelemetrySource, TelemetrySource } from "@/lib/logs";
 import { useCanEdit } from "@/lib/me";
@@ -326,7 +326,9 @@ export function SourceDetailPage() {
     );
   }
   const source = sources.data?.find((item) => item.id === id);
-  if (!source) return <ErrorText error={sources.error ?? new Error("Source not found.")} />;
+  if (!source) {
+    return <NotFound error={sources.error} title="Source not found" body="This source was deleted, or it belongs to a workspace you are not in." back={{ to: "/sources", label: "All sources" }} />;
+  }
   const receiving = source.firstLogAt !== null;
   if (!receiving && !sawWaiting) setSawWaiting(true);
   const origin = window.location.origin;
