@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# Development commands. Commands run in development unless OWLEE_ENV says otherwise.
+#
+# Usage:
+#   ./scripts/dev setup               # install the frontend dependencies (Jean setup)
+#   ./scripts/dev run                 # API on 43124, Vite on 43123 with a proxy; seeds an empty database (Jean run)
+#   ./scripts/dev test                # go vet and go test, on Postgres too when OWLEE_TEST_POSTGRES_URL is set
+#   ./scripts/dev build               # the UI, then the static binary at bin/owlee
+#   ./scripts/dev seed                # the demo account and its data
+#   ./scripts/dev conformance [bin]   # the black-box suite against bin/owlee, built from the tree by default
+#   ./scripts/dev new-migration NAME  # migrations/<UTC timestamp>_NAME.sql
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+# An unset OWLEE_ENV is production.
+export OWLEE_ENV="${OWLEE_ENV:-development}"
+
+usage() {
+    sed -n '4,11p' "$0" | sed 's/^# \?//'
+}
+
+cmd_setup() {
+    (cd apps/web && bun install --frozen-lockfile)
+}
+
+cmd_run() {
+    if [[ -f .env.local ]]; then
+        set -a
+        source .env.local
+        set +a
+    fi
+    go run ./cmd/owlee seed
+    go run ./cmd/owlee serve --listen 127.0.0.1:43124 &
+    local server=$!
+    trap 'kill "$server" 2>/dev/null || true' EXIT
+    (cd apps/web && VITE_API_PROXY=http://127.0.0.1:43124 bun run dev)
+}
+
+# The packages share the Postgres test database, so it is migrated first rather than by several
+# packages at once.
+cmd_test() {
+    go vet ./...
+    if [[ -n "${OWLEE_TEST_POSTGRES_URL:-}" ]]; then
+        OWLEE_DATABASE_URL="$OWLEE_TEST_POSTGRES_URL" go run ./cmd/owlee migrate
+    fi
+    go test ./...
+}
+
+cmd_build() {
+    (cd apps/web && bun run build)
+    CGO_ENABLED=0 go build -trimpath -o bin/owlee ./cmd/owlee
+}
+
+cmd_seed() {
+    go run ./cmd/owlee seed
+}
+
+cmd_conformance() {
+    local bin="${1:-bin/owlee}"
+    if [[ "$bin" == bin/owlee ]]; then
+        CGO_ENABLED=0 go build -trimpath -o bin/owlee ./cmd/owlee
+    fi
+    bin="$(realpath "$bin")"
+    (cd conformance && OWLEE_BIN="$bin" go test ./...)
+}
+
+cmd_new_migration() {
+    local name="${1:-}" file
+    if [[ ! "$name" =~ ^[a-z0-9_]+$ ]]; then
+        echo "Use lowercase letters, digits and _ in the name, e.g. ./scripts/dev new-migration add_tags" >&2
+        exit 1
+    fi
+    file="migrations/$(date -u +%Y%m%d%H%M%S)_${name}.sql"
+    echo "-- One SQL file for SQLite and Postgres." >"$file"
+    echo "$file"
+}
+
+command="${1:-}"
+shift || true
+case "$command" in
+    setup) cmd_setup ;;
+    run) cmd_run ;;
+    test) cmd_test ;;
+    build) cmd_build ;;
+    seed) cmd_seed ;;
+    conformance) cmd_conformance "$@" ;;
+    new-migration) cmd_new_migration "$@" ;;
+    *) usage; exit 1 ;;
+esac

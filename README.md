@@ -50,7 +50,7 @@ Open http://127.0.0.1:43123.
 - password `password`
 - a coolLabs status page, a demo analytics site (`coolify.io`, public id `pub_coollabs_demo`), short links at `/go/coolify` and `/go/docs`, and demo error projects (`Checkout`, `API`) with sample events
 
-`just dev` runs `seed` before it starts the server. `just` recipes set `OWLEE_ENV=development` unless it is already set. `seed` refuses to run in production, which is also the mode when `OWLEE_ENV` is unset. A fresh database uses the setup URL below, not this password.
+`./scripts/dev run` runs `seed` before it starts the server. `scripts/dev` sets `OWLEE_ENV=development` unless it is already set. `seed` refuses to run in production, which is also the mode when `OWLEE_ENV` is unset. A fresh database uses the setup URL below, not this password.
 
 The database file is `data/owlee.sqlite`. The Docker default is `/var/lib/owlee/owlee.sqlite`. A custom `OWLEE_DATABASE_PATH` is used as written. Migrations run on startup.
 
@@ -65,9 +65,9 @@ export OWLEE_DATABASE_URL=postgres://owlee:owlee@127.0.0.1:5432/owlee
 go run ./cmd/owlee serve --listen 127.0.0.1:43123
 ```
 
-The URL must start with `postgres://` or `postgresql://`. Integer columns are `BIGINT` so one SQL file decodes as a 64-bit integer on both engines. A migration is applied once, inside a transaction, and its SHA-256 is stored in `schema_migrations`. A later binary with different SQL for that version refuses to start. Make a new migration with `just new-migration <name>`. It makes `migrations/<UTC timestamp>_<name>.sql`, so parallel branches do not collide. The binary embeds the files and refuses a version that is not a timestamp or a duplicate version. Do not edit a migration after it is merged.
+The URL must start with `postgres://` or `postgresql://`. Integer columns are `BIGINT` so one SQL file decodes as a 64-bit integer on both engines. A migration is applied once, inside a transaction, and its SHA-256 is stored in `schema_migrations`. A later binary with different SQL for that version refuses to start. Make a new migration with `./scripts/dev new-migration <name>`. It makes `migrations/<UTC timestamp>_<name>.sql`, so parallel branches do not collide. The binary embeds the files and refuses a version that is not a timestamp or a duplicate version. Do not edit a migration after it is merged.
 
-Copy `.env.example` to `.env.local` if you want the variables written down. The process reads the environment directly. `just dev` sources `.env.local` when that file exists.
+Copy `.env.example` to `.env.local` if you want the variables written down. The process reads the environment directly. `./scripts/dev run` sources `.env.local` when that file exists.
 
 Email delivery needs SMTP. Without it, an email channel is saved and each send is recorded as skipped:
 
@@ -132,21 +132,21 @@ export OWLEE_CONNECTIVITY_TARGETS=10.0.0.1:53,10.0.0.2:53   # or "off"
 ## Development
 
 ```bash
-just setup
-just dev      # API on 127.0.0.1:43124, Vite on 127.0.0.1:43123
-just test
-just build    # release binary with the UI embedded
+./scripts/dev setup
+./scripts/dev run      # API on 127.0.0.1:43124, Vite on 127.0.0.1:43123
+./scripts/dev test
+./scripts/dev build    # release binary with the UI embedded
 ```
 
-`just` is optional. The same commands are `bun install --frozen-lockfile` in `apps/web`, `go test ./...`, and `CGO_ENABLED=0 go build -o bin/owlee ./cmd/owlee` after `bun run build`. `just conformance` runs the black-box suite in [`conformance/`](conformance/README.md) against the binary.
+`scripts/dev` only wraps the Go and Bun commands. The same commands are `bun install --frozen-lockfile` in `apps/web`, `go test ./...`, and `CGO_ENABLED=0 go build -o bin/owlee ./cmd/owlee` after `bun run build`. `./scripts/dev conformance` runs the black-box suite in [`conformance/`](conformance/README.md) against the binary. Run `./scripts/dev` without a command for the list.
 
 Frontend dev proxies `/api` to the Go process. Production does not proxy: the binary serves both.
 
 ## Tests
 
 ```bash
-just test             # go vet ./... and go test ./...
-just conformance      # the black-box suite against bin/owlee
+./scripts/dev test           # go vet ./... and go test ./...
+./scripts/dev conformance    # the black-box suite against bin/owlee
 ```
 
 Unit tests in `internal/` cover assertions, the failure threshold, uptime math (maintenance is excluded), slugs, incident resolution, and the migration runner. The [conformance suite](conformance/README.md) starts the binary and drives it over HTTP and the CLI: setup tokens, registration and SMTP settings, read-only members, email links for registration and password reset, sessions, the origin check, checks, incidents, status pages, signed webhooks, agents, error ingest, API tokens and their scopes, the MCP endpoint, and analytics with short links.
@@ -157,7 +157,7 @@ Postgres tests run only when `OWLEE_TEST_POSTGRES_URL` is set:
 export OWLEE_TEST_POSTGRES_URL=postgres://owlee:owlee@127.0.0.1:5432/owlee_unit
 ```
 
-The `internal/` packages share that database, and `just test` migrates it first. For the conformance suite, the URL names a server whose user can create databases: each test gets a database of its own.
+The `internal/` packages share that database, and `./scripts/dev test` migrates it first. For the conformance suite, the URL names a server whose user can create databases: each test gets a database of its own.
 
 ## Docker
 
@@ -563,7 +563,7 @@ Owlee follows [Orbit](https://github.com/coollabsio/orbit)'s layout and leaves o
 | Argon2id passwords, random session tokens | same, sessions stored in the database |
 | Initial setup URL, `setup-token rotate`, closed registration | same: one-time `/setup?token=`, then the root user opens registration in Admin after SMTP |
 | `platform::jobs` worker | `scheduler`: a lease row plus the check loop |
-| `justfile`, multi-stage Dockerfile, `deploy/compose.yaml` | same roles |
+| `scripts/dev`, multi-stage Dockerfile, `deploy/compose.yaml` | same roles |
 
 The domain follows [OpenStatus](https://github.com/openstatusHQ/openstatus): monitors, check history, status pages and components, incident timelines, maintenance, and a notification provider list. Hosted regions and billing are not in this MVP. The Owlee process runs its own checks with `region = local`. [Agents](#agents) are the private locations: their results use the agent name as the region.
 

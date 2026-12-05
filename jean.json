@@ -1,8 +1,8 @@
 {
   "scripts": {
-    "setup": "just setup",
+    "setup": "./scripts/dev setup",
     "teardown": null,
-    "run": "just dev"
+    "run": "./scripts/dev run"
   },
   "ports": [
     {

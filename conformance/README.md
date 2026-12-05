@@ -10,7 +10,7 @@ cd conformance
 OWLEE_BIN=$PWD/../bin/owlee go test ./...
 ```
 
-`just conformance` builds the binary and runs the suite.
+`./scripts/dev conformance` builds the binary and runs the suite.
 
 The full run takes about two minutes. One test waits out the 120 second agent grace period. Add `-short` to skip it.
 
