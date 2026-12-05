@@ -28,6 +28,9 @@ func Register(r *app.Routes, a *app.App) {
 	registerInvitations(r, a)
 	registerAPITokens(r, a)
 	registerUpdateCheck(r, a)
+	// The reverse proxy calls these: no session, and no origin check.
+	r.Open("GET /tls-allowed", tlsAllowed(a))
+	r.Open("GET /traefik", traefikConfig(a))
 }
 
 // SetupURL is the one-time URL that creates the first owner account.

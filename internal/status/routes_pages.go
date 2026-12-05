@@ -2,26 +2,31 @@ package status
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/coollabsio/owlee/internal/accounts"
 	"github.com/coollabsio/owlee/internal/app"
 	"github.com/coollabsio/owlee/internal/platform"
 )
 
 type pageBody struct {
 	// Read on create only.
-	ProjectID   *platform.ID  `json:"project_id"`
-	Title       string        `json:"title"`
-	Description *string       `json:"description"`
-	Slug        string        `json:"slug"`
-	Published   *bool         `json:"published"`
-	HomepageURL *string       `json:"homepage_url"`
-	MonitorIDs  []platform.ID `json:"monitor_ids"`
+	ProjectID   *platform.ID `json:"project_id"`
+	Title       string       `json:"title"`
+	Description *string      `json:"description"`
+	Slug        string       `json:"slug"`
+	Published   *bool        `json:"published"`
+	HomepageURL *string      `json:"homepage_url"`
+	// Empty or missing is no custom hostname.
+	Hostname   *string       `json:"hostname"`
+	MonitorIDs []platform.ID `json:"monitor_ids"`
 }
 
 func (h handlers) pageView(ctx context.Context, page *Page, shown shown) (pageResponse, error) {
@@ -160,6 +165,9 @@ func (h handlers) createPage(w http.ResponseWriter, r *http.Request) error {
 	if other != nil {
 		return app.Conflict("That status page slug is already in use.")
 	}
+	if page.Hostname, err = h.pageHostname(ctx, body.Hostname, nil); err != nil {
+		return err
+	}
 	names, err := h.componentNames(ctx, member, body.MonitorIDs)
 	if err != nil {
 		return err
@@ -168,6 +176,9 @@ func (h handlers) createPage(w http.ResponseWriter, r *http.Request) error {
 	page.ID, page.ProjectID, page.CreatedAt, page.UpdatedAt = platform.NewID(), projectID, now, now
 	page.Published = body.Published == nil || *body.Published
 	if err := insertPage(ctx, h.a.DB, page); err != nil {
+		return err
+	}
+	if err := ensureHostDomain(ctx, h.a.DB, member, page.Hostname); err != nil {
 		return err
 	}
 	if err := replaceComponents(ctx, h.a.DB, page.ID, names, now); err != nil {
@@ -239,6 +250,9 @@ func (h handlers) updatePage(w http.ResponseWriter, r *http.Request) error {
 	if other != nil && other.ID != id {
 		return app.Conflict("That status page slug is already in use.")
 	}
+	if page.Hostname, err = h.pageHostname(ctx, body.Hostname, &id); err != nil {
+		return err
+	}
 	names, err := h.componentNames(ctx, member, body.MonitorIDs)
 	if err != nil {
 		return err
@@ -252,6 +266,9 @@ func (h handlers) updatePage(w http.ResponseWriter, r *http.Request) error {
 	if err := updatePage(ctx, h.a.DB, page); err != nil {
 		return err
 	}
+	if err := ensureHostDomain(ctx, h.a.DB, member, page.Hostname); err != nil {
+		return err
+	}
 	if err := replaceComponents(ctx, h.a.DB, id, names, now); err != nil {
 		return err
 	}
@@ -262,6 +279,49 @@ func (h handlers) updatePage(w http.ResponseWriter, r *http.Request) error {
 	}
 	app.WriteJSON(w, http.StatusOK, view)
 	return nil
+}
+
+// pageHostname is the clean custom hostname of the page with id, nil when
+// raw is empty. A hostname serves one page or one short-link host, and never
+// the Owlee server's own hostname.
+func (h handlers) pageHostname(ctx context.Context, raw *string, id *platform.ID) (*string, error) {
+	if raw == nil || strings.TrimSpace(*raw) == "" {
+		return nil, nil
+	}
+	hostname, message := accounts.CleanHost(*raw)
+	if message != "" {
+		return nil, app.Field("hostname", message)
+	}
+	if !accounts.DNSName(hostname) {
+		return nil, app.Field("hostname", accounts.DNSNameMessage)
+	}
+	if own, ok := accounts.OriginHost(h.a.Config.PublicOrigin); ok && own == hostname {
+		return nil, app.Field("hostname", "This is the Owlee server's own hostname. The page is at /status/{slug} there.")
+	}
+	other, err := pageByHostname(ctx, h.a.DB, hostname)
+	if err != nil {
+		return nil, err
+	}
+	if other != nil && (id == nil || other.ID != *id) {
+		return nil, app.Conflict("That hostname is already in use.")
+	}
+	use, err := accounts.HostInUse(ctx, h.a.DB, hostname)
+	if err != nil {
+		return nil, err
+	}
+	if use == accounts.HostLinks {
+		return nil, app.Conflict("That hostname is already in use.")
+	}
+	return &hostname, nil
+}
+
+// ensureHostDomain lists a new hostname under the workspace's domains, where
+// its TXT record is verified.
+func ensureHostDomain(ctx context.Context, db platform.Querier, member *app.Member, hostname *string) error {
+	if hostname == nil {
+		return nil
+	}
+	return accounts.EnsureDomain(ctx, db, member.WorkspaceID.String(), *hostname)
 }
 
 type incidentBody struct {
@@ -920,6 +980,37 @@ func (h handlers) statusPageMeta(ctx context.Context, slug string) (string, stri
 		return "", "", false
 	}
 	return page.Title, page.Description, true
+}
+
+// statusPageHost is the slug of the published page that serves on host, a
+// custom hostname. Production serves a hostname only after a verified domain
+// of the page's workspace covers it. Development serves it unverified, the
+// same rule as for short-link hosts.
+func (h handlers) statusPageHost(ctx context.Context, host string) (string, bool) {
+	host, message := accounts.CleanHost(host)
+	if message != "" {
+		return "", false
+	}
+	if own, ok := accounts.OriginHost(h.a.Config.PublicOrigin); ok && own == host {
+		return "", false
+	}
+	var slug, workspaceID string
+	err := h.a.DB.QueryRowContext(ctx,
+		"SELECT s.slug, p.workspace_id FROM status_pages s JOIN projects p ON p.id = s.project_id "+
+			"WHERE s.hostname = $1 AND s.published = 1", host).Scan(&slug, &workspaceID)
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			slog.Error("status page host", "host", host, "error", err)
+		}
+		return "", false
+	}
+	if h.a.Config.Environment != platform.Development {
+		covered, err := accounts.Covered(ctx, h.a.DB, workspaceID, host)
+		if err != nil || !covered {
+			return "", false
+		}
+	}
+	return slug, true
 }
 
 func (h handlers) publicIncidents(ctx context.Context, pageID platform.ID, parts []Component, paging app.Paging) (app.Paged[publicIncident], error) {

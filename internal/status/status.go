@@ -68,6 +68,7 @@ func Register(r *app.Routes, a *app.App) {
 	r.Open("GET /public/{slug}", h.publicPage)
 	r.Open("GET /public/{slug}/incidents", h.publicPageIncidents)
 	a.Hooks.StatusPageMeta = h.statusPageMeta
+	a.Hooks.StatusPageHost = h.statusPageHost
 
 	r.Open("POST /agent/checks", h.agentChecks)
 	r.Open("POST /agent/heartbeat", h.agentHeartbeat)

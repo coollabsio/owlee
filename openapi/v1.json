@@ -4885,7 +4885,7 @@
       },
       "StatusPage": {
         "type": "object",
-        "required": ["id", "project_id", "title", "description", "slug", "published", "homepage_url", "created_at", "components"],
+        "required": ["id", "project_id", "title", "description", "slug", "published", "homepage_url", "hostname", "created_at", "components"],
         "properties": {
           "id": { "type": "string", "format": "uuid" },
           "project_id": { "type": "string", "format": "uuid" },
@@ -4894,6 +4894,7 @@
           "slug": { "type": "string" },
           "published": { "type": "boolean" },
           "homepage_url": { "type": ["string", "null"] },
+          "hostname": { "type": ["string", "null"], "description": "The custom hostname that also serves the page at `/`." },
           "created_at": { "type": "string", "format": "date-time" },
           "components": {
             "type": "array",
@@ -4911,6 +4912,7 @@
           "description": { "type": "string", "description": "At most 2000 characters." },
           "slug": { "type": "string", "description": "1 to 64 lowercase letters, numbers, and single hyphens. Unique on the instance." },
           "homepage_url": { "type": ["string", "null"], "description": "An http(s) URL." },
+          "hostname": { "type": ["string", "null"], "description": "A custom hostname, such as `status.example.com`, that serves the page at `/` once a verified domain of the workspace covers it. Unique on the instance, and not a short-link hostname. Empty, null, or missing is none." },
           "monitor_ids": {
             "type": "array",
             "items": { "type": "string", "format": "uuid" },
@@ -4928,6 +4930,7 @@
           "description": { "type": "string", "description": "At most 2000 characters." },
           "slug": { "type": "string", "description": "1 to 64 lowercase letters, numbers, and single hyphens. Unique on the instance." },
           "homepage_url": { "type": ["string", "null"], "description": "An http(s) URL." },
+          "hostname": { "type": ["string", "null"], "description": "A custom hostname, such as `status.example.com`, that serves the page at `/` once a verified domain of the workspace covers it. Unique on the instance, and not a short-link hostname. Empty, null, or missing is none." },
           "monitor_ids": {
             "type": "array",
             "items": { "type": "string", "format": "uuid" },
@@ -6183,7 +6186,7 @@
       },
       "Domain": {
         "type": "object",
-        "required": ["id", "domain", "verified", "verified_at", "verify_name", "verify_value", "created_at", "sites", "link_hosts"],
+        "required": ["id", "domain", "verified", "verified_at", "verify_name", "verify_value", "created_at", "sites", "link_hosts", "status_pages"],
         "properties": {
           "id": { "type": "string", "format": "uuid" },
           "domain": { "type": "string" },
@@ -6213,6 +6216,16 @@
               "type": "object",
               "required": ["id", "hostname"],
               "properties": { "id": { "type": "string" }, "hostname": { "type": "string" } },
+              "additionalProperties": false
+            }
+          },
+          "status_pages": {
+            "type": "array",
+            "description": "The status pages whose custom hostname this domain covers.",
+            "items": {
+              "type": "object",
+              "required": ["id", "title", "hostname"],
+              "properties": { "id": { "type": "string" }, "title": { "type": "string" }, "hostname": { "type": "string" } },
               "additionalProperties": false
             }
           }
