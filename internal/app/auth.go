@@ -300,6 +300,8 @@ const (
 	ProductAgents        APIProduct = "agents"
 	ProductNotifications APIProduct = "notifications"
 	ProductInsights      APIProduct = "insights"
+	// Feature flags of analytics sites, and their definitions for PostHog server SDKs.
+	ProductFlags APIProduct = "flags"
 	// Verified domains for analytics and short links.
 	ProductDomains APIProduct = "domains"
 	// Logs, services, and traces.
@@ -369,6 +371,7 @@ var Products = []ProductDef{
 	{Product: ProductAgents, Accesses: accessRWD},
 	{Product: ProductNotifications, Accesses: accessRWD, EditorOnly: true, WorkspaceWide: accessRWD},
 	{Product: ProductInsights, Accesses: accessRWD},
+	{Product: ProductFlags, Accesses: accessRWD},
 	{Product: ProductDomains, Accesses: accessRWD, WorkspaceWide: accessRWD},
 	{Product: ProductTelemetry, Accesses: accessR},
 	{Product: ProductSources, Accesses: accessRWD},

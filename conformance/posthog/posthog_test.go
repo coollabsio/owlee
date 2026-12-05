@@ -137,7 +137,7 @@ func TestAnAppWithoutOriginNeedsTheSiteSwitch(t *testing.T) {
 	if unknown.Status/100 != 4 {
 		t.Fatalf("unknown token: status %d\n%s", unknown.Status, unknown.Text())
 	}
-	send(s, "/api/posthog/flags/?v=2", nil, []byte("{}")).Expect(200).Eq("featureFlags", map[string]any{})
+	send(s, "/api/posthog/flags/?v=2", nil, []byte(`{"token":"`+token+`","distinct_id":"u1"}`)).Expect(200).Eq("featureFlags", map[string]any{})
 }
 
 // TestANativeSDKIsHashedByItsDeviceProperties: an app SDK's user agent is the
@@ -242,7 +242,8 @@ func TestBodiesTokensAndAnswers(t *testing.T) {
 		Eq("fields.api_key", "Unknown project token.")
 	send(s, "/api/posthog/e", map[string]string{"Content-Encoding": "br"}, []byte(pageview("/x"))).Problem(422, "validation_failed")
 
-	flags := s.Anon().Get("/api/posthog/flags").Expect(200)
+	s.Anon().Get("/api/posthog/flags").Problem(422, "validation_failed").Eq("fields.api_key", "Project token is missing.")
+	flags := send(s, "/api/posthog/flags", header, []byte(`{"token":"`+token+`","distinct_id":"$posthog_cookieless"}`)).Expect(200)
 	if flags.Text() != `{"errorsWhileComputingFlags":false,"featureFlagPayloads":{},"featureFlags":{},"flags":{}}` {
 		t.Fatalf("flags = %s", flags.Text())
 	}

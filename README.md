@@ -25,7 +25,7 @@ Owlee is a self-hosted uptime monitor, status page, incident desk, error tracker
 - Mobile error tracking. Upload ProGuard and R8 mappings, and the Java frames of a shrunk Android build are readable.
 - Logs. A telemetry source receives OpenTelemetry (OTLP/HTTP) logs. Search and filter them, follow a live tail, and open the logs of an error's trace.
 - Traces. A telemetry source receives OTLP traces. Owlee shows a service list and a span waterfall, and links a trace to its error issue.
-- A PostHog-compatible intake at `/api/posthog`. PostHog's SDKs send analytics, errors, logs, and posthog-js recordings, which are stored as replays.
+- A PostHog-compatible intake at `/api/posthog`. PostHog's SDKs send analytics, errors, logs, and posthog-js recordings, which are stored as replays, and get the site's feature flags, evaluated as PostHog evaluates them.
 
 ## Planned
 

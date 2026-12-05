@@ -8,10 +8,11 @@ import { type Column, DataTable } from "@/components/data-table";
 import { Button, ConfirmDialog, Dialog, Empty, ErrorText, Field, Input, LayerCard, NotFound, PageHeader, Select, Skeleton, Spinner, StatusBadge } from "@/components/ui";
 import { api, type ErrorApp, type InsightOverview, type InsightRow, type InsightSite } from "@/lib/api";
 import type { TelemetrySource } from "@/lib/logs";
+import { FeatureFlagsCard } from "@/components/feature-flags";
 import { ProjectField, ProjectTag } from "@/components/project";
 import { useCanEdit } from "@/lib/me";
 import { cleanHost, siteName } from "@/lib/site-host";
-import { cn, fullTime, intakeSummary, oneOf, timeAgo } from "@/lib/utils";
+import { cn, epochIso, fullTime, intakeSummary, oneOf, timeAgo } from "@/lib/utils";
 import { useListScope, useProjectChoice } from "@/lib/workspace";
 
 const ranges = [
@@ -55,10 +56,6 @@ function rangeQuery(range: RangeId) {
   const seconds = ranges.find((item) => item.id === range)!.seconds;
   const to = Math.floor(Date.now() / 1000);
   return `from=${to - seconds}&to=${to}`;
-}
-
-function epochIso(seconds: number) {
-  return new Date(seconds * 1000).toISOString();
 }
 
 export function AnalyticsPage() {
@@ -656,6 +653,7 @@ function SettingsPanel({ site }: { site: InsightSite }) {
       </LayerCard>
       <SiteQuota key={String(site.quota_override ?? "inherit")} site={site} />
       <PostHogCard key={`${site.accept_without_origin}:${site.posthog_error_app_id}:${site.posthog_log_source_id}`} site={site} />
+      <FeatureFlagsCard site={site} />
       <PublicCard site={site} />
       <DangerCard site={site} />
     </div>
@@ -832,7 +830,7 @@ function PostHogCard({ site }: { site: InsightSite }) {
     <LayerCard title="PostHog SDKs" description="Send page views, screens, custom events, errors and logs from PostHog's SDKs for web, mobile and servers.">
       <form className="space-y-4" onSubmit={(event: FormEvent) => { event.preventDefault(); save.mutate(); }}>
         <p className="text-[0.8125rem] text-[var(--ui-fg-dim)]">
-          Use the site's public id as the project token and this server as the host. Feature flags and surveys are not supported.
+          Use the site's public id as the project token and this server as the host. Feature flags are set below. Surveys are not supported.
         </p>
         <CodeBlock file="posthog-js" code={code} />
         {recordings ? (

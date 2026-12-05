@@ -25,6 +25,7 @@ var grantable = []string{
 	"agents:read", "agents:write", "agents:delete",
 	"notifications:read", "notifications:write", "notifications:delete",
 	"insights:read", "insights:write", "insights:delete",
+	"flags:read", "flags:write", "flags:delete",
 	"domains:read", "domains:write", "domains:delete",
 	"telemetry:read",
 	"sources:read", "sources:write", "sources:delete",
@@ -220,8 +221,8 @@ func TestEveryDocumentedOperationMatchesTheRouter(t *testing.T) {
 
 	ops := operations(t, document)
 	sortOperations(ops)
-	if len(ops) != 137 {
-		t.Fatalf("the walk found %d operations, want 137", len(ops))
+	if len(ops) != 141 {
+		t.Fatalf("the walk found %d operations, want 141", len(ops))
 	}
 
 	failures := map[string][]string{}
@@ -408,7 +409,7 @@ func TestTheDocumentIsPublicAndNamesThisInstance(t *testing.T) {
 		for _, caller := range []*harness.Client{s.Anon(), editor.WithBearer(tok)} {
 			r := caller.Get(uri).Expect(200)
 			r.Eq("openapi", "3.1.0").
-				Eq("info.version", "1.5.0").
+				Eq("info.version", "1.6.0").
 				// The instance's public origin, which the harness serves on.
 				Eq("servers", []any{map[string]any{"url": s.URL + "/api"}})
 			for name, want := range map[string]string{

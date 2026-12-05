@@ -313,6 +313,7 @@ export type ScopeProduct =
   | "agents"
   | "notifications"
   | "insights"
+  | "flags"
   | "domains"
   | "telemetry"
   | "sources"
@@ -402,6 +403,13 @@ export const API_PRODUCTS: {
     group: "Analytics",
     label: "Insights",
     hint: "Web analytics sites and their stats. Write creates sites and changes their settings. Delete also deletes them and resets their stats.",
+    accesses: SCOPE_ACCESSES,
+  },
+  {
+    product: "flags",
+    group: "Analytics",
+    label: "Feature flags",
+    hint: "Feature flags of sites, and their definitions for local evaluation in PostHog server SDKs. Write creates and edits them. Delete also deletes them.",
     accesses: SCOPE_ACCESSES,
   },
   {
@@ -778,6 +786,68 @@ export type InsightOverview = {
 };
 
 export type InsightRow = { label: string; count: number; visitors?: number };
+
+export const FLAG_OPERATORS = [
+  "exact",
+  "is_not",
+  "icontains",
+  "not_icontains",
+  "regex",
+  "not_regex",
+  "gt",
+  "gte",
+  "lt",
+  "lte",
+  "is_set",
+  "is_not_set",
+] as const;
+export type FlagOperator = (typeof FLAG_OPERATORS)[number];
+
+/** `is_set` and `is_not_set` carry no value. `exact` and `is_not` take a value or a list. */
+export type FlagProperty = { key: string; operator: FlagOperator; value?: string | number | (string | number)[] };
+
+export type FlagCondition = {
+  properties: FlagProperty[];
+  /** Null is 100. */
+  rollout_percentage: number | null;
+  /** A variant key of the flag, or null to pick one by the variant hash. */
+  variant: string | null;
+};
+
+export type FlagVariant = { key: string; rollout_percentage: number };
+
+/** The body of `POST /api/sites/{id}/flags` and `PUT /api/sites/{id}/flags/{flag_id}`. */
+export type FlagInput = {
+  key: string;
+  description: string;
+  active: boolean;
+  conditions: FlagCondition[];
+  /** None, or 2 to 20 whose percentages sum to 100. */
+  variants: FlagVariant[];
+  /** Keyed by `true` for a boolean flag, else by variant key. */
+  payloads: Record<string, unknown>;
+};
+
+export type Flag = FlagInput & {
+  id: string;
+  site_id: string;
+  version: number;
+  /** Unix seconds, as the site's times. */
+  created_at: number;
+  updated_at: number;
+  last_called_at: number | null;
+  /** `$feature_flag_called` counts per value, within analytics retention. */
+  calls: { value: string; count: number }[];
+};
+
+export const listFlags = (siteId: string) => api<Flag[]>(`/api/sites/${siteId}/flags`);
+
+export const createFlag = (siteId: string, input: FlagInput) => post<Flag>(`/api/sites/${siteId}/flags`, input);
+
+export const updateFlag = (siteId: string, flagId: string, input: FlagInput) =>
+  api<Flag>(`/api/sites/${siteId}/flags/${flagId}`, { method: "PUT", body: JSON.stringify(input) });
+
+export const deleteFlag = (siteId: string, flagId: string) => api<void>(`/api/sites/${siteId}/flags/${flagId}`, { method: "DELETE" });
 
 /** An owned zone. Verifying it verifies every site and link host on it or on a subdomain. */
 export type Domain = {
