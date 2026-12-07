@@ -7,8 +7,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/coollabsio/owlee/internal/accounts"
 	"github.com/coollabsio/owlee/internal/app"
-	"github.com/coollabsio/owlee/internal/insights"
 	"github.com/coollabsio/owlee/internal/platform"
 	"github.com/coollabsio/owlee/internal/quota"
 	"github.com/coollabsio/owlee/internal/telemetry"
@@ -277,7 +277,7 @@ func parseDomains(raw []string) ([]string, error) {
 			if end := strings.IndexAny(bare, "/?#"); end >= 0 {
 				bare = bare[:end]
 			}
-			cleaned, message := insights.CleanHost(bare)
+			cleaned, message := accounts.CleanHost(bare)
 			if message != "" {
 				return nil, app.Field("allowed_domains", message)
 			}

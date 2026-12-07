@@ -70,3 +70,42 @@ func TestAStatusPageGetsItsTitleAndDescriptionInTheHTML(t *testing.T) {
 		}
 	}
 }
+
+func TestAStatusPageHostnameMarksTheHTMLOfItsRoot(t *testing.T) {
+	assets := staticAssets{
+		files: fstest.MapFS{"index.html": {Data: []byte(testIndex)}, "favicon.svg": {Data: []byte("<svg/>")}},
+		statusPageMeta: func(_ context.Context, slug string) (string, string, bool) {
+			return "Acme", "", slug == "acme"
+		},
+		statusPageHost: func(_ context.Context, host string) (string, bool) {
+			return "acme", host == "status.acme.test"
+		},
+	}
+	get := func(host, path string) (int, string) {
+		t.Helper()
+		recorder := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodGet, path, nil)
+		request.Host = host
+		assets.ServeHTTP(recorder, request)
+		return recorder.Code, recorder.Body.String()
+	}
+
+	code, body := get("status.acme.test", "/")
+	if code != http.StatusOK || !strings.Contains(body, `<meta name="owlee-status-page" content="acme" />`) || !strings.Contains(body, "<title>Acme</title>") {
+		t.Fatalf("/ on the page host: %d\n%s", code, body)
+	}
+	if code, body := get("status.acme.test", "/favicon.svg"); code != http.StatusOK || body != "<svg/>" {
+		t.Errorf("/favicon.svg on the page host: %d %q", code, body)
+	}
+	for _, path := range []string{"/login", "/status/acme"} {
+		if code, _ := get("status.acme.test", path); code != http.StatusNotFound {
+			t.Errorf("%s on the page host: %d", path, code)
+		}
+	}
+	if _, body := get("owlee.test", "/status/acme"); strings.Contains(body, "owlee-status-page") {
+		t.Errorf("/status/acme on Owlee's host has the marker:\n%s", body)
+	}
+	if _, body := get("owlee.test", "/"); body != testIndex {
+		t.Errorf("/ on Owlee's host changed the HTML:\n%s", body)
+	}
+}

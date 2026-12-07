@@ -126,7 +126,7 @@ func newHandler(a *app.App, timeout time.Duration, extra func(*app.Routes)) http
 	}
 
 	dist := web.Dist()
-	assets := staticAssets{files: dist, statusPageMeta: a.Hooks.StatusPageMeta}
+	assets := staticAssets{files: dist, statusPageMeta: a.Hooks.StatusPageMeta, statusPageHost: a.Hooks.StatusPageHost}
 	headers := newSecurityHeaders(inlineScripts(dist), a.Config.SecureCookies())
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		started := time.Now()
@@ -140,7 +140,15 @@ func newHandler(a *app.App, timeout time.Duration, extra func(*app.Routes)) http
 		// response gets no limit, so writes have none.
 		_ = http.NewResponseController(w).SetReadDeadline(deadline)
 		r = dropFragment(r)
-		writer := &headerWriter{ResponseWriter: w, headers: headers, class: classify(r.URL.EscapedPath()), deadline: deadline, head: r.Method == http.MethodHead}
+		class := classify(r.URL.EscapedPath())
+		// `/` on a status page's own hostname is that page, which other sites
+		// may embed like `/status/{slug}`.
+		if r.URL.EscapedPath() == "/" && assets.statusPageHost != nil {
+			if _, hosted := assets.statusPageHost(ctx, r.Host); hosted {
+				class = classEmbeddable
+			}
+		}
+		writer := &headerWriter{ResponseWriter: w, headers: headers, class: class, deadline: deadline, head: r.Method == http.MethodHead}
 		defer func() { logRequest(r, writer, started) }()
 		defer writer.finish()
 		w = writer

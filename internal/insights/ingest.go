@@ -341,11 +341,11 @@ func (s *service) shortLink(w http.ResponseWriter, r *http.Request) error {
 
 // hostRedirect serves a short link on a custom hostname. It reports whether it wrote the response.
 func (s *service) hostRedirect(w http.ResponseWriter, r *http.Request) bool {
-	host, message := CleanHost(hostHeader(r))
+	host, message := accounts.CleanHost(hostHeader(r))
 	if message != "" {
 		return false
 	}
-	if own, ok := originHost(s.a.Config.PublicOrigin); ok && own == host {
+	if own, ok := accounts.OriginHost(s.a.Config.PublicOrigin); ok && own == host {
 		return false
 	}
 	var workspaceID string

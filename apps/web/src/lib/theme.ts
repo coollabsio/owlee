@@ -87,7 +87,8 @@ function read(): Appearance {
   }
   const customTheme = saved.customTheme ? parseCustomTheme(serializeCustomTheme(saved.customTheme)) : null;
   // The same default as the script in index.html: public pages follow the OS until a theme is saved.
-  const fallback = /^\/(status|share)\//.test(window.location.pathname) ? "system" : "dark";
+  const publicPage = /^\/(status|share)\//.test(window.location.pathname) || document.querySelector('meta[name="owlee-status-page"]') != null;
+  const fallback = publicPage ? "system" : "dark";
   const theme = (["light", "system", "dark", "custom"] as const).find((mode) => mode === saved.theme) ?? fallback;
   return {
     theme: theme === "custom" && !customTheme ? fallback : theme,

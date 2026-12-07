@@ -4,9 +4,6 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
-
-	"golang.org/x/text/cases"
-	"golang.org/x/text/language"
 )
 
 var reservedSlugs = [...]string{"api", "assets", "go", "health", "images", "links", "login", "public"}
@@ -21,25 +18,6 @@ func reserved(slug string) bool {
 }
 
 // The clean functions return the value, or the message of a 422 field error.
-
-// CleanHost is the lowercase host without its port and trailing dots, as a
-// site domain is stored, or the message of the 422 field error.
-// Lowercasing is full Unicode.
-func CleanHost(value string) (string, string) {
-	const message = "Enter a hostname without a scheme or path."
-	value = strings.TrimSpace(value)
-	// Checked before the port is cut off, so `https://host/path` is refused rather than stored as `https`.
-	if strings.Contains(value, "/") {
-		return "", message
-	}
-	value = strings.TrimRight(value, ".")
-	value, _, _ = strings.Cut(value, ":")
-	value = cases.Lower(language.Und).String(value)
-	if value == "" || len(value) > 253 || strings.Contains(value, " ") {
-		return "", message
-	}
-	return value, ""
-}
 
 func cleanName(value string) (string, string) {
 	value = strings.TrimSpace(value)

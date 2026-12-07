@@ -18,6 +18,9 @@ type staticAssets struct {
 	// The title and description of a published status page. Nil in tests
 	// that serve no status pages.
 	statusPageMeta func(ctx context.Context, slug string) (title, description string, found bool)
+	// The slug of the published status page on a custom hostname. Nil in
+	// tests that serve no status pages.
+	statusPageHost func(ctx context.Context, host string) (slug string, found bool)
 }
 
 // The content types by extension. Anything else is application/octet-stream.
@@ -43,10 +46,6 @@ func (s staticAssets) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
-	if name == "" {
-		s.serve(w, "index.html", false)
-		return
-	}
 	if fs.ValidPath(name) {
 		if info, err := fs.Stat(s.files, name); err == nil && !info.IsDir() {
 			s.serve(w, name, strings.HasPrefix(name, "assets/"))
@@ -57,18 +56,44 @@ func (s staticAssets) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
-	if slug, ok := statusSlug(name); ok && s.statusPageMeta != nil {
-		if title, description, found := s.statusPageMeta(r.Context(), slug); found {
-			index, err := fs.ReadFile(s.files, "index.html")
-			if err != nil {
+	// A status page's own hostname serves the page at `/` and no other
+	// route of the web app. Its files and `/api/public` still load.
+	if s.statusPageHost != nil {
+		if slug, found := s.statusPageHost(r.Context(), r.Host); found {
+			if name != "" || !s.servePage(w, r, slug, true) {
 				w.WriteHeader(http.StatusNotFound)
-				return
 			}
-			write(w, "index.html", withPageMeta(index, title, description), false)
 			return
 		}
 	}
+	if slug, ok := statusSlug(name); ok && s.servePage(w, r, slug, false) {
+		return
+	}
 	s.serve(w, "index.html", false)
+}
+
+// servePage serves index.html with the title and description of the
+// published status page slug. hosted marks the HTML of a custom hostname, so
+// the web app shows that page at `/`. It reports whether it wrote the response.
+func (s staticAssets) servePage(w http.ResponseWriter, r *http.Request, slug string, hosted bool) bool {
+	if s.statusPageMeta == nil {
+		return false
+	}
+	title, description, found := s.statusPageMeta(r.Context(), slug)
+	if !found {
+		return false
+	}
+	index, err := fs.ReadFile(s.files, "index.html")
+	if err != nil {
+		w.WriteHeader(http.StatusNotFound)
+		return true
+	}
+	hostedSlug := ""
+	if hosted {
+		hostedSlug = slug
+	}
+	write(w, "index.html", withPageMeta(index, title, description, hostedSlug), false)
+	return true
 }
 
 // statusSlug returns the slug of a public status page path, `status/{slug}`.
@@ -83,9 +108,10 @@ func statusSlug(name string) (string, bool) {
 
 // withPageMeta replaces the title and the description of index.html with
 // those of a status page, for the tab and for link previews, which do not run
-// the app. It returns index unchanged when it has no title before its
-// description.
-func withPageMeta(index []byte, title, description string) []byte {
+// the app. A hostedSlug adds the `owlee-status-page` meta tag, which tells
+// the web app to show that page at `/`. It returns index unchanged when it
+// has no title before its description.
+func withPageMeta(index []byte, title, description, hostedSlug string) []byte {
 	head, rest, found := strings.Cut(string(index), "<title>")
 	if !found {
 		return index
@@ -108,6 +134,9 @@ func withPageMeta(index []byte, title, description string) []byte {
 		`<meta property="og:title" content="` + title + `" />` +
 		`<meta property="og:description" content="` + description + `" />` +
 		`<meta name="twitter:card" content="summary" />`
+	if hostedSlug != "" {
+		tags += `<meta name="owlee-status-page" content="` + html.EscapeString(hostedSlug) + `" />`
+	}
 	return []byte(head + tags + tail)
 }
 
