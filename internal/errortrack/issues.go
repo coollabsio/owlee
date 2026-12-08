@@ -477,15 +477,11 @@ func loadIssueAnalytics(ctx context.Context, db platform.Querier, issueID, timeR
 				analytics.histogram[index]++
 			}
 		}
-		if raw, err := decodeValue([]byte(payload)); err == nil {
-			if object, ok := raw.(map[string]any); ok {
-				for _, tag := range parseTags(object) {
-					if tags[tag.Key] == nil {
-						tags[tag.Key] = map[string]int64{}
-					}
-					tags[tag.Key][tag.Value]++
-				}
+		for _, tag := range storedTags([]byte(payload)) {
+			if tags[tag.Key] == nil {
+				tags[tag.Key] = map[string]int64{}
 			}
+			tags[tag.Key][tag.Value]++
 		}
 		if analytics.latestPayload == nil {
 			analytics.latestPayload = &payload
@@ -695,16 +691,19 @@ func attachTrends(ctx context.Context, db platform.Querier, issues []issueRow) e
 		return nil
 	}
 	now := time.Now()
-	rows, err := db.QueryContext(ctx, statement("SELECT issue_id, timestamp FROM events WHERE timestamp >= ?"),
-		now.Add(-14*24*time.Hour).UTC().Format(rfc3339Millis))
+	index := make(map[string]int, len(issues))
+	args := []any{now.Add(-14 * 24 * time.Hour).UTC().Format(rfc3339Millis)}
+	for position := range issues {
+		index[issues[position].ID] = position
+		args = append(args, issues[position].ID)
+	}
+	// Only the events of the page's issues, through events_issue_timestamp.
+	rows, err := db.QueryContext(ctx, statement("SELECT issue_id, timestamp FROM events WHERE timestamp >= ? AND issue_id IN ("+
+		strings.TrimSuffix(strings.Repeat("?, ", len(issues)), ", ")+")"), args...)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
-	index := make(map[string]int, len(issues))
-	for position := range issues {
-		index[issues[position].ID] = position
-	}
 	for rows.Next() {
 		var issueID, timestamp string
 		if err := rows.Scan(&issueID, &timestamp); err != nil {

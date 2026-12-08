@@ -59,6 +59,10 @@ type Querier interface {
 type Database struct {
 	pool    *sql.DB
 	backend Backend
+	// writer holds the one SQLite write transaction of this process. Writers
+	// queue here instead of in busy_timeout, which fails a write that waits
+	// longer than 5 seconds behind others.
+	writer chan struct{}
 }
 
 // The pragmas run on every new SQLite connection, in this order.
@@ -104,7 +108,7 @@ func open(ctx context.Context, pool *sql.DB, backend Backend, maxConnections int
 		pool.Close()
 		return nil, err
 	}
-	return &Database{pool: pool, backend: backend}, nil
+	return &Database{pool: pool, backend: backend, writer: make(chan struct{}, 1)}, nil
 }
 
 type sqliteConnector struct{ path string }
@@ -160,10 +164,21 @@ func (db *Database) Begin(ctx context.Context) (*Tx, error) {
 // two setup attempts cannot both pass a "not initialized" check. Postgres uses
 // a normal transaction, and callers lock the row.
 func (db *Database) BeginImmediate(ctx context.Context) (*Tx, error) {
-	if db.backend == SQLite {
-		return db.begin(ctx, "BEGIN IMMEDIATE")
+	if db.backend != SQLite {
+		return db.begin(ctx, "BEGIN")
 	}
-	return db.begin(ctx, "BEGIN")
+	select {
+	case db.writer <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	tx, err := db.begin(ctx, "BEGIN IMMEDIATE")
+	if err != nil {
+		<-db.writer
+		return nil, err
+	}
+	tx.release = func() { <-db.writer }
+	return tx, nil
 }
 
 func (db *Database) begin(ctx context.Context, statement string) (*Tx, error) {
@@ -176,6 +191,20 @@ func (db *Database) begin(ctx context.Context, statement string) (*Tx, error) {
 		return nil, err
 	}
 	return &Tx{conn: conn, backend: db.backend}, nil
+}
+
+// Optimize refreshes the SQLite statistics that the query planner uses to
+// pick an index. Without them, SQLite takes the index that matches the
+// ORDER BY and can read every row of a source to find the spans of one trace.
+// It does nothing on Postgres, whose autovacuum keeps its own statistics.
+// See https://sqlite.org/lang_analyze.html#autoanalyze.
+func (db *Database) Optimize(ctx context.Context) error {
+	if db.backend != SQLite {
+		return nil
+	}
+	// 0x10000 checks every table, not only the ones this connection queried.
+	_, err := db.pool.ExecContext(ctx, "PRAGMA optimize = 0x10002")
+	return err
 }
 
 // ReclaimFreePages returns free SQLite pages to the file system. It does
@@ -204,6 +233,16 @@ type Tx struct {
 	conn    *sql.Conn
 	backend Backend
 	done    bool
+	// release ends the hold on Database.writer, for a BeginImmediate on SQLite.
+	release func()
+}
+
+func (tx *Tx) finish() {
+	tx.done = true
+	if tx.release != nil {
+		tx.release()
+		tx.release = nil
+	}
 }
 
 // Backend lets a function that takes a Querier branch on the engine.
@@ -230,7 +269,7 @@ func (tx *Tx) Commit() error {
 		tx.Rollback()
 		return err
 	}
-	tx.done = true
+	tx.finish()
 	return tx.conn.Close()
 }
 
@@ -239,12 +278,12 @@ func (tx *Tx) Rollback() error {
 	if tx.done {
 		return nil
 	}
-	tx.done = true
 	_, err := tx.conn.ExecContext(context.Background(), "ROLLBACK")
 	if err != nil {
 		// A connection that may still hold the transaction must not serve another caller.
 		tx.conn.Raw(func(any) error { return driver.ErrBadConn })
 	}
 	tx.conn.Close()
+	tx.finish()
 	return err
 }

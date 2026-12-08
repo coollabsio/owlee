@@ -25,7 +25,41 @@ var botRegexp = sync.OnceValue(func() *regexp.Regexp {
 	return regexp.MustCompile(strings.Join(lines, "|"))
 })
 
+// botCache keeps the answers of isBot: the pattern is a 348-way alternation,
+// and one match allocates about 0.5 MB, while most traffic repeats a few user agents.
+// It holds at most botCacheSize agents of up to botCacheKeyBytes each, and starts
+// over when it is full.
+var botCache = struct {
+	sync.Mutex
+	known map[string]bool
+}{known: map[string]bool{}}
+
+const (
+	botCacheSize     = 10_000
+	botCacheKeyBytes = 512
+)
+
 func isBot(userAgent string) bool {
+	if len(userAgent) > botCacheKeyBytes {
+		return matchBot(userAgent)
+	}
+	botCache.Lock()
+	bot, ok := botCache.known[userAgent]
+	botCache.Unlock()
+	if ok {
+		return bot
+	}
+	bot = matchBot(userAgent)
+	botCache.Lock()
+	if len(botCache.known) >= botCacheSize {
+		clear(botCache.known)
+	}
+	botCache.known[userAgent] = bot
+	botCache.Unlock()
+	return bot
+}
+
+func matchBot(userAgent string) bool {
 	return botRegexp().MatchString(asciiLower(userAgent))
 }
 

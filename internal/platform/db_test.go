@@ -3,10 +3,12 @@ package platform_test
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/coollabsio/owlee/internal/platform"
 )
@@ -157,5 +159,49 @@ func TestSplitsCommentsAndStatements(t *testing.T) {
 	got := platform.Statements("-- header\nCREATE TABLE a (id TEXT);\r\n\n-- next\nCREATE TABLE b (id TEXT);\n")
 	if len(got) != 2 || got[0] != "CREATE TABLE a (id TEXT)" || got[1] != "CREATE TABLE b (id TEXT)" {
 		t.Fatalf("got %q", got)
+	}
+}
+
+// A write that waits behind another for longer than busy_timeout (5 s) still
+// runs, and a writer whose context ends stops waiting without holding the turn.
+func TestSQLiteWritersWaitTheirTurn(t *testing.T) {
+	db := openSQLite(t, filepath.Join(t.TempDir(), "t.sqlite"))
+	ctx := context.Background()
+	if _, err := db.ExecContext(ctx, "CREATE TABLE notes (body TEXT)"); err != nil {
+		t.Fatal(err)
+	}
+	first, err := db.BeginImmediate(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	canceled, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+	defer cancel()
+	if _, err := db.BeginImmediate(canceled); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("waiting writer with an ended context: %v", err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		second, err := db.BeginImmediate(ctx)
+		if err == nil {
+			_, err = second.ExecContext(ctx, "INSERT INTO notes (body) VALUES ('second')")
+		}
+		if err == nil {
+			err = second.Commit()
+		}
+		done <- err
+	}()
+	time.Sleep(5500 * time.Millisecond)
+	if _, err := first.ExecContext(ctx, "INSERT INTO notes (body) VALUES ('first')"); err != nil {
+		t.Fatal(err)
+	}
+	if err := first.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("second writer: %v", err)
+	}
+	var count int
+	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM notes").Scan(&count); err != nil || count != 2 {
+		t.Fatalf("notes = %d, %v", count, err)
 	}
 }

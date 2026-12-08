@@ -167,6 +167,9 @@ func guardedRetain(ctx context.Context, a *app.App, at platform.TimestampMillis)
 	if err := a.DB.ReclaimFreePages(ctx); err != nil {
 		logError("incremental vacuum failed", err)
 	}
+	if err := a.DB.Optimize(ctx); err != nil {
+		logError("database optimize failed", err)
+	}
 	return true
 }
 

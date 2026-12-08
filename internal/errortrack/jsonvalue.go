@@ -3,6 +3,8 @@ package errortrack
 import (
 	"bytes"
 	"encoding/json"
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"github.com/coollabsio/owlee/internal/platform"
 	"io"
@@ -43,6 +45,39 @@ func decodeValue(data []byte) (any, error) {
 		return nil, errNotJSON
 	}
 	return canonical(value)
+}
+
+// storedTags is parseTags of a stored event. It decodes only the `tags`
+// member, so the issue page does not build the stack traces and breadcrumbs of
+// its last 1000 events. A payload that is not an object with unique names
+// takes the full decode.
+func storedTags(payload []byte) []eventTag {
+	var only struct {
+		Tags jsontext.Value `json:"tags"`
+	}
+	if err := jsonv2.Unmarshal(payload, &only); err != nil {
+		if object, ok := decodeObject(payload); ok {
+			return parseTags(object)
+		}
+		return nil
+	}
+	if len(only.Tags) == 0 {
+		return []eventTag{}
+	}
+	tags, err := decodeValue(only.Tags)
+	if err != nil {
+		return []eventTag{}
+	}
+	return parseTags(map[string]any{"tags": tags})
+}
+
+func decodeObject(data []byte) (map[string]any, bool) {
+	value, err := decodeValue(data)
+	if err != nil {
+		return nil, false
+	}
+	object, ok := value.(map[string]any)
+	return object, ok
 }
 
 func canonical(value any) (any, error) {

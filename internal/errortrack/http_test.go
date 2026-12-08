@@ -728,3 +728,29 @@ func TestRenamingAnAppKeepsItsPlatformAndChecksTheName(t *testing.T) {
 		problem(t, sendJSON(t, env, &member, "POST", "/api/error-apps/"+shop.id+"/rotate-key", ""), 403, "forbidden")
 	})
 }
+
+// Each issue's trends count its own events of the last 24 hours and 14 days.
+func TestIssueTrendsCountTheirOwnEvents(t *testing.T) {
+	each(t, func(t *testing.T, env *apptest.Env) {
+		session := env.EditorSession(t)
+		target := createApp(t, env, &session, "Checkout")
+		other := createApp(t, env, &session, "Other")
+		for name, count := range map[string]int{"one": 1, "three": 3} {
+			for range count {
+				store(t, env, target, sample(map[string]any{"event_id": hexID(), "fingerprint": []any{name}}))
+			}
+		}
+		store(t, env, other, sample(map[string]any{"event_id": hexID(), "fingerprint": []any{"three"}}))
+		feed := get(t, env, &session, "/api/error-issues?app_id="+target.id+"&sort=events").json(t)
+		equal(t, len(at(feed, "issues").([]any)), 2)
+		for index, want := range []float64{3, 1} {
+			for _, trend := range []string{"trend24h", "trend14d"} {
+				sum := 0.0
+				for _, bucket := range at(feed, "issues", index, trend).([]any) {
+					sum += bucket.(float64)
+				}
+				equal(t, sum, want)
+			}
+		}
+	})
+}

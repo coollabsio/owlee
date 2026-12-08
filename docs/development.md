@@ -57,6 +57,19 @@ export OWLEE_TEST_POSTGRES_URL=postgres://owlee:owlee@127.0.0.1:5432/owlee_unit
 
 The `internal/` packages share that database, and `./scripts/dev test` migrates it first. For the conformance suite, the URL names a server whose user can create databases: each test gets a database of its own.
 
+## Load measurement
+
+`conformance/load` sends a large amount of each kind of data to one server: errors, analytics, PostHog, OTLP logs and traces, replays and source maps. Then it reads the UI routes. For each phase, it reports CPU, RSS, latency and failed requests in `result.json`. It runs only with `OWLEE_LOAD=1` and takes about 10 minutes at scale 1. A binary built with `-tags pprof` also serves the Go profiles at `OWLEE_PPROF_LISTEN`, and the test saves the heap, allocation and CPU profiles of each phase:
+
+```bash
+CGO_ENABLED=0 go build -tags pprof -o /tmp/owlee-pprof ./cmd/owlee
+cd conformance
+OWLEE_LOAD=1 OWLEE_BIN=/tmp/owlee-pprof OWLEE_PPROF_LISTEN=127.0.0.1:6061 OWLEE_LOAD_OUT=/tmp/owlee-load \
+  go test ./load -run TestLoad -v -timeout 40m
+```
+
+`OWLEE_LOAD_SCALE` multiplies the data, `OWLEE_LOAD_WORKERS` sets the concurrent senders (default 16), and `OWLEE_LOAD_KEEP_DB=1` keeps a copy of the SQLite database for `EXPLAIN QUERY PLAN`. The database can be several GB, so set `TMPDIR` to a disk when `/tmp` is a RAM disk.
+
 ## Migrations
 
 A migration is applied once, inside a transaction, and its SHA-256 is stored in `schema_migrations`. A later binary with different SQL for that version refuses to start. Make a new migration with `./scripts/dev new-migration <name>`. It makes `migrations/<UTC timestamp>_<name>.sql`, so parallel branches do not collide. The binary embeds the files and refuses a version that is not a timestamp or a duplicate version. Do not edit a migration after it is merged.
