@@ -1977,7 +1977,8 @@
         "summary": "Break down a site's pageviews",
         "tags": ["Sites"],
         "x-required-scope": "insights:read",
-        "description": "The top values of one dimension, such as pages, referrers, or countries, by pageviews.",        "parameters": [
+        "description": "The top values of one dimension, such as pages, referrers, or countries, by pageviews. `path`, `referrer`, `country`, `browser`, `os`, and `device` come from daily totals: they count all of each UTC day that the range touches, as the overview does, and `visitors` is the sum of the unique visitors of each day, so a visitor who comes back on another day counts again. These six keep at most 1,000 values a day. More values count as `(other)`, which can be a row. The other dimensions count the exact range, and their `visitors` are the distinct visitors in it.",
+        "parameters": [
           { "$ref": "#/components/parameters/InsightsFrom" },
           { "$ref": "#/components/parameters/InsightsTo" }
         ],
@@ -2415,6 +2416,7 @@
         "summary": "Break down a short link's clicks",
         "tags": ["Short links"],
         "x-required-scope": "insights:read",
+        "description": "The top values of one dimension by clicks. `referrer`, `country`, `browser`, `os`, and `device` come from daily totals: they count all of each UTC day that the range touches, as the overview does, and `visitors` is the sum of the unique visitors of each day, so a visitor who comes back on another day counts again. These five keep at most 1,000 values a day. More values count as `(other)`, which can be a row. The other dimensions count the exact range, and their `visitors` are the distinct visitors in it.",
         "parameters": [
           { "$ref": "#/components/parameters/InsightsFrom" },
           { "$ref": "#/components/parameters/InsightsTo" }

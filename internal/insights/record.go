@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 
 	"github.com/coollabsio/owlee/internal/platform"
 )
@@ -166,18 +167,8 @@ func insertEvent(ctx context.Context, tx *platform.Tx, event incoming) (bool, er
 			return false, err
 		}
 		if pageview {
-			for _, dimension := range []struct {
-				name  string
-				value *string
-			}{
-				{"path", event.pathname}, {"referrer", event.referrer}, {"country", event.country},
-				{"browser", event.browser}, {"os", event.os}, {"device", event.device},
-			} {
-				if dimension.value != nil {
-					if err := countValue(ctx, tx, siteValues, site, today, dimension.name, *dimension.value); err != nil {
-						return false, err
-					}
-				}
+			if err := countValues(ctx, tx, siteValues, site, today, event, eventID); err != nil {
+				return false, err
 			}
 		}
 	}
@@ -202,18 +193,8 @@ func insertEvent(ctx context.Context, tx *platform.Tx, event incoming) (bool, er
 			link, today, visitor); err != nil {
 			return false, err
 		}
-		for _, dimension := range []struct {
-			name  string
-			value *string
-		}{
-			{"referrer", event.referrer}, {"country", event.country},
-			{"browser", event.browser}, {"os", event.os}, {"device", event.device},
-		} {
-			if dimension.value != nil {
-				if err := countValue(ctx, tx, linkValues, link, today, dimension.name, *dimension.value); err != nil {
-					return false, err
-				}
-			}
+		if err := countValues(ctx, tx, linkValues, link, today, event, eventID); err != nil {
+			return false, err
 		}
 	}
 	return true, nil
@@ -227,19 +208,96 @@ const (
 	otherValue = "(other)"
 )
 
-// valueTable is a daily value table and the column that holds its owner.
-type valueTable struct{ table, owner string }
+// valueTable is a daily value table: the column that holds its owner, the
+// event type it counts, and the dimensions it keeps. A breakdown of one of
+// these dimensions reads the table.
+type valueTable struct {
+	table, owner, eventType string
+	dimensions              []string
+}
 
 var (
-	siteValues = valueTable{"insight_dimension_daily", "site_id"}
-	linkValues = valueTable{"insight_link_dimension_daily", "link_id"}
+	siteValues = valueTable{"insight_dimension_daily", "site_id", "pageview",
+		[]string{"path", "referrer", "country", "browser", "os", "device"}}
+	linkValues = valueTable{"insight_link_dimension_daily", "link_id", "click",
+		[]string{"referrer", "country", "browser", "os", "device"}}
 )
 
-func countValue(ctx context.Context, tx *platform.Tx, values valueTable, owner string, day int64, dimension, value string) error {
+func (e incoming) value(dimension string) *string {
+	switch dimension {
+	case "path":
+		return e.pathname
+	case "referrer":
+		return e.referrer
+	case "country":
+		return e.country
+	case "browser":
+		return e.browser
+	case "os":
+		return e.os
+	case "device":
+		return e.device
+	}
+	return nil
+}
+
+// countValues adds a stored event to the daily totals of its values. The
+// visitor counts once a day for each value, so one read finds the values that
+// the visitor's other events of that day had. An event can arrive late, so
+// these are not only earlier events. The caller has written the daily row of
+// the owner in this transaction, which makes the events of one owner and day
+// wait for each other on Postgres, so the read sees all of them.
+func countValues(ctx context.Context, tx *platform.Tx, values valueTable, owner string, today int64, event incoming, eventID string) error {
+	seen := make([]map[string]bool, len(values.dimensions))
+	if event.sessionID != nil {
+		columns := make([]string, len(values.dimensions))
+		for index, dimension := range values.dimensions {
+			columns[index] = dimensionColumns[dimension]
+			seen[index] = map[string]bool{}
+		}
+		cells := make([]sql.NullString, len(columns))
+		targets := make([]any, len(columns))
+		for index := range cells {
+			targets[index] = &cells[index]
+		}
+		err := eachRow(ctx, tx, func(rows *sql.Rows) error {
+			if err := rows.Scan(targets...); err != nil {
+				return err
+			}
+			for index, cell := range cells {
+				if cell.Valid {
+					seen[index][cell.String] = true
+				}
+			}
+			return nil
+		}, "SELECT "+strings.Join(columns, ", ")+" FROM insight_events "+
+			"WHERE session_id = $1 AND timestamp >= $2 AND timestamp < $3 AND event_type = $4 AND id <> $5",
+			*event.sessionID, today, today+86_400, values.eventType, eventID)
+		if err != nil {
+			return err
+		}
+	}
+	for index, dimension := range values.dimensions {
+		value := event.value(dimension)
+		if value == nil {
+			continue
+		}
+		newVisitor := event.sessionID != nil && !seen[index][*value]
+		if err := countValue(ctx, tx, values, owner, today, dimension, *value, newVisitor); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// countValue adds one event to a value, and one visitor when the visitor is
+// new to the value that day. A value past the cap is counted as otherValue,
+// with its visitor.
+func countValue(ctx context.Context, tx *platform.Tx, values valueTable, owner string, day int64, dimension, value string, newVisitor bool) error {
 	result, err := tx.ExecContext(ctx,
-		"UPDATE "+values.table+" SET count = count + 1 "+
+		"UPDATE "+values.table+" SET count = count + 1, visitors = visitors + $5 "+
 			"WHERE "+values.owner+" = $1 AND day = $2 AND dimension = $3 AND value = $4",
-		owner, day, dimension, value)
+		owner, day, dimension, value, bit(newVisitor))
 	if err != nil {
 		return err
 	}
@@ -258,11 +316,12 @@ func countValue(ctx context.Context, tx *platform.Tx, values valueTable, owner s
 		value = otherValue
 	}
 	_, err = tx.ExecContext(ctx,
-		"INSERT INTO "+values.table+" ("+values.owner+", day, dimension, value, count) "+
-			"VALUES ($1, $2, $3, $4, 1) "+
+		"INSERT INTO "+values.table+" ("+values.owner+", day, dimension, value, count, visitors) "+
+			"VALUES ($1, $2, $3, $4, 1, $5) "+
 			"ON CONFLICT ("+values.owner+", day, dimension, value) DO UPDATE SET "+
-			"count = "+values.table+".count + 1",
-		owner, day, dimension, value)
+			"count = "+values.table+".count + 1, "+
+			"visitors = "+values.table+".visitors + EXCLUDED.visitors",
+		owner, day, dimension, value, bit(newVisitor))
 	return err
 }
 

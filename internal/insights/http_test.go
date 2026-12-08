@@ -626,6 +626,11 @@ func TestValuesPastTheDailyCapAreCountedAsOther(t *testing.T) {
 		if got := counts("insight_link_dimension_daily", "link_id", link["id"].(string), "referrer"); got != "[(other)=2] 1001" {
 			t.Fatalf("%s", got)
 		}
+		// The visitor is new to each of the two paths that went to `(other)`.
+		paths := expect(t, call(t, env, &editor, "GET", "/api/sites/"+site["id"].(string)+"/breakdown/path", nil), 200).object(t)["rows"].([]any)
+		equal(t, paths[:2], []any{m{"label": "(other)", "count": 2, "visitors": 2}, m{"label": "/p7", "count": 2, "visitors": 1}})
+		referrers := expect(t, call(t, env, &editor, "GET", "/api/links/"+link["id"].(string)+"/breakdown/referrer", nil), 200).object(t)["rows"].([]any)
+		equal(t, referrers[0], m{"label": "(other)", "count": 2, "visitors": 2})
 	})
 }
 

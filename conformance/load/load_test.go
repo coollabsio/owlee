@@ -432,10 +432,14 @@ func (g *rig) reads(each int, apiApp, webApp, siteID, sourceID string, nowMS int
 	fixed("sites/{id}", site)
 	fixed("sites/{id}/overview 30d", site+"/overview")
 	fixed("sites/{id}/overview 365d", site+"/overview"+year)
-	for _, dimension := range []string{"path", "referrer", "country", "region", "city", "browser", "os", "device", "screen", "language",
-		"title", "hostname", "query", "utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term", "entry", "exit"} {
-		fixed("breakdown/"+dimension, site+"/breakdown/"+dimension+year)
+	// The cards of the analytics page over its 7, 30 and 90 day ranges, and one dimension that only the API reads.
+	for _, days := range []int{7, 30, 90} {
+		since := fmt.Sprintf("?from=%d", nowMS/1000-int64(days)*86_400)
+		for _, dimension := range []string{"path", "referrer", "country", "browser", "os", "device"} {
+			fixed(fmt.Sprintf("breakdown/%s %dd", dimension, days), site+"/breakdown/"+dimension+since)
+		}
 	}
+	fixed("breakdown/screen 90d", site+"/breakdown/screen?from="+fmt.Sprint(nowMS/1000-90*86_400))
 	fixed("sites/{id}/realtime", site+"/realtime")
 	fixed("sites/{id}/vitals", site+"/vitals"+year)
 	fixed("sites/{id}/events", site+"/events"+year)

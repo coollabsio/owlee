@@ -88,7 +88,7 @@ func (s *service) siteBreakdown(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	rows, err := breakdown(r.Context(), s.a.DB, "site_id", id, r.PathValue("dimension"), window, "pageview")
+	rows, err := breakdown(r.Context(), s.a.DB, siteValues, id, r.PathValue("dimension"), window)
 	if err != nil {
 		return err
 	}
@@ -114,7 +114,7 @@ func (s *service) linkBreakdown(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	rows, err := breakdown(r.Context(), s.a.DB, "link_id", id, r.PathValue("dimension"), window, "click")
+	rows, err := breakdown(r.Context(), s.a.DB, linkValues, id, r.PathValue("dimension"), window)
 	if err != nil {
 		return err
 	}
@@ -466,12 +466,22 @@ var dimensionColumns = map[string]string{
 	"utm_content": "utm_content", "utm_term": "utm_term",
 }
 
-// breakdown counts events by one dimension. column is site_id or link_id.
-func breakdown(ctx context.Context, db platform.Querier, column, id, dimension string, window rangeQuery, eventType string) ([]any, error) {
+// breakdown counts the events of a site or a link by one dimension. A
+// dimension that has daily totals is read from them, over the whole UTC days
+// of the window, as the overview is. Its visitors are the sum of the visitors
+// of each day. The other dimensions read the events of the exact window.
+func breakdown(ctx context.Context, db platform.Querier, values valueTable, id, dimension string, window rangeQuery) ([]any, error) {
 	b := resolveBounds(window.from, window.to, nowSecs())
+	column := values.owner
 	var query string
-	switch dimension {
-	case "entry", "exit":
+	args := []any{id, values.eventType, b.from, b.to}
+	switch {
+	case contains(values.dimensions, dimension):
+		query = "SELECT value, CAST(SUM(count) AS BIGINT), CAST(SUM(visitors) AS BIGINT) FROM " + values.table + " " +
+			"WHERE " + column + " = $1 AND dimension = $2 AND day >= $3 AND day <= $4 " +
+			"GROUP BY value ORDER BY SUM(count) DESC, value LIMIT 50"
+		args = []any{id, dimension, b.firstDay, b.lastDay}
+	case dimension == "entry" || dimension == "exit":
 		order := "ASC"
 		if dimension == "exit" {
 			order = "DESC"
@@ -499,7 +509,7 @@ func breakdown(ctx context.Context, db platform.Querier, column, id, dimension s
 		}
 		out = append(out, obj{"label": label, "count": count, "visitors": visitors})
 		return nil
-	}, query, id, eventType, b.from, b.to)
+	}, query, args...)
 	return out, err
 }
 
