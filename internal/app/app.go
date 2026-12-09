@@ -146,6 +146,10 @@ type Hooks struct {
 	// slug, which the web app's HTML carries for link previews. found is false
 	// for an unknown or unpublished page.
 	StatusPageMeta func(ctx context.Context, slug string) (title, description string, found bool)
+	// Set by status. The slug of the published status page that serves on
+	// host, a custom hostname from the Host header. found is false for any
+	// other host, Owlee's own included.
+	StatusPageHost func(ctx context.Context, host string) (slug string, found bool)
 }
 
 // App is the state every handler and background job shares. Fields are set at

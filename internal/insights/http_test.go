@@ -626,6 +626,11 @@ func TestValuesPastTheDailyCapAreCountedAsOther(t *testing.T) {
 		if got := counts("insight_link_dimension_daily", "link_id", link["id"].(string), "referrer"); got != "[(other)=2] 1001" {
 			t.Fatalf("%s", got)
 		}
+		// The visitor is new to each of the two paths that went to `(other)`.
+		paths := expect(t, call(t, env, &editor, "GET", "/api/sites/"+site["id"].(string)+"/breakdown/path", nil), 200).object(t)["rows"].([]any)
+		equal(t, paths[:2], []any{m{"label": "(other)", "count": 2, "visitors": 2}, m{"label": "/p7", "count": 2, "visitors": 1}})
+		referrers := expect(t, call(t, env, &editor, "GET", "/api/links/"+link["id"].(string)+"/breakdown/referrer", nil), 200).object(t)["rows"].([]any)
+		equal(t, referrers[0], m{"label": "(other)", "count": 2, "visitors": 2})
 	})
 }
 
@@ -650,6 +655,12 @@ func TestOneVerifiedDomainCoversItsSitesAndLinkHosts(t *testing.T) {
 		ctx := context.Background()
 		editor := env.EditorSession(t)
 		expect(t, call(t, env, &editor, "POST", "/api/link-hosts", m{"hostname": "Owlee.Example.com"}), 422)
+		for _, hostname := range []string{"bücher.example", "a_b.example", "a`)||host(`b.example"} {
+			refused := expect(t, call(t, env, &editor, "POST", "/api/link-hosts", m{"hostname": hostname}), 422)
+			if !strings.Contains(refused.body, `"fields":{"hostname":"Use letters a to z, digits, hyphens, and dots. Write an international name in its xn-- form."}`) {
+				t.Fatalf("%s: %s", hostname, refused.body)
+			}
+		}
 
 		brand := unique("brand") + ".test"
 		site := createSite(t, env, &editor, "www."+brand)
@@ -1102,7 +1113,7 @@ func TestDomainAndLinkBodies(t *testing.T) {
 		domains := expect(t, call(t, env, &editor, "GET", "/api/domains", nil), 200)
 		domain := row(t, domains, "domain", hostname)
 		token := strings.TrimPrefix(domain["verify_value"].(string), "owlee-verify=")
-		want = fmt.Sprintf(`[{"created_at":%d,"domain":"%s","id":"%s","link_hosts":[{"hostname":"%s","id":"%s"}],"sites":[],"verified":false,"verified_at":null,"verify_name":"_owlee-verify.%s","verify_value":"owlee-verify=%s"}]`,
+		want = fmt.Sprintf(`[{"created_at":%d,"domain":"%s","id":"%s","link_hosts":[{"hostname":"%s","id":"%s"}],"sites":[],"status_pages":[],"verified":false,"verified_at":null,"verify_name":"_owlee-verify.%s","verify_value":"owlee-verify=%s"}]`,
 			int64(domain["created_at"].(float64)), hostname, domain["id"], hostname, host["id"], hostname, token)
 		if domains.body != want {
 			t.Fatalf("%s\n%s", domains.body, want)
@@ -1572,6 +1583,27 @@ func TestAResentPostHogBatchIsCountedOnce(t *testing.T) {
 	})
 }
 
+// TestConvexChecksAPostHogTokenAtDecide: Convex posts the token of a new
+// PostHog log stream to `/decide` at the host's root and fails the stream on
+// any 4xx, so a site's public id must pass and anything else must not.
+func TestConvexChecksAPostHogTokenAtDecide(t *testing.T) {
+	apptest.Each(t, func(t *testing.T, env *apptest.Env) {
+		editor := env.EditorSession(t)
+		site := createSite(t, env, &editor, unique("decide")+".test")
+		for _, path := range []string{"/decide?v=3", "/decide/", "/api/posthog/decide", "/api/posthog/decide/?v=3"} {
+			for _, key := range []string{"api_key", "token"} {
+				got := expect(t, call(t, env, nil, "POST", path, m{key: site["public_id"], "distinct_id": "convex-verification"}), 200)
+				if !strings.Contains(got.body, `"featureFlags":{}`) {
+					t.Fatalf("%s: %s", path, got.body)
+				}
+			}
+			expect(t, call(t, env, nil, "POST", path, m{"api_key": "pub_nope", "distinct_id": "convex-verification"}), 401)
+			expect(t, call(t, env, nil, "POST", path, m{"distinct_id": "convex-verification"}), 401)
+			expect(t, call(t, env, nil, "POST", path, nil), 401)
+		}
+	})
+}
+
 func TestPostHogScriptsLoadFromTheIntake(t *testing.T) {
 	env := apptest.New(t)
 	script := func(path string, status int) response {
@@ -1618,4 +1650,200 @@ func TestPostHogScriptsLoadFromTheIntake(t *testing.T) {
 		script(path, 404)
 	}
 	expect(t, call(t, env, nil, "POST", "/api/posthog/static/array.js", nil), 405)
+}
+
+// A batch is stored in one transaction. It must count what the same events
+// count when each arrives alone: a later event joins the visit of an earlier
+// one, a visitor counts once a day for each value, and a uuid counts once.
+func TestAPostHogBatchCountsLikeItsEventsSentOneByOne(t *testing.T) {
+	apptest.Each(t, func(t *testing.T, env *apptest.Env) {
+		editor := env.EditorSession(t)
+		now := time.Now().UTC()
+		events := func(domain string) []any {
+			event := func(name, uuid string, ago time.Duration, path string, properties m) m {
+				if properties == nil {
+					properties = m{}
+				}
+				properties["$current_url"] = "https://" + domain + path
+				return m{"event": name, "uuid": "0193a1b2-c3d4-7e5f-8a9b-0000000000" + uuid,
+					"timestamp": now.Add(-ago).Format(time.RFC3339), "properties": properties}
+			}
+			return []any{
+				event("$pageview", "01", 50*time.Hour, "/offline", m{"$referrer": "https://news.example.org/a"}),
+				event("$pageview", "02", 3*time.Hour, "/", m{"$referrer": "https://news.example.org/a"}),
+				event("$pageview", "03", 3*time.Hour-time.Minute, "/pricing", nil),
+				event("$pageview", "03", 3*time.Hour-time.Minute, "/pricing", nil),
+				event("signup", "04", 3*time.Hour-2*time.Minute, "/pricing", m{"plan": "pro"}),
+				event("$web_vitals", "05", 3*time.Hour-2*time.Minute, "/pricing", m{"$web_vitals_LCP_value": 1800.5}),
+				event("$pageview", "06", time.Hour, "/", nil),
+				// Late: before the visit that the event above started.
+				event("$pageview", "07", 2*time.Hour, "/docs", m{"$referrer": "https://search.example.com/"}),
+				event("$pageview", "02", 3*time.Hour, "/", nil),
+				event("$pageview", "08", 59*time.Minute, "/pricing", nil),
+			}
+		}
+		report := func(send func(domain, publicID string, batch []any)) string {
+			domain := unique("batch") + ".test"
+			site := createSite(t, env, &editor, domain)
+			siteID := site["id"].(string)
+			send(domain, site["public_id"].(string), events(domain))
+			out := []any{}
+			overview := expect(t, call(t, env, &editor, "GET", "/api/sites/"+siteID+"/overview", nil), 200).object(t)
+			delete(overview, "from")
+			delete(overview, "to")
+			out = append(out, overview)
+			for _, dimension := range []string{"path", "referrer", "browser", "os", "device"} {
+				out = append(out, expect(t, call(t, env, &editor, "GET", "/api/sites/"+siteID+"/breakdown/"+dimension, nil), 200).object(t)["rows"])
+			}
+			visitors := expect(t, call(t, env, &editor, "GET", "/api/sites/"+siteID+"/visitors", nil), 200).object(t)["rows"].([]any)
+			for _, visitor := range visitors {
+				delete(visitor.(map[string]any), "id")
+			}
+			out = append(out, visitors, expect(t, call(t, env, &editor, "GET", "/api/sites/"+siteID, nil), 200).object(t)["intake"])
+			var used int64
+			if err := env.App.DB.QueryRowContext(context.Background(),
+				"SELECT CAST(COALESCE(SUM(count), 0) AS BIGINT) FROM ingest_usage WHERE kind = 'analytics' AND subject_id = $1", siteID).Scan(&used); err != nil {
+				t.Fatal(err)
+			}
+			return strings.ReplaceAll(jsonText(t, append(out, used)), domain, "site.test")
+		}
+		post := func(domain, publicID string, batch []any) {
+			expect(t, call(t, env, nil, "POST", "/api/posthog/batch/", m{"batch": batch},
+				"Origin", "https://"+domain, "Authorization", "Bearer "+publicID), 200)
+		}
+		together := report(post)
+		alone := report(func(domain, publicID string, batch []any) {
+			for _, event := range batch {
+				post(domain, publicID, []any{event})
+			}
+		})
+		if together != alone {
+			t.Fatalf("one batch:\n%s\none by one:\n%s", together, alone)
+		}
+		if !strings.Contains(together, `"pageviews":6`) || !strings.Contains(together, `"visits":4`) || !strings.Contains(together, `"stored":8`) {
+			t.Fatalf("%s", together)
+		}
+	})
+}
+
+// One event that fails does not undo or stop the others of its batch, and the
+// batch fails only when nothing of it was stored.
+func TestAPostHogBatchKeepsTheEventsAroundOneThatFails(t *testing.T) {
+	apptest.Each(t, func(t *testing.T, env *apptest.Env) {
+		editor := env.EditorSession(t)
+		domain := unique("partial") + ".test"
+		site := createSite(t, env, &editor, domain)
+		siteID := site["id"].(string)
+		post := func(paths ...string) response {
+			batch := []any{}
+			for _, path := range paths {
+				batch = append(batch, m{"event": "$pageview", "properties": m{"$current_url": "https://" + domain + path, "title": "T" + path}})
+			}
+			return call(t, env, nil, "POST", "/api/posthog/batch/", m{"batch": batch},
+				"Origin", "https://"+domain, "Authorization", "Bearer "+site["public_id"].(string))
+		}
+		paths := func() string {
+			rows := expect(t, call(t, env, &editor, "GET", "/api/sites/"+siteID+"/breakdown/path", nil), 200).object(t)["rows"].([]any)
+			names := []string{}
+			for _, row := range rows {
+				names = append(names, fmt.Sprintf("%v=%v", row.(map[string]any)["label"], row.(map[string]any)["count"]))
+			}
+			return strings.Join(names, " ")
+		}
+		// Postgres refuses a NUL in a text, and SQLite stores it.
+		expect(t, post("/a", "/nul\x00", "/b"), 200)
+		if got := paths(); !strings.Contains(got, "/a=1") || !strings.Contains(got, "/b=1") {
+			t.Fatalf("paths = %q", got)
+		}
+		used := expect(t, call(t, env, &editor, "GET", "/api/sites/"+siteID, nil), 200).object(t)["used_today"].(float64)
+		expect(t, call(t, env, &editor, "PUT", "/api/sites/"+siteID+"/quota", m{"daily_quota": used + 2}), 200)
+		expect(t, post("/c", "/d", "/e", "/f"), 200)
+		if got := paths(); !strings.Contains(got, "/c=1") || !strings.Contains(got, "/d=1") || strings.Contains(got, "/e") || strings.Contains(got, "/f") {
+			t.Fatalf("paths = %q", got)
+		}
+		refused := expect(t, post("/g", "/h"), 429)
+		if refused.header.Get("Retry-After") == "" {
+			t.Fatalf("%v", refused.header)
+		}
+		detail := expect(t, call(t, env, &editor, "GET", "/api/sites/"+siteID, nil), 200).object(t)
+		intake := detail["intake"].(map[string]any)
+		if detail["used_today"] != used+2 || intake["stored"] != used+2 || intake["dropped"].(float64) < 4 {
+			t.Fatalf("used = %v, intake = %v", detail["used_today"], intake)
+		}
+	})
+}
+
+// The visitor list reads the newest sessions first. It must return the same
+// rows as grouping every session of the window, also when the newest events
+// all come from a few sessions.
+func TestVisitorsMatchEveryGroupedSession(t *testing.T) {
+	apptest.Each(t, func(t *testing.T, env *apptest.Env) {
+		editor := env.EditorSession(t)
+		now := time.Now().Unix()
+		insert := func(siteID, session string, count, newest int64, eventType string) {
+			t.Helper()
+			_, err := env.App.DB.ExecContext(context.Background(),
+				"INSERT INTO insight_events (id, site_id, timestamp, event_type, session_id) "+
+					"WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < $1 - 1) "+
+					"SELECT CAST($2 AS TEXT) || CAST(i AS TEXT), CAST($3 AS TEXT), $4 - i, CAST($5 AS TEXT), CAST($6 AS TEXT) FROM n",
+				count, fmt.Sprint(siteID, session, eventType, newest, "-"), siteID, newest, eventType, session)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		grouped := func(siteID string) string {
+			t.Helper()
+			rows := []any{}
+			result, err := env.App.DB.QueryContext(context.Background(), "SELECT session_id, CAST(MIN(timestamp) AS BIGINT), CAST(MAX(timestamp) AS BIGINT), "+
+				"CAST(SUM(CASE WHEN event_type = 'pageview' THEN 1 ELSE 0 END) AS BIGINT), "+
+				"CAST(SUM(CASE WHEN event_type NOT IN ('pageview', 'performance') THEN 1 ELSE 0 END) AS BIGINT) "+
+				"FROM insight_events WHERE site_id = $1 AND session_id IS NOT NULL AND timestamp >= $2 AND timestamp <= $3 "+
+				"GROUP BY session_id ORDER BY MAX(timestamp) DESC LIMIT 100", siteID, now-30*86_400, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer result.Close()
+			for result.Next() {
+				var id string
+				var firstSeen, lastSeen, views, events int64
+				if err := result.Scan(&id, &firstSeen, &lastSeen, &views, &events); err != nil {
+					t.Fatal(err)
+				}
+				rows = append(rows, m{"id": id, "first_seen": firstSeen, "last_seen": lastSeen, "views": views, "events": events})
+			}
+			if err := result.Err(); err != nil {
+				t.Fatal(err)
+			}
+			return jsonText(t, rows)
+		}
+		listed := func(siteID string) string {
+			return jsonText(t, expect(t, call(t, env, &editor, "GET", "/api/sites/"+siteID+"/visitors", nil), 200).object(t)["rows"])
+		}
+
+		many := createSite(t, env, &editor, unique("many")+".test")["id"].(string)
+		for k := range int64(150) {
+			session := fmt.Sprintf("s%03d", k)
+			insert(many, session, k%4+1, now-k*60, "pageview")
+			insert(many, session, k%3, now-k*60-30, "signup")
+			insert(many, session, 1, now-k*60-40, "performance")
+		}
+		insert(many, "s000", 5, now-40*86_400, "pageview")
+
+		busy := createSite(t, env, &editor, unique("busy")+".test")["id"].(string)
+		insert(busy, "busy", 10_050, now, "pageview")
+		insert(busy, "early", 2, now-20_000, "signup")
+		insert(busy, "earlier", 3, now-30_000, "pageview")
+
+		for _, siteID := range []string{many, busy} {
+			if got, want := listed(siteID), grouped(siteID); got != want {
+				t.Fatalf("got  %.300s\nwant %.300s", got, want)
+			}
+		}
+		if rows := strings.Count(listed(many), `"id"`); rows != 100 {
+			t.Fatalf("many: %d rows, want 100", rows)
+		}
+		if rows := strings.Count(listed(busy), `"id"`); rows != 3 {
+			t.Fatalf("busy: %d rows, want 3", rows)
+		}
+	})
 }

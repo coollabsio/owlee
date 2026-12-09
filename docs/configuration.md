@@ -15,6 +15,9 @@ Owlee reads these environment variables. Production is `OWLEE_ENV` unset or `pro
 | `OWLEE_OPEN_SIGNUP` | | Ignored. The root user opens registration in Admin |
 | `OWLEE_ARGON_MEMORY_KIB` | `19456` | Memory of each new password hash (Argon2id), in KiB |
 | `OWLEE_PROXY_HOPS` | `0` | Proxies in front of Owlee that add to `X-Forwarded-For` ([Reverse proxy and TLS](install.md#reverse-proxy-and-tls)) |
+| `OWLEE_TRAEFIK_TOKEN` | none | Turns on `GET /api/traefik`, the Traefik HTTP provider endpoint for custom hostnames. Traefik sends it as a bearer token. 32 or more characters ([Custom hostnames with Traefik](install.md#custom-hostnames-with-traefik)) |
+| `OWLEE_TRAEFIK_UPSTREAM` | required with `OWLEE_TRAEFIK_TOKEN` | The URL at which Traefik reaches Owlee, such as `http://owlee:8080` |
+| `OWLEE_TRAEFIK_CERT_RESOLVER`, `OWLEE_TRAEFIK_HTTP_ENTRYPOINT`, `OWLEE_TRAEFIK_HTTPS_ENTRYPOINT` | `letsencrypt`, `http`, `https` (the Coolify names) | The certificate resolver and entry points of the routers that Owlee gives Traefik |
 | `OWLEE_TRUSTED_PROXIES` | loopback and private networks | Peers whose forwarding headers are read. `none` trusts no peer |
 | `OWLEE_CONNECTIVITY_TARGETS` | `1.1.1.1:443,8.8.8.8:443,9.9.9.9:443` | Hosts that prove the Owlee host has network, or `off` |
 | `OWLEE_MONITOR_PRIVATE_TARGETS` | `true` | Monitors that the server runs may check loopback and private addresses. Link-local and cloud metadata addresses are always refused |

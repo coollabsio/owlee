@@ -153,3 +153,31 @@ func TestOnlyTheHashIsStoredAndAnExpiredTokenCanBeReplaced(t *testing.T) {
 		t.Fatalf("rotate after setup = %v", err)
 	}
 }
+
+func TestCleanHostLowercasesFullUnicode(t *testing.T) {
+	const message = "Enter a hostname without a scheme or path."
+	for value, want := range map[string][2]string{
+		" Shop.Example.COM.:8080 ": {"shop.example.com.", ""},
+		"Shop.Example.COM..":       {"shop.example.com", ""},
+		"İSTANBUL.example":         {"i̇stanbul.example", ""},
+		"https://example.com/":     {"", message},
+		":443":                     {"", message},
+	} {
+		host, problem := CleanHost(value)
+		if host != want[0] || problem != want[1] {
+			t.Errorf("CleanHost(%q) = %q, %q, want %q, %q", value, host, problem, want[0], want[1])
+		}
+	}
+}
+
+func TestDNSNameTakesOnlyASCIILabels(t *testing.T) {
+	for host, want := range map[string]bool{
+		"status.example.com": true, "xn--bcher-kva.example": true, "a-b.c0": true, "localhost": true,
+		"": false, "bücher.example": false, "a..b": false, "-a.b": false, "a-.b": false, "a_b.c": false,
+		"a`)||host(`b.c": false, strings.Repeat("a", 64) + ".b": false,
+	} {
+		if got := DNSName(host); got != want {
+			t.Errorf("DNSName(%q) = %v, want %v", host, got, want)
+		}
+	}
+}

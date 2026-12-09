@@ -95,6 +95,9 @@ var secretPieces = []string{
 	"Bearer ", "basic ", "bearer", "AbCdEf123456", "lowercase",
 	"AKIAIOSFODNN7EXAMPLE", "ASIA", "4242 4242 4242 4242", "4242-4242-4242-4242", "4242424242424241", "1763726400123",
 	" ", "\n", "=", "/", "é", "x",
+	// The first two bytes of each shape, alone and in the other case.
+	"BEARER ", "Basic ", "bE", "Ba", "b", "e", "ey", "A", "AK", "AKIA", "ASIAIOSFODNN7EXAMPLE", "baſic ", "K",
+	"4", "5 ", "6-", "2", "7", "5500 0000 0000 0004", "30569309025904", "4242 4242 4242 424",
 }
 
 func TestTextGivesTheOutputOfTheQuadraticAlgorithm(t *testing.T) {

@@ -13,7 +13,7 @@ Owlee is a self-hosted uptime monitor, status page, incident desk, error tracker
 
 - HTTP and TCP monitors with an interval, a timeout, an expected status, a body assertion, and a latency line that marks a check degraded.
 - A scheduler in the API process. Repeated failures move a monitor to down and open an incident. A later success resolves that automatic incident.
-- Public status pages on a slug (`/status/coollabs`) with components, 90-day uptime bars, and a banner.
+- Public status pages on a slug (`/status/coollabs`) or on your own hostname (`status.example.com`), with components, 90-day uptime bars, and a banner.
 - Incidents with the OpenStatus timeline: investigating, identified, monitoring, resolved.
 - Maintenance windows. Checks inside a window are stored and are not counted as downtime.
 - Notifications. Email (SMTP), signed webhooks, Slack and Discord.

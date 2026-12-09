@@ -25,8 +25,9 @@ function tone(state: string): Tone {
 
 const notFound = (error: unknown) => error instanceof ApiError && error.status === 404;
 
-export function PublicStatusPage() {
-  const { slug = "" } = useParams();
+export function PublicStatusPage({ slug: hostedSlug }: { slug?: string }) {
+  const params = useParams();
+  const slug = hostedSlug ?? params.slug ?? "";
   const query = useQuery({
     queryKey: ["public", slug],
     queryFn: () => api<PublicPage>(`/api/public/${slug}`),

@@ -4,8 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 
 	"github.com/coollabsio/owlee/internal/platform"
+	"github.com/coollabsio/owlee/internal/quota"
 )
 
 // record writes one event and the daily aggregates it belongs to. It reports
@@ -23,6 +25,99 @@ func record(ctx context.Context, db *platform.Database, event incoming) (bool, e
 		return false, err
 	}
 	return true, tx.Commit()
+}
+
+var errQuotaUsedUp = errors.New("the daily quota of the site is used up")
+
+// recorded is what recordAll did with one event. stored is false for an event
+// whose uuid the site already has.
+type recorded struct {
+	stored bool
+	err    error
+}
+
+// recordAll counts each event against the site's daily quota and writes it,
+// in order. Each event has a savepoint, so one that fails leaves nothing
+// behind, also not its count against the quota, and the ones after it are
+// still written.
+//
+// On SQLite, writes queue for one write lock, so the events share one
+// transaction: one turn in the queue and one commit. An error that is not of
+// one event fails all of them. On Postgres, writers run at the same time, and
+// one transaction would hold the site's quota and daily rows for the whole
+// batch, so the batches of a site would wait for each other. There each event
+// has its own transaction, as before batches were stored together.
+func recordAll(ctx context.Context, db *platform.Database, site *intakeSite, events []incoming) ([]recorded, error) {
+	if db.Backend() == platform.SQLite {
+		return recordTogether(ctx, db, site, events)
+	}
+	results := make([]recorded, len(events))
+	for index := range events {
+		one, err := recordTogether(ctx, db, site, events[index:index+1])
+		if err != nil {
+			results[index].err = err
+			continue
+		}
+		results[index] = one[0]
+	}
+	return results, nil
+}
+
+func recordTogether(ctx context.Context, db *platform.Database, site *intakeSite, events []incoming) ([]recorded, error) {
+	tx, err := db.BeginImmediate(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	global, err := quota.AnalyticsQuota(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	daily := quota.Effective(global, site.dailyQuota)
+	if len(events) == 1 {
+		// One event needs no savepoint: a rollback undoes the same.
+		stored, err := recordWithinQuota(ctx, tx, site.id, daily, events[0])
+		if err != nil {
+			return []recorded{{err: err}}, tx.Rollback()
+		}
+		return []recorded{{stored: stored}}, tx.Commit()
+	}
+	results := make([]recorded, len(events))
+	for index, event := range events {
+		if _, err := tx.ExecContext(ctx, "SAVEPOINT event"); err != nil {
+			return nil, err
+		}
+		stored, err := recordWithinQuota(ctx, tx, site.id, daily, event)
+		if err != nil {
+			if _, undo := tx.ExecContext(ctx, "ROLLBACK TO SAVEPOINT event"); undo != nil {
+				return nil, err
+			}
+		}
+		if _, err := tx.ExecContext(ctx, "RELEASE SAVEPOINT event"); err != nil {
+			return nil, err
+		}
+		results[index] = recorded{stored, err}
+	}
+	return results, tx.Commit()
+}
+
+// recordWithinQuota writes the event, then counts it against the quota, also
+// when its uuid is a repeat. Every event of the site writes the quota row, so
+// it is locked last and held for the shortest time. An event past the quota
+// returns errQuotaUsedUp, and the caller's savepoint undoes its write.
+func recordWithinQuota(ctx context.Context, tx *platform.Tx, siteID string, daily int64, event incoming) (bool, error) {
+	stored, err := insertEvent(ctx, tx, event)
+	if err != nil {
+		return false, err
+	}
+	reserved, err := quota.Reserve(ctx, tx, quota.Analytics, siteID, daily)
+	if err != nil {
+		return false, err
+	}
+	if !reserved {
+		return false, errQuotaUsedUp
+	}
+	return stored, nil
 }
 
 func bit(flag bool) int64 {
@@ -166,18 +261,8 @@ func insertEvent(ctx context.Context, tx *platform.Tx, event incoming) (bool, er
 			return false, err
 		}
 		if pageview {
-			for _, dimension := range []struct {
-				name  string
-				value *string
-			}{
-				{"path", event.pathname}, {"referrer", event.referrer}, {"country", event.country},
-				{"browser", event.browser}, {"os", event.os}, {"device", event.device},
-			} {
-				if dimension.value != nil {
-					if err := countValue(ctx, tx, siteValues, site, today, dimension.name, *dimension.value); err != nil {
-						return false, err
-					}
-				}
+			if err := countValues(ctx, tx, siteValues, site, today, event, eventID); err != nil {
+				return false, err
 			}
 		}
 	}
@@ -202,18 +287,8 @@ func insertEvent(ctx context.Context, tx *platform.Tx, event incoming) (bool, er
 			link, today, visitor); err != nil {
 			return false, err
 		}
-		for _, dimension := range []struct {
-			name  string
-			value *string
-		}{
-			{"referrer", event.referrer}, {"country", event.country},
-			{"browser", event.browser}, {"os", event.os}, {"device", event.device},
-		} {
-			if dimension.value != nil {
-				if err := countValue(ctx, tx, linkValues, link, today, dimension.name, *dimension.value); err != nil {
-					return false, err
-				}
-			}
+		if err := countValues(ctx, tx, linkValues, link, today, event, eventID); err != nil {
+			return false, err
 		}
 	}
 	return true, nil
@@ -227,19 +302,96 @@ const (
 	otherValue = "(other)"
 )
 
-// valueTable is a daily value table and the column that holds its owner.
-type valueTable struct{ table, owner string }
+// valueTable is a daily value table: the column that holds its owner, the
+// event type it counts, and the dimensions it keeps. A breakdown of one of
+// these dimensions reads the table.
+type valueTable struct {
+	table, owner, eventType string
+	dimensions              []string
+}
 
 var (
-	siteValues = valueTable{"insight_dimension_daily", "site_id"}
-	linkValues = valueTable{"insight_link_dimension_daily", "link_id"}
+	siteValues = valueTable{"insight_dimension_daily", "site_id", "pageview",
+		[]string{"path", "referrer", "country", "browser", "os", "device"}}
+	linkValues = valueTable{"insight_link_dimension_daily", "link_id", "click",
+		[]string{"referrer", "country", "browser", "os", "device"}}
 )
 
-func countValue(ctx context.Context, tx *platform.Tx, values valueTable, owner string, day int64, dimension, value string) error {
+func (e incoming) value(dimension string) *string {
+	switch dimension {
+	case "path":
+		return e.pathname
+	case "referrer":
+		return e.referrer
+	case "country":
+		return e.country
+	case "browser":
+		return e.browser
+	case "os":
+		return e.os
+	case "device":
+		return e.device
+	}
+	return nil
+}
+
+// countValues adds a stored event to the daily totals of its values. The
+// visitor counts once a day for each value, so one read finds the values that
+// the visitor's other events of that day had. An event can arrive late, so
+// these are not only earlier events. The caller has written the daily row of
+// the owner in this transaction, which makes the events of one owner and day
+// wait for each other on Postgres, so the read sees all of them.
+func countValues(ctx context.Context, tx *platform.Tx, values valueTable, owner string, today int64, event incoming, eventID string) error {
+	seen := make([]map[string]bool, len(values.dimensions))
+	if event.sessionID != nil {
+		columns := make([]string, len(values.dimensions))
+		for index, dimension := range values.dimensions {
+			columns[index] = dimensionColumns[dimension]
+			seen[index] = map[string]bool{}
+		}
+		cells := make([]sql.NullString, len(columns))
+		targets := make([]any, len(columns))
+		for index := range cells {
+			targets[index] = &cells[index]
+		}
+		err := eachRow(ctx, tx, func(rows *sql.Rows) error {
+			if err := rows.Scan(targets...); err != nil {
+				return err
+			}
+			for index, cell := range cells {
+				if cell.Valid {
+					seen[index][cell.String] = true
+				}
+			}
+			return nil
+		}, "SELECT "+strings.Join(columns, ", ")+" FROM insight_events "+
+			"WHERE session_id = $1 AND timestamp >= $2 AND timestamp < $3 AND event_type = $4 AND id <> $5",
+			*event.sessionID, today, today+86_400, values.eventType, eventID)
+		if err != nil {
+			return err
+		}
+	}
+	for index, dimension := range values.dimensions {
+		value := event.value(dimension)
+		if value == nil {
+			continue
+		}
+		newVisitor := event.sessionID != nil && !seen[index][*value]
+		if err := countValue(ctx, tx, values, owner, today, dimension, *value, newVisitor); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// countValue adds one event to a value, and one visitor when the visitor is
+// new to the value that day. A value past the cap is counted as otherValue,
+// with its visitor.
+func countValue(ctx context.Context, tx *platform.Tx, values valueTable, owner string, day int64, dimension, value string, newVisitor bool) error {
 	result, err := tx.ExecContext(ctx,
-		"UPDATE "+values.table+" SET count = count + 1 "+
+		"UPDATE "+values.table+" SET count = count + 1, visitors = visitors + $5 "+
 			"WHERE "+values.owner+" = $1 AND day = $2 AND dimension = $3 AND value = $4",
-		owner, day, dimension, value)
+		owner, day, dimension, value, bit(newVisitor))
 	if err != nil {
 		return err
 	}
@@ -258,11 +410,12 @@ func countValue(ctx context.Context, tx *platform.Tx, values valueTable, owner s
 		value = otherValue
 	}
 	_, err = tx.ExecContext(ctx,
-		"INSERT INTO "+values.table+" ("+values.owner+", day, dimension, value, count) "+
-			"VALUES ($1, $2, $3, $4, 1) "+
+		"INSERT INTO "+values.table+" ("+values.owner+", day, dimension, value, count, visitors) "+
+			"VALUES ($1, $2, $3, $4, 1, $5) "+
 			"ON CONFLICT ("+values.owner+", day, dimension, value) DO UPDATE SET "+
-			"count = "+values.table+".count + 1",
-		owner, day, dimension, value)
+			"count = "+values.table+".count + 1, "+
+			"visitors = "+values.table+".visitors + EXCLUDED.visitors",
+		owner, day, dimension, value, bit(newVisitor))
 	return err
 }
 

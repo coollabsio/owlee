@@ -172,6 +172,7 @@ export type StatusPage = {
   slug: string;
   published: boolean;
   homepage_url: string | null;
+  hostname: string | null;
   created_at: string;
   components: Component[];
 };
@@ -860,6 +861,7 @@ export type Domain = {
   created_at: number;
   sites: { id: string; name: string; domain: string }[];
   link_hosts: { id: string; hostname: string }[];
+  status_pages: { id: string; title: string; hostname: string }[];
 };
 
 /** A hostname that serves short-link redirects. */

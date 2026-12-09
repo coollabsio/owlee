@@ -142,6 +142,14 @@ func (s *Server) Logs() string {
 	return s.logs.String()
 }
 
+// PID is the process id of the running server, or 0 when it is stopped.
+func (s *Server) PID() int {
+	if s.cmd == nil {
+		return 0
+	}
+	return s.cmd.Process.Pid
+}
+
 // EnvValue returns the value the server was started with.
 func (s *Server) EnvValue(name string) string { return s.env[name] }
 

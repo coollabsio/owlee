@@ -1,7 +1,8 @@
 // Package strictjson parses JSON into a Value. It accepts strict UTF-8, paired
 // surrogate escapes, and nesting below 128; it keeps three number kinds and
 // objects with sorted unique keys (the last duplicate wins); and its errors
-// read like "expected value at line 1 column 1".
+// read like "expected value at line 1 column 1". Decode applies the same rules
+// and returns maps and slices, for a caller that reads the document as a tree.
 package strictjson
 
 import (
@@ -71,6 +72,22 @@ func Parse(data []byte) (Value, error) {
 	}
 	if _, ok := p.whitespace(); ok {
 		return Value{}, p.peekError("trailing characters")
+	}
+	return value, nil
+}
+
+// Decode parses one JSON document as Parse does, with the same errors, and
+// returns it as nil, bool, string, []any, or map[string]any. A number is what
+// number returns for its literal, and an error of number ends the parse. In an
+// object the last duplicate of a key wins.
+func Decode(data []byte, number func(literal string) (any, error)) (any, error) {
+	p := &parser{data: data, remaining: recursionLimit}
+	value, err := p.decoded(number)
+	if err != nil {
+		return nil, err
+	}
+	if _, ok := p.whitespace(); ok {
+		return nil, p.peekError("trailing characters")
 	}
 	return value, nil
 }
@@ -180,6 +197,88 @@ func (p *parser) value() (Value, error) {
 	return Value{}, p.peekError("expected value")
 }
 
+// decoded is value for Decode.
+func (p *parser) decoded(number func(string) (any, error)) (any, error) {
+	b, ok := p.whitespace()
+	if !ok {
+		return nil, p.peekError("EOF while parsing a value")
+	}
+	switch {
+	case b == 'n':
+		p.index++
+		return nil, p.ident("ull")
+	case b == 't':
+		p.index++
+		if err := p.ident("rue"); err != nil {
+			return nil, err
+		}
+		return true, nil
+	case b == 'f':
+		p.index++
+		if err := p.ident("alse"); err != nil {
+			return nil, err
+		}
+		return false, nil
+	case b == '-' || b >= '0' && b <= '9':
+		start := p.index
+		if b == '-' {
+			p.index++
+		}
+		// integer checks the literal and its range. Its value is not used.
+		if _, err := p.integer(b != '-'); err != nil {
+			return nil, err
+		}
+		return number(string(p.data[start:p.index]))
+	case b == '"':
+		p.index++
+		text, err := p.str()
+		if err != nil {
+			return nil, err
+		}
+		return text, nil
+	case b == '[':
+		if p.remaining--; p.remaining == 0 {
+			return nil, p.peekError("recursion limit exceeded")
+		}
+		p.index++
+		items := []any{}
+		for first := true; ; first = false {
+			if done, err := p.arrayItem(first); err != nil {
+				return nil, err
+			} else if done {
+				p.remaining++
+				return items, nil
+			}
+			item, err := p.decoded(number)
+			if err != nil {
+				return nil, err
+			}
+			items = append(items, item)
+		}
+	case b == '{':
+		if p.remaining--; p.remaining == 0 {
+			return nil, p.peekError("recursion limit exceeded")
+		}
+		p.index++
+		members := map[string]any{}
+		for first := true; ; first = false {
+			key, done, err := p.objectKey(first)
+			if err != nil {
+				return nil, err
+			} else if done {
+				p.remaining++
+				return members, nil
+			}
+			item, err := p.decoded(number)
+			if err != nil {
+				return nil, err
+			}
+			members[key] = item
+		}
+	}
+	return nil, p.peekError("expected value")
+}
+
 func (p *parser) ident(rest string) error {
 	for i := 0; i < len(rest); i++ {
 		b, ok := p.next()
@@ -196,26 +295,10 @@ func (p *parser) ident(rest string) error {
 func (p *parser) array() (Value, error) {
 	items := []Value{}
 	for first := true; ; first = false {
-		b, ok := p.whitespace()
-		if !ok {
-			return Value{}, p.peekError("EOF while parsing a list")
-		}
-		if b == ']' {
-			p.index++
+		if done, err := p.arrayItem(first); err != nil {
+			return Value{}, err
+		} else if done {
 			return Value{Kind: Array, Items: items}, nil
-		}
-		if !first {
-			if b != ',' {
-				return Value{}, p.peekError("expected `,` or `]`")
-			}
-			p.index++
-			b, ok = p.whitespace()
-			if !ok {
-				return Value{}, p.peekError("EOF while parsing a value")
-			}
-			if b == ']' {
-				return Value{}, p.peekError("trailing comma")
-			}
 		}
 		item, err := p.value()
 		if err != nil {
@@ -225,55 +308,93 @@ func (p *parser) array() (Value, error) {
 	}
 }
 
+// arrayItem moves to the next item of an array, after its `[`. It reports
+// done at the `]`.
+func (p *parser) arrayItem(first bool) (done bool, err error) {
+	b, ok := p.whitespace()
+	if !ok {
+		return false, p.peekError("EOF while parsing a list")
+	}
+	if b == ']' {
+		p.index++
+		return true, nil
+	}
+	if !first {
+		if b != ',' {
+			return false, p.peekError("expected `,` or `]`")
+		}
+		p.index++
+		b, ok = p.whitespace()
+		if !ok {
+			return false, p.peekError("EOF while parsing a value")
+		}
+		if b == ']' {
+			return false, p.peekError("trailing comma")
+		}
+	}
+	return false, nil
+}
+
 func (p *parser) object() (Value, error) {
 	members := map[string]Value{}
 	for first := true; ; first = false {
-		b, ok := p.whitespace()
-		if !ok {
-			return Value{}, p.peekError("EOF while parsing an object")
-		}
-		if b == '}' {
-			p.index++
-			return Value{Kind: Object, Members: sortMembers(members)}, nil
-		}
-		if first {
-			if b != '"' {
-				return Value{}, p.peekError("key must be a string")
-			}
-		} else {
-			if b != ',' {
-				return Value{}, p.peekError("expected `,` or `}`")
-			}
-			p.index++
-			b, ok = p.whitespace()
-			switch {
-			case !ok:
-				return Value{}, p.peekError("EOF while parsing a value")
-			case b == '}':
-				return Value{}, p.peekError("trailing comma")
-			case b != '"':
-				return Value{}, p.peekError("key must be a string")
-			}
-		}
-		p.index++
-		key, err := p.str()
+		key, done, err := p.objectKey(first)
 		if err != nil {
 			return Value{}, err
+		} else if done {
+			return Value{Kind: Object, Members: sortMembers(members)}, nil
 		}
-		b, ok = p.whitespace()
-		if !ok {
-			return Value{}, p.peekError("EOF while parsing an object")
-		}
-		if b != ':' {
-			return Value{}, p.peekError("expected `:`")
-		}
-		p.index++
 		item, err := p.value()
 		if err != nil {
 			return Value{}, err
 		}
 		members[key] = item
 	}
+}
+
+// objectKey reads the next key of an object and its `:`, after the `{`. It
+// reports done at the `}`.
+func (p *parser) objectKey(first bool) (key string, done bool, err error) {
+	b, ok := p.whitespace()
+	if !ok {
+		return "", false, p.peekError("EOF while parsing an object")
+	}
+	if b == '}' {
+		p.index++
+		return "", true, nil
+	}
+	if first {
+		if b != '"' {
+			return "", false, p.peekError("key must be a string")
+		}
+	} else {
+		if b != ',' {
+			return "", false, p.peekError("expected `,` or `}`")
+		}
+		p.index++
+		b, ok = p.whitespace()
+		switch {
+		case !ok:
+			return "", false, p.peekError("EOF while parsing a value")
+		case b == '}':
+			return "", false, p.peekError("trailing comma")
+		case b != '"':
+			return "", false, p.peekError("key must be a string")
+		}
+	}
+	p.index++
+	if key, err = p.str(); err != nil {
+		return "", false, err
+	}
+	b, ok = p.whitespace()
+	if !ok {
+		return "", false, p.peekError("EOF while parsing an object")
+	}
+	if b != ':' {
+		return "", false, p.peekError("expected `:`")
+	}
+	p.index++
+	return key, false, nil
 }
 
 func sortMembers(members map[string]Value) []Member {
@@ -285,9 +406,11 @@ func sortMembers(members map[string]Value) []Member {
 	return out
 }
 
-// str reads a string after its opening quote.
+// str reads a string after its opening quote. A string without an escape is
+// read from the input in place.
 func (p *parser) str() (string, error) {
 	var scratch []byte
+	escaped := false
 	start := p.index
 	for {
 		for p.index < len(p.data) {
@@ -302,16 +425,21 @@ func (p *parser) str() (string, error) {
 		}
 		switch p.data[p.index] {
 		case '"':
-			scratch = append(scratch, p.data[start:p.index]...)
-			p.index++
-			if !utf8.Valid(scratch) {
-				valid := validPrefix(scratch)
-				line, column := p.position(p.index)
-				return "", &Error{Msg: "invalid unicode code point", Line: line, Column: max(0, column-(len(scratch)-valid))}
+			text := p.data[start:p.index]
+			if escaped {
+				scratch = append(scratch, text...)
+				text = scratch
 			}
-			return string(scratch), nil
+			p.index++
+			if !utf8.Valid(text) {
+				valid := validPrefix(text)
+				line, column := p.position(p.index)
+				return "", &Error{Msg: "invalid unicode code point", Line: line, Column: max(0, column-(len(text)-valid))}
+			}
+			return string(text), nil
 		case '\\':
 			scratch = append(scratch, p.data[start:p.index]...)
+			escaped = true
 			p.index++
 			var err error
 			if scratch, err = p.escape(scratch); err != nil {
@@ -639,47 +767,14 @@ func (p *parser) structValue(fields Fields) error {
 	}
 	p.index++
 	for first := true; ; first = false {
-		b, ok := p.whitespace()
-		if !ok {
-			return p.peekError("EOF while parsing an object")
-		}
-		if b == '}' {
-			p.index++
-			p.remaining++
-			return nil
-		}
-		if first {
-			if b != '"' {
-				return p.peekError("key must be a string")
-			}
-		} else {
-			if b != ',' {
-				return p.peekError("expected `,` or `}`")
-			}
-			p.index++
-			b, ok = p.whitespace()
-			switch {
-			case !ok:
-				return p.peekError("EOF while parsing a value")
-			case b == '}':
-				return p.peekError("trailing comma")
-			case b != '"':
-				return p.peekError("key must be a string")
-			}
-		}
-		p.index++
-		key, err := p.str()
+		key, done, err := p.objectKey(first)
 		if err != nil {
 			return err
 		}
-		b, ok = p.whitespace()
-		if !ok {
-			return p.peekError("EOF while parsing an object")
+		if done {
+			p.remaining++
+			return nil
 		}
-		if b != ':' {
-			return p.peekError("expected `:`")
-		}
-		p.index++
 		nested, known := fields[key]
 		switch {
 		case !known:

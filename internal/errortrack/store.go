@@ -581,9 +581,7 @@ func ingestEvent(ctx context.Context, db *platform.Database, appKey platform.App
 	}
 	if storedCount < keepFirst || !windowOpen {
 		hashes := userHashes(appKey, event)
-		raw := cloneValue(event.Raw).(map[string]any)
-		scrub.RawEvent(raw)
-		limitRawEvent(raw)
+		payload := storedPayload(event.Raw)
 		userKey := ""
 		if len(hashes) > 0 {
 			userKey = hashes[0]
@@ -594,7 +592,7 @@ func ingestEvent(ctx context.Context, db *platform.Database, appKey platform.App
                 replay_id, trace_id
              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
 			eventID, target.ID, issueID, event.Timestamp, event.Level, event.Title, event.Environment,
-			event.Release, userKey, marshalValue(raw), replayTag(event), traceTag(event)); err != nil {
+			event.Release, userKey, payload, replayTag(event), traceTag(event)); err != nil {
 			return nil, err
 		}
 		for _, hash := range hashes {
@@ -812,6 +810,15 @@ func traceTag(event *normalizedEvent) *string {
 		return nil
 	}
 	return &id
+}
+
+// storedPayload is the JSON of an event for `events.payload`: without its
+// secrets, and inside the caps of limitRawEvent. It leaves raw as it is.
+func storedPayload(raw map[string]any) string {
+	stored := cloneValue(raw).(map[string]any)
+	scrub.RawEvent(stored)
+	limitRawEvent(stored)
+	return marshalValue(stored)
 }
 
 // userHashes is the hash of every identity on the event, in this order. The

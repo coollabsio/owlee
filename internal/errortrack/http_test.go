@@ -169,6 +169,76 @@ func TestDetailReportsTrueEdges(t *testing.T) {
 	})
 }
 
+// The feed counts the events and the users of the range, orders by them, and
+// lists the environments of the apps the request reaches.
+func TestFeedStatsAndEnvironments(t *testing.T) {
+	each(t, func(t *testing.T, env *apptest.Env) {
+		session := env.EditorSession(t)
+		web := createApp(t, env, &session, "Web")
+		api := createApp(t, env, &session, "Api")
+		now := time.Now().Unix()
+		event := func(target errorApp, fingerprint, environment, user string, at int64) {
+			changes := map[string]any{
+				"event_id": hexID(), "fingerprint": []any{fingerprint}, "environment": environment, "timestamp": at,
+				"user": map[string]any{},
+			}
+			if user != "" {
+				changes["user"] = map[string]any{"id": user}
+			}
+			store(t, env, target, sample(changes))
+		}
+		// "wide" has more users in all, "recent" has more in the last day. No
+		// two issues share a count, so each order is the only right one.
+		for _, user := range []string{"u1", "u2", "u3"} {
+			event(web, "wide", "staging", user, now-3*86_400)
+		}
+		event(web, "wide", "staging", "u1", now-90)
+		event(web, "wide", "staging", "u1", now-60)
+		for _, user := range []string{"u4", "u5", "u4", ""} {
+			event(web, "recent", "production", user, now-30)
+		}
+		event(web, "bare", "", "", now-10)
+		event(api, "other", "canary", "u9", now)
+
+		foreign := env.EditorSession(t)
+		event(createApp(t, env, &foreign, "Foreign"), "far", "elsewhere", "u1", now)
+
+		rows := func(query string) string {
+			feed := get(t, env, &session, "/api/error-issues?app_id="+web.id+"&"+query).json(t)
+			var out []string
+			for _, issue := range at(feed, "issues").([]any) {
+				out = append(out, fmt.Sprintf("%s:%v/%v", text(issue, "environment"), at(issue, "periodEventCount"), at(issue, "userCount")))
+			}
+			return strings.Join(out, " ")
+		}
+		equal(t, rows("sort=users"), "staging:5/3 production:4/2 :1/0")
+		equal(t, rows("sort=users&since=24h"), "production:4/2 staging:2/1 :1/0")
+		equal(t, rows("sort=users&since=24h&order=asc"), ":1/0 staging:2/1 production:4/2")
+		equal(t, rows("sort=events&since=24h"), "production:4/2 staging:2/1 :1/0")
+		equal(t, rows("sort=last_seen&since=24h"), ":1/0 production:4/2 staging:2/1")
+		equal(t, rows("sort=last_seen&since=24h&limit=1"), ":1/0")
+		equal(t, rows("since=24h&environment=staging"), "staging:2/1")
+		same(t, at(get(t, env, &session, "/api/error-issues?environment=staging").json(t), "counts"),
+			`{"unresolved":1,"resolved":0,"ignored":0}`)
+
+		environments := func(r reply) string {
+			equal(t, r.status, 200)
+			return string(encode(at(r.json(t), "environments")))
+		}
+		equal(t, environments(get(t, env, &session, "/api/error-issues")), `["canary","production","staging"]`)
+		equal(t, environments(get(t, env, &session, "/api/error-issues?environment=staging&since=24h")), `["canary","production","staging"]`)
+		equal(t, environments(get(t, env, &session, "/api/error-issues?app_id="+web.id)), `["production","staging"]`)
+		equal(t, environments(get(t, env, &session, "/api/error-issues?app_id="+api.id)), `["canary"]`)
+		equal(t, environments(get(t, env, &session, "/api/error-issues?project="+session.ProjectID.String())), `["canary","production","staging"]`)
+		equal(t, environments(get(t, env, &session, "/api/error-issues?project="+project(t, env, &session, "Empty").String())), `[]`)
+		equal(t, environments(get(t, env, &foreign, "/api/error-issues")), `["elsewhere"]`)
+		limited := token(t, env, &session, `["errors:read"]`, `{"projects":[],"error_apps":["`+api.id+`"]}`)
+		equal(t, environments(send(t, env, nil, "GET", "/api/error-issues", nil, "Authorization", "Bearer "+limited)), `["canary"]`)
+		issueID := text(firstIssue(t, env, &session, web.id), "id")
+		equal(t, environments(get(t, env, &session, "/api/error-issues/"+issueID)), `["production","staging"]`)
+	})
+}
+
 // 201 issues span five pages under every sort, each issue exactly once, and
 // one busy issue older than the rest still leads `sort=events`.
 func TestFeedPagesReachEveryIssue(t *testing.T) {
@@ -726,5 +796,31 @@ func TestRenamingAnAppKeepsItsPlatformAndChecksTheName(t *testing.T) {
 		equal(t, sendJSON(t, env, &other, "POST", "/api/error-apps/"+shop.id+"/rotate-key", "").status, 404)
 		member := env.MemberSession(t, session.WorkspaceID)
 		problem(t, sendJSON(t, env, &member, "POST", "/api/error-apps/"+shop.id+"/rotate-key", ""), 403, "forbidden")
+	})
+}
+
+// Each issue's trends count its own events of the last 24 hours and 14 days.
+func TestIssueTrendsCountTheirOwnEvents(t *testing.T) {
+	each(t, func(t *testing.T, env *apptest.Env) {
+		session := env.EditorSession(t)
+		target := createApp(t, env, &session, "Checkout")
+		other := createApp(t, env, &session, "Other")
+		for name, count := range map[string]int{"one": 1, "three": 3} {
+			for range count {
+				store(t, env, target, sample(map[string]any{"event_id": hexID(), "fingerprint": []any{name}}))
+			}
+		}
+		store(t, env, other, sample(map[string]any{"event_id": hexID(), "fingerprint": []any{"three"}}))
+		feed := get(t, env, &session, "/api/error-issues?app_id="+target.id+"&sort=events").json(t)
+		equal(t, len(at(feed, "issues").([]any)), 2)
+		for index, want := range []float64{3, 1} {
+			for _, trend := range []string{"trend24h", "trend14d"} {
+				sum := 0.0
+				for _, bucket := range at(feed, "issues", index, trend).([]any) {
+					sum += bucket.(float64)
+				}
+				equal(t, sum, want)
+			}
+		}
 	})
 }

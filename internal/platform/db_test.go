@@ -3,10 +3,12 @@ package platform_test
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/coollabsio/owlee/internal/platform"
 )
@@ -157,5 +159,138 @@ func TestSplitsCommentsAndStatements(t *testing.T) {
 	got := platform.Statements("-- header\nCREATE TABLE a (id TEXT);\r\n\n-- next\nCREATE TABLE b (id TEXT);\n")
 	if len(got) != 2 || got[0] != "CREATE TABLE a (id TEXT)" || got[1] != "CREATE TABLE b (id TEXT)" {
 		t.Fatalf("got %q", got)
+	}
+}
+
+// A write that waits behind another for longer than busy_timeout (5 s) still
+// runs, and a writer whose context ends stops waiting without holding the turn.
+func TestSQLiteWritersWaitTheirTurn(t *testing.T) {
+	db := openSQLite(t, filepath.Join(t.TempDir(), "t.sqlite"))
+	ctx := context.Background()
+	if _, err := db.ExecContext(ctx, "CREATE TABLE notes (body TEXT)"); err != nil {
+		t.Fatal(err)
+	}
+	first, err := db.BeginImmediate(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	canceled, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+	defer cancel()
+	if _, err := db.BeginImmediate(canceled); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("waiting writer with an ended context: %v", err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		second, err := db.BeginImmediate(ctx)
+		if err == nil {
+			_, err = second.ExecContext(ctx, "INSERT INTO notes (body) VALUES ('second')")
+		}
+		if err == nil {
+			err = second.Commit()
+		}
+		done <- err
+	}()
+	time.Sleep(5500 * time.Millisecond)
+	if _, err := first.ExecContext(ctx, "INSERT INTO notes (body) VALUES ('first')"); err != nil {
+		t.Fatal(err)
+	}
+	if err := first.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("second writer: %v", err)
+	}
+	var count int
+	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM notes").Scan(&count); err != nil || count != 2 {
+		t.Fatalf("notes = %d, %v", count, err)
+	}
+}
+
+// Writes stay in the WAL until Checkpoint copies them to the database file.
+func TestCheckpointCopiesTheWAL(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "t.sqlite")
+	db := openSQLite(t, path)
+	ctx := context.Background()
+	if _, err := db.ExecContext(ctx, "CREATE TABLE notes (body TEXT)"); err != nil {
+		t.Fatal(err)
+	}
+	size := func() int64 {
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return info.Size()
+	}
+	before := size()
+	for range 200 {
+		if _, err := db.ExecContext(ctx, "INSERT INTO notes (body) VALUES ($1)", strings.Repeat("x", 4000)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if size() != before {
+		t.Fatalf("a commit checkpointed: the file grew from %d to %d bytes", before, size())
+	}
+	if err := db.Checkpoint(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if size() < before+200*4000 {
+		t.Fatalf("after Checkpoint the file has %d bytes, want at least %d", size(), before+200*4000)
+	}
+}
+
+// A connection keeps the statistics it loaded when it opened, so after
+// Optimize the pool must not hand out a connection that opened before it.
+func TestOptimizeReachesOpenConnections(t *testing.T) {
+	db := openSQLite(t, filepath.Join(t.TempDir(), "t.sqlite"))
+	ctx := context.Background()
+	for _, statement := range []string{
+		"CREATE TABLE spans (source_id BIGINT, trace_id BIGINT, start_us BIGINT)",
+		"CREATE INDEX spans_source_start ON spans (source_id, start_us)",
+		"CREATE INDEX spans_trace ON spans (trace_id)",
+		"INSERT INTO spans WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 20000) " +
+			"SELECT 1, i / 10, i FROM n",
+	} {
+		if _, err := db.ExecContext(ctx, statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	plan := func(conn *sql.Conn) string {
+		t.Helper()
+		var id, parent, unused int
+		var detail string
+		err := conn.QueryRowContext(ctx, "EXPLAIN QUERY PLAN SELECT * FROM spans WHERE source_id = 1 AND trace_id = 5 ORDER BY start_us").
+			Scan(&id, &parent, &unused, &detail)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return detail
+	}
+	conns := func() []*sql.Conn {
+		t.Helper()
+		var out []*sql.Conn
+		for range 8 {
+			conn, err := db.Pool().Conn(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			out = append(out, conn)
+		}
+		return out
+	}
+	// Every pooled connection opens and plans without statistics.
+	for _, conn := range conns() {
+		if got := plan(conn); !strings.Contains(got, "spans_source_start") {
+			t.Fatalf("plan without statistics: %s", got)
+		}
+		conn.Close()
+	}
+	if err := db.Optimize(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, conn := range conns() {
+		if got := plan(conn); !strings.Contains(got, "spans_trace") {
+			t.Fatalf("a connection planned with old statistics: %s", got)
+		}
+		conn.Close()
 	}
 }

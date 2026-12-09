@@ -60,6 +60,12 @@ func registerPosthog(r *app.Routes, s *service) {
 		r.Open("GET "+path, s.flagDefinitions)
 		r.Open("GET "+path+"/", s.flagDefinitions)
 	}
+	// Convex checks a stream's token at the host's root, as it drops the
+	// host's path, so /decide answers there too.
+	for _, path := range []string{"/decide", "/decide/"} {
+		r.Ingest("POST /posthog"+path, s.decide)
+		r.Root("POST "+path, s.decide)
+	}
 	for _, path := range []string{"/posthog/s", "/posthog/s/"} {
 		r.Ingest("POST "+path, s.recordings)
 		r.Ingest("OPTIONS "+path, preflight)
@@ -150,6 +156,43 @@ func (s *service) remoteConfig(w http.ResponseWriter, r *http.Request) error {
 		}
 	}
 	app.WriteJSON(w, http.StatusOK, config)
+	return nil
+}
+
+// noFlags is the answer of /decide, which only checks the token.
+var noFlags = obj{
+	"flags":                     obj{},
+	"featureFlags":              obj{},
+	"featureFlagPayloads":       obj{},
+	"errorsWhileComputingFlags": false,
+}
+
+// decide is the legacy flags route, which Convex calls once to check the
+// token of a new PostHog log stream. Unlike /flags, it answers 401 for a
+// missing or unknown token, so a wrong token fails when the stream is made.
+func (s *service) decide(w http.ResponseWriter, r *http.Request) error {
+	client := app.ClientOf(s.a.Config, r)
+	if decision := s.a.Limits.AnalyticsIP.Check("analytics-ip:" + client.LimitKey); !decision.Allowed {
+		return app.Limited(decision.RetryAfterSecs)
+	}
+	raw, refused, err := readIngestBody(w, r, posthogMaxBody)
+	if refused {
+		return err
+	}
+	body, _ := parsePosthogBody(raw)
+	object, _ := body.(map[string]any)
+	token := tokenIn(object)
+	if token == nil {
+		return app.Unauthorized()
+	}
+	site, err := s.findIntakeSite(r.Context(), *token)
+	if err != nil {
+		return err
+	}
+	if site == nil {
+		return app.Unauthorized()
+	}
+	app.WriteJSON(w, http.StatusOK, noFlags)
 	return nil
 }
 
@@ -263,26 +306,37 @@ func (s *service) storeBatch(r *http.Request, client app.Client, body any) error
 	for range len(events) - min(len(events), posthogMaxEvents) {
 		s.a.AnalyticsIntake.Dropped(site.id, app.DropMalformed)
 	}
+	// The error of the first event that failed, by its place in the batch.
 	var firstErr error
+	firstAt := 0
+	fail := func(at int, err error) {
+		if firstErr == nil || at < firstAt {
+			firstErr, firstAt = err, at
+		}
+	}
 	stored := false
-	for _, event := range events[:min(len(events), posthogMaxEvents)] {
+	// The hooks open write transactions of their own, so they and prepare run
+	// before the one transaction that writes the analytics events.
+	var prepared []incoming
+	var places []int
+	for at, event := range events[:min(len(events), posthogMaxEvents)] {
 		if other := eventToken(event); other != nil && *other != *token {
 			continue
 		}
-		at := eventTime(event, sent, now, oldest)
+		eventAt := eventTime(event, sent, now, oldest)
 		if object, _ := event.(map[string]any); object["event"] == "$feature_flag_called" {
-			if err := countFlagCall(ctx, s.a.DB, site.id, object, at); err != nil && firstErr == nil {
-				firstErr = err
-			} else if err == nil {
+			if err := countFlagCall(ctx, s.a.DB, site.id, object, eventAt); err != nil {
+				fail(at, err)
+			} else {
 				stored = true
 			}
 			continue
 		}
 		if object, _ := event.(map[string]any); object["event"] == "$exception" && site.posthogErrorAppID != nil &&
 			s.a.Hooks.PosthogException != nil {
-			saved, err := s.a.Hooks.PosthogException(r, *site.posthogErrorAppID, object, at)
-			if err != nil && firstErr == nil {
-				firstErr = err
+			saved, err := s.a.Hooks.PosthogException(r, *site.posthogErrorAppID, object, eventAt)
+			if err != nil {
+				fail(at, err)
 			}
 			stored = stored || saved
 			continue
@@ -291,12 +345,24 @@ func (s *service) storeBatch(r *http.Request, client app.Client, body any) error
 		if !ok {
 			continue
 		}
-		if err := s.store(ctx, site, headers, client, payload, sdk, at); err != nil {
-			if firstErr == nil {
-				firstErr = err
-			}
-		} else {
+		row, err := s.prepare(ctx, site, headers, client, payload, sdk, eventAt)
+		switch {
+		case err != nil:
+			fail(at, err)
+		case row == nil:
 			stored = true
+		default:
+			prepared = append(prepared, *row)
+			places = append(places, at)
+		}
+	}
+	if len(prepared) > 0 {
+		for index, err := range s.storeEvents(ctx, site, prepared) {
+			if err != nil {
+				fail(places[index], err)
+			} else {
+				stored = true
+			}
 		}
 	}
 	if firstErr != nil && !stored {

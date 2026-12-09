@@ -53,7 +53,7 @@ from Owlee and from PostHog, and server SDKs can poll the definitions and evalua
 
 ## 4. Data
 
-`migrations/20261205130000_insight_flags.sql`:
+`migrations/20261209120000_insight_flags.sql`:
 
 - `insight_flags`: `id`, `site_id` (cascade), `key` (unique per site), `description`, `active`, `rules` (JSON),
   `version` (starts at 1, +1 on each update), `created_at`, `updated_at`.

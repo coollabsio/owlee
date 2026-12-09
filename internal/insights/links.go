@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
-	"strings"
 	"unicode/utf8"
 
 	"github.com/coollabsio/owlee/internal/accounts"
@@ -80,7 +79,7 @@ func (s *service) createDomain(w http.ResponseWriter, r *http.Request) error {
 	if err := member.RequireUnlimited(); err != nil {
 		return err
 	}
-	domain, err := fieldOf("domain")(CleanHost(body.Domain))
+	domain, err := fieldOf("domain")(accounts.CleanHost(body.Domain))
 	if err != nil {
 		return err
 	}
@@ -154,7 +153,7 @@ func (s *service) writeDomain(w http.ResponseWriter, r *http.Request, status int
 }
 
 // domainsJSON is the workspace's domains, or the one with id, each with the
-// sites and link hosts it covers.
+// sites, link hosts, and status page hostnames it covers.
 func (s *service) domainsJSON(ctx context.Context, workspaceID platform.ID, id *string) ([]any, error) {
 	db := s.a.DB
 	workspace := workspaceID.String()
@@ -209,9 +208,23 @@ func (s *service) domainsJSON(ctx context.Context, workspaceID platform.ID, id *
 	if err != nil {
 		return nil, err
 	}
+	type page struct{ id, title, hostname string }
+	var pages []page
+	err = eachRow(ctx, db, func(rows *sql.Rows) error {
+		var p page
+		if err := rows.Scan(&p.id, &p.title, &p.hostname); err != nil {
+			return err
+		}
+		pages = append(pages, p)
+		return nil
+	}, "SELECT s.id, s.title, s.hostname FROM status_pages s JOIN projects p ON p.id = s.project_id "+
+		"WHERE p.workspace_id = $1 AND s.hostname IS NOT NULL ORDER BY s.hostname", workspace)
+	if err != nil {
+		return nil, err
+	}
 	out := []any{}
 	for _, d := range domains {
-		coveredSites, coveredHosts := []any{}, []any{}
+		coveredSites, coveredHosts, coveredPages := []any{}, []any{}, []any{}
 		for _, site := range sites {
 			if accounts.Covers(d.domain, site.domain) {
 				coveredSites = append(coveredSites, obj{"id": site.id, "name": site.name, "domain": site.domain})
@@ -220,6 +233,11 @@ func (s *service) domainsJSON(ctx context.Context, workspaceID platform.ID, id *
 		for _, host := range hosts {
 			if accounts.Covers(d.domain, host.hostname) {
 				coveredHosts = append(coveredHosts, obj{"id": host.id, "hostname": host.hostname})
+			}
+		}
+		for _, page := range pages {
+			if accounts.Covers(d.domain, page.hostname) {
+				coveredPages = append(coveredPages, obj{"id": page.id, "title": page.title, "hostname": page.hostname})
 			}
 		}
 		out = append(out, obj{
@@ -232,6 +250,7 @@ func (s *service) domainsJSON(ctx context.Context, workspaceID platform.ID, id *
 			"domain":       d.domain,
 			"sites":        coveredSites,
 			"link_hosts":   coveredHosts,
+			"status_pages": coveredPages,
 		})
 	}
 	return out, nil
@@ -288,7 +307,7 @@ func (s *service) createLinkHost(w http.ResponseWriter, r *http.Request) error {
 	}
 	ctx := r.Context()
 	id := platform.NewID().String()
-	hostname, err := s.linkHostname(body.Hostname)
+	hostname, err := s.linkHostname(ctx, body.Hostname)
 	if err != nil {
 		return err
 	}
@@ -328,7 +347,7 @@ func (s *service) updateLinkHost(w http.ResponseWriter, r *http.Request) error {
 	if err := requireLinkHost(ctx, s.a.DB, member, id); err != nil {
 		return err
 	}
-	hostname, err := s.linkHostname(body.Hostname)
+	hostname, err := s.linkHostname(ctx, body.Hostname)
 	if err != nil {
 		return err
 	}
@@ -370,26 +389,28 @@ func (s *service) deleteLinkHost(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// linkHostname refuses this server's own host, which serves the app.
-func (s *service) linkHostname(raw string) (string, error) {
-	hostname, err := fieldOf("hostname")(CleanHost(raw))
+// linkHostname refuses a name that is not a DNS name, this server's own
+// host, which serves the app, and the hostname of a status page.
+func (s *service) linkHostname(ctx context.Context, raw string) (string, error) {
+	hostname, err := fieldOf("hostname")(accounts.CleanHost(raw))
 	if err != nil {
 		return "", err
 	}
-	if own, ok := originHost(s.a.Config.PublicOrigin); ok && own == hostname {
+	// A proxy rule and a certificate take only a DNS name.
+	if !accounts.DNSName(hostname) {
+		return "", app.Field("hostname", accounts.DNSNameMessage)
+	}
+	if own, ok := accounts.OriginHost(s.a.Config.PublicOrigin); ok && own == hostname {
 		return "", app.Field("hostname", "This is the Owlee server's own hostname. Links on it use /go/{slug}.")
 	}
-	return hostname, nil
-}
-
-func originHost(origin string) (string, bool) {
-	_, rest, ok := strings.Cut(origin, "://")
-	if !ok {
-		return "", false
+	use, err := accounts.HostInUse(ctx, s.a.DB, hostname)
+	if err != nil {
+		return "", err
 	}
-	host, _, _ := strings.Cut(rest, "/")
-	host, message := CleanHost(host)
-	return host, message == ""
+	if use == accounts.HostStatusPage {
+		return "", conflict()
+	}
+	return hostname, nil
 }
 
 type linkHostRow struct {

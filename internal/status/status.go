@@ -68,6 +68,7 @@ func Register(r *app.Routes, a *app.App) {
 	r.Open("GET /public/{slug}", h.publicPage)
 	r.Open("GET /public/{slug}/incidents", h.publicPageIncidents)
 	a.Hooks.StatusPageMeta = h.statusPageMeta
+	a.Hooks.StatusPageHost = h.statusPageHost
 
 	r.Open("POST /agent/checks", h.agentChecks)
 	r.Open("POST /agent/heartbeat", h.agentHeartbeat)
@@ -105,6 +106,9 @@ func start(ctx context.Context, a *app.App) {
 	state := newScheduler(platform.Now())
 	for {
 		state.guardedTick(ctx, a, platform.Now())
+		if err := a.DB.Checkpoint(ctx); err != nil && ctx.Err() == nil {
+			logError("database checkpoint failed", err)
+		}
 		select {
 		case <-ctx.Done():
 			return
@@ -165,6 +169,9 @@ func guardedRetain(ctx context.Context, a *app.App, at platform.TimestampMillis)
 	}
 	if err := a.DB.ReclaimFreePages(ctx); err != nil {
 		logError("incremental vacuum failed", err)
+	}
+	if err := a.DB.Optimize(ctx); err != nil {
+		logError("database optimize failed", err)
 	}
 	return true
 }

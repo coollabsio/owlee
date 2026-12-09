@@ -49,7 +49,7 @@ const MonitorsPage = lazyPage(() => import("@/pages/monitors"), "MonitorsPage");
 const NotificationsPage = lazyPage(() => import("@/pages/notifications"), "NotificationsPage");
 const PageEditor = lazyPage(() => import("@/pages/pages"), "PageEditor");
 const PagesPage = lazyPage(() => import("@/pages/pages"), "PagesPage");
-const PublicStatusPage = lazyPage(() => import("@/pages/public"), "PublicStatusPage");
+const PublicStatusPage = lazy(async () => ({ default: (await import("@/pages/public")).PublicStatusPage }));
 const SharePage = lazyPage(() => import("@/pages/share"), "SharePage");
 const ProfilePage = lazyPage(() => import("@/pages/profile"), "ProfilePage");
 const SecurityPage = lazyPage(() => import("@/pages/profile"), "SecurityPage");
@@ -117,7 +117,19 @@ function NotFoundPage() {
   );
 }
 
+// The server marks the HTML of a status page's own hostname, which shows that page alone.
+const hostedStatusPage = document.querySelector('meta[name="owlee-status-page"]')?.getAttribute("content");
+
 export function App() {
+  if (hostedStatusPage) {
+    return (
+      <ErrorBoundary>
+        <Suspense fallback={null}>
+          <PublicStatusPage slug={hostedStatusPage} />
+        </Suspense>
+      </ErrorBoundary>
+    );
+  }
   return (
     <ErrorBoundary>
     <Suspense fallback={null}>

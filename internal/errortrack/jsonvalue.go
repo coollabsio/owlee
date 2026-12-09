@@ -3,9 +3,10 @@ package errortrack
 import (
 	"bytes"
 	"encoding/json"
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"github.com/coollabsio/owlee/internal/platform"
-	"io"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -26,47 +27,77 @@ var errNotJSON = errors.New("not valid JSON")
 // Input nested deeper than this is refused.
 const maxJSONDepth = 128
 
-// decodeValue parses one JSON document strictly:
+// decodeValue parses one JSON document strictly, in one pass:
 // valid UTF-8, paired surrogate escapes, nothing after the value, and a
 // bounded depth.
 func decodeValue(data []byte) (any, error) {
-	if _, err := strictjson.Parse(data); err != nil {
+	value, err := strictjson.Decode(data, decodedNumber)
+	if err != nil {
 		return nil, errNotJSON
-	}
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.UseNumber()
-	var value any
-	if err := decoder.Decode(&value); err != nil {
-		return nil, errNotJSON
-	}
-	if _, err := decoder.Token(); err != io.EOF {
-		return nil, errNotJSON
-	}
-	return canonical(value)
-}
-
-func canonical(value any) (any, error) {
-	switch value := value.(type) {
-	case json.Number:
-		return canonicalNumber(string(value))
-	case []any:
-		for i, item := range value {
-			item, err := canonical(item)
-			if err != nil {
-				return nil, err
-			}
-			value[i] = item
-		}
-	case map[string]any:
-		for key, item := range value {
-			item, err := canonical(item)
-			if err != nil {
-				return nil, err
-			}
-			value[key] = item
-		}
 	}
 	return value, nil
+}
+
+func decodedNumber(literal string) (any, error) {
+	return canonicalNumber(literal)
+}
+
+// storedTags is parseTags of a stored event. It decodes only the `tags`
+// member, so the issue page does not build the stack traces and breadcrumbs of
+// its last 1000 events. A payload that is not an object with unique names
+// takes the full decode.
+func storedTags(payload []byte) []eventTag {
+	var only struct {
+		Tags jsontext.Value `json:"tags"`
+	}
+	if err := jsonv2.Unmarshal(payload, &only); err != nil {
+		if object, ok := decodeObject(payload); ok {
+			return parseTags(object)
+		}
+		return nil
+	}
+	if len(only.Tags) == 0 {
+		return []eventTag{}
+	}
+	tags, err := decodeValue(only.Tags)
+	if err != nil {
+		return []eventTag{}
+	}
+	return parseTags(map[string]any{"tags": tags})
+}
+
+// storedUser is the `user` member of a stored event, or nil. Like storedTags,
+// it decodes that member alone, so the event list of an issue does not build
+// each payload, and a payload that is not an object with unique names takes
+// the full decode.
+func storedUser(payload []byte) any {
+	var only struct {
+		User jsontext.Value `json:"user"`
+	}
+	if err := jsonv2.Unmarshal(payload, &only); err != nil {
+		raw, err := decodeValue(payload)
+		if err != nil {
+			return nil
+		}
+		return get(raw, "user")
+	}
+	if len(only.User) == 0 {
+		return nil
+	}
+	user, err := decodeValue(only.User)
+	if err != nil {
+		return nil
+	}
+	return user
+}
+
+func decodeObject(data []byte) (map[string]any, bool) {
+	value, err := decodeValue(data)
+	if err != nil {
+		return nil, false
+	}
+	object, ok := value.(map[string]any)
+	return object, ok
 }
 
 // canonicalNumber prints a number literal in canonical form: an integer that

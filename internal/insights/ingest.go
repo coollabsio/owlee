@@ -207,10 +207,45 @@ func (s *service) admit(ctx context.Context, site *intakeSite, headers http.Head
 	return nil
 }
 
-// store stores one event that admit let in, at the unix time at. The visitor
-// hash takes the month of the receive time, as older salts are deleted. A
-// bot's event is accepted and not stored.
+// store stores one event that admit let in, at the unix time at.
 func (s *service) store(ctx context.Context, site *intakeSite, headers http.Header, client app.Client, payload eventPayload, sdk sdkPlatform, at int64) error {
+	event, err := s.prepare(ctx, site, headers, client, payload, sdk, at)
+	if err != nil || event == nil {
+		return err
+	}
+	return s.storeEvents(ctx, site, []incoming{*event})[0]
+}
+
+// storeEvents stores the events of one request in order, in one write
+// transaction, and returns the error of each. An event that fails does not
+// stop the ones after it.
+func (s *service) storeEvents(ctx context.Context, site *intakeSite, events []incoming) []error {
+	intake := s.a.AnalyticsIntake
+	errs := make([]error, len(events))
+	results, err := recordAll(ctx, s.a.DB, site, events)
+	for index := range events {
+		switch {
+		case err != nil:
+			errs[index] = err
+			intake.Dropped(site.id, app.DropStorageFailed)
+		case errors.Is(results[index].err, errQuotaUsedUp):
+			errs[index] = app.Limited(quota.SecsUntilUTCMidnight())
+			intake.Dropped(site.id, app.DropDailyQuota)
+		case results[index].err != nil:
+			errs[index] = results[index].err
+			intake.Dropped(site.id, app.DropStorageFailed)
+		// A repeated PostHog event is accepted, as it was stored before.
+		case results[index].stored:
+			intake.Stored(site.id)
+		}
+	}
+	return errs
+}
+
+// prepare builds the row of one event that admit let in, at the unix time at.
+// The visitor hash takes the month of the receive time, as older salts are
+// deleted. A bot's event is accepted and not stored: prepare returns nil.
+func (s *service) prepare(ctx context.Context, site *intakeSite, headers http.Header, client app.Client, payload eventPayload, sdk sdkPlatform, at int64) (*incoming, error) {
 	db := s.a.DB
 	siteID := site.id
 	intake := s.a.AnalyticsIntake
@@ -218,23 +253,11 @@ func (s *service) store(ctx context.Context, site *intakeSite, headers http.Head
 	// pages cannot use up the site's bucket. A script can still forge Origin.
 	if decision := s.a.Limits.AnalyticsSite.Check("analytics-site:" + siteID); !decision.Allowed {
 		intake.Dropped(siteID, app.DropSourceRateLimit)
-		return app.Limited(decision.RetryAfterSecs)
+		return nil, app.Limited(decision.RetryAfterSecs)
 	}
 	ua := userAgentOf(headers)
 	if ua == "" || isBot(ua) {
-		return nil
-	}
-	global, err := quota.AnalyticsQuota(ctx, db)
-	if err != nil {
-		return err
-	}
-	reserved, err := quota.Reserve(ctx, db, quota.Analytics, siteID, quota.Effective(global, site.dailyQuota))
-	if err != nil {
-		return err
-	}
-	if !reserved {
-		intake.Dropped(siteID, app.DropDailyQuota)
-		return app.Limited(quota.SecsUntilUTCMidnight())
+		return nil, nil
 	}
 	performance := payload.kind == "performance"
 	event := incoming{siteID: &siteID, eventType: payload.kind}
@@ -266,7 +289,7 @@ func (s *service) store(ctx context.Context, site *intakeSite, headers http.Head
 	now := nowSecs()
 	salt, err := saltOf(s.a).forTime(ctx, db, now)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	where := locate(geoOf(s.a).reader, headers, client.Hops, client.IP, s.a.Config.Ingest.AnalyticsGeo)
 	browser, os, device := ParseUserAgent(ua)
@@ -288,16 +311,7 @@ func (s *service) store(ctx context.Context, site *intakeSite, headers http.Head
 	if sdk.device != nil {
 		event.device = sdk.device
 	}
-	stored, err := record(ctx, db, event)
-	if err != nil {
-		intake.Dropped(siteID, app.DropStorageFailed)
-		return err
-	}
-	// A repeated PostHog event is accepted, as it was stored before.
-	if stored {
-		intake.Stored(siteID)
-	}
-	return nil
+	return &event, nil
 }
 
 func clippedNonEmpty(value *string, transform func(string) string, max int) *string {
@@ -341,11 +355,11 @@ func (s *service) shortLink(w http.ResponseWriter, r *http.Request) error {
 
 // hostRedirect serves a short link on a custom hostname. It reports whether it wrote the response.
 func (s *service) hostRedirect(w http.ResponseWriter, r *http.Request) bool {
-	host, message := CleanHost(hostHeader(r))
+	host, message := accounts.CleanHost(hostHeader(r))
 	if message != "" {
 		return false
 	}
-	if own, ok := originHost(s.a.Config.PublicOrigin); ok && own == host {
+	if own, ok := accounts.OriginHost(s.a.Config.PublicOrigin); ok && own == host {
 		return false
 	}
 	var workspaceID string

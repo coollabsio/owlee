@@ -175,6 +175,7 @@ export function PageEditor() {
   const [description, setDescription] = useState(page?.description ?? "");
   const [slug, setSlug] = useState(page?.slug ?? "");
   const [homepage, setHomepage] = useState(page?.homepage_url ?? "");
+  const [hostname, setHostname] = useState(page?.hostname ?? "");
   const [published, setPublished] = useState(page?.published ?? true);
   const [selected, setSelected] = useState<string[]>(page?.components.map((component) => component.monitor_id) ?? []);
   const [fields, setFields] = useState<Record<string, string>>({});
@@ -186,6 +187,7 @@ export function PageEditor() {
     setDescription(page.description);
     setSlug(page.slug);
     setHomepage(page.homepage_url ?? "");
+    setHostname(page.hostname ?? "");
     setPublished(page.published);
     setSelected(page.components.map((component) => component.monitor_id));
   }, [page]);
@@ -199,6 +201,7 @@ export function PageEditor() {
           description,
           slug,
           homepage_url: homepage,
+          hostname,
           published,
           monitor_ids: selected,
         }),
@@ -242,7 +245,7 @@ export function PageEditor() {
         actions={page?.published ? <Link className="button" to={`/status/${page.slug}`}>View public page</Link> : null}
       />
       <fieldset disabled={!canEdit} className="contents">
-      <LayerCard title="Details" description={page?.published ? `Public URL: /status/${page.slug}` : "What customers see at the top of the page."}>
+      <LayerCard title="Details" description={page?.published ? `Public URL: /status/${page.slug}${page.hostname ? ` and https://${page.hostname}/` : ""}` : "What customers see at the top of the page."}>
         <div className="flex flex-col gap-4">
           <Field label="Title" error={fields.title}><Input value={title} onChange={(event) => setTitle(event.target.value)} required /></Field>
           <Field label="Description" error={fields.description}><Textarea value={description} onChange={(event) => setDescription(event.target.value)} /></Field>
@@ -250,6 +253,14 @@ export function PageEditor() {
             <Field label="Slug" hint="public URL" error={fields.slug}><Input value={slug} onChange={(event) => setSlug(event.target.value)} placeholder="coollabs" required /></Field>
             <Field label="Homepage" error={fields.homepage_url}><Input value={homepage} onChange={(event) => setHomepage(event.target.value)} placeholder="https://coolify.io" /></Field>
           </div>
+          <Field label="Custom hostname" hint="optional" error={fields.hostname}>
+            <Input value={hostname} onChange={(event) => setHostname(event.target.value)} placeholder="status.example.com" />
+          </Field>
+          <p className="-mt-2 text-[0.75rem] text-[var(--ui-fg-faint)]">
+            Serves the page at the root of this hostname once a verified domain covers it. Verify it on the{" "}
+            <Link className="row-link" to={page?.hostname ? `/domains?add=${encodeURIComponent(page.hostname)}` : "/domains"}>Domains page</Link>,
+            and route the hostname to Owlee in your reverse proxy.
+          </p>
           <Field label="Visibility">
             <Select
               value={published ? "published" : "draft"}

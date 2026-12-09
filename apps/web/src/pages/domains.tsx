@@ -41,7 +41,7 @@ function VerifyDomain({ domain, onDone }: { domain: Domain; onDone: () => void }
 }
 
 function Covers({ domain }: { domain: Domain }) {
-  if (domain.sites.length === 0 && domain.link_hosts.length === 0) return <span className="text-[var(--ui-fg-faint)]">Nothing yet</span>;
+  if (domain.sites.length === 0 && domain.link_hosts.length === 0 && domain.status_pages.length === 0) return <span className="text-[var(--ui-fg-faint)]">Nothing yet</span>;
   return (
     <div className="flex flex-col gap-0.5">
       {domain.sites.map((site) => (
@@ -54,6 +54,12 @@ function Covers({ domain }: { domain: Domain }) {
         <span key={host.id}>
           <Link className="row-link" to="/links">{host.hostname}</Link>
           <span className="text-[var(--ui-fg-faint)]"> · link host</span>
+        </span>
+      ))}
+      {domain.status_pages.map((page) => (
+        <span key={page.id}>
+          <Link className="row-link" to={`/pages/${page.id}`}>{page.title}</Link>
+          <span className="text-[var(--ui-fg-faint)]"> · status page · {page.hostname}</span>
         </span>
       ))}
     </div>
@@ -103,7 +109,7 @@ export function DomainsPage() {
   const deleting = rows.find((domain) => domain.id === deleteId);
   const columns: Column<Domain>[] = [
     { key: "domain", header: "Domain", sort: (domain) => domain.domain, cellClassName: "font-medium text-[var(--ui-fg)]", cell: (domain) => domain.domain },
-    { key: "covers", header: "Covers", className: "hidden sm:table-cell", sort: (domain) => domain.sites.length + domain.link_hosts.length, cell: (domain) => <Covers domain={domain} /> },
+    { key: "covers", header: "Covers", className: "hidden sm:table-cell", sort: (domain) => domain.sites.length + domain.link_hosts.length + domain.status_pages.length, cell: (domain) => <Covers domain={domain} /> },
     {
       key: "status",
       header: "Status",
@@ -122,7 +128,7 @@ export function DomainsPage() {
     <div className="flex flex-col gap-6">
       <PageHeader
         title="Domains"
-        description="Prove that you own a domain with one DNS TXT record. A verified domain also covers its subdomains, so sites and link hosts on them are verified too."
+        description="Prove that you own a domain with one DNS TXT record. A verified domain also covers its subdomains, so sites, link hosts, and status page hostnames on them are verified too."
       />
       <LayerCard
         title="Domains"
@@ -153,7 +159,7 @@ export function DomainsPage() {
       <ConfirmDialog
         open={canEdit && deleting !== undefined}
         title={`Delete ${deleting?.domain ?? "domain"}?`}
-        description="Deleting removes the ownership proof. Sites and link hosts under it become unverified."
+        description="Deleting removes the ownership proof. Sites, link hosts, and status page hostnames under it become unverified."
         pending={remove.isPending}
         error={remove.error}
         onConfirm={() => deleting && remove.mutate(deleting.id)}

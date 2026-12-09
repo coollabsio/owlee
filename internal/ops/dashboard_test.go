@@ -145,6 +145,7 @@ func TestDashboardAggregatesMonitorsErrorsAndTraffic(t *testing.T) {
 		errorApp := insertErrorApp(t, env, project)
 		eventAt := platform.Now().Time().Format("2006-01-02T15:04:05.000Z")
 		issue := insertIssue(t, env, errorApp, "RuntimeException: disk full", eventAt, eventAt)
+		countHour(t, env, errorApp)
 		exec(t, env, "UPDATE issues SET short_id = $1 WHERE id = $2", "CHK-"+unique()[24:], issue)
 		var shortID string
 		if err := env.App.DB.QueryRowContext(t.Context(), "SELECT short_id FROM issues WHERE id = $1", issue).Scan(&shortID); err != nil {
@@ -193,6 +194,12 @@ func TestDashboardAggregatesMonitorsErrorsAndTraffic(t *testing.T) {
 	})
 }
 
+// countHour counts one stored event in the current hour, as ingest does.
+func countHour(t *testing.T, env *apptest.Env, appID string) {
+	t.Helper()
+	exec(t, env, "INSERT INTO error_hourly_usage (app_id, hour, count) VALUES ($1, $2, 1)", appID, quota.CurrentHour())
+}
+
 func pageIDByTitle(t *testing.T, env *apptest.Env, projectID platform.ID, title string) string {
 	return scalar(t, env, "SELECT id FROM status_pages WHERE project_id = $1 AND title = $2", projectID, title)
 }
@@ -222,10 +229,13 @@ func TestDashboardIsScopedToWorkspaceAndProject(t *testing.T) {
 		exec(t, env, "INSERT INTO projects (id, workspace_id, name, color, created_at, updated_at) VALUES ($1, $2, 'Mobile', '#4f46e5', $3, $3)",
 			mobile, owner.WorkspaceID, f.now)
 		eventAt := platform.Now().Time().Format("2006-01-02T15:04:05.000Z")
-		insertIssue(t, env, insertErrorApp(t, env, owner.ProjectID), "Web failure", eventAt, eventAt)
+		webApp := insertErrorApp(t, env, owner.ProjectID)
+		insertIssue(t, env, webApp, "Web failure", eventAt, eventAt)
+		countHour(t, env, webApp)
 		iosApp := insertErrorApp(t, env, mobile)
 		exec(t, env, "UPDATE error_apps SET name = 'iOS' WHERE id = $1", iosApp)
 		insertIssue(t, env, iosApp, "iOS failure", eventAt, eventAt)
+		countHour(t, env, iosApp)
 		f.monitor(owner.ProjectID, "Paused API", "http://127.0.0.1:9/health", "pending", false)
 
 		dashboard := func(session apptest.Session, query string) map[string]any {

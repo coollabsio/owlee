@@ -105,10 +105,21 @@ type issuePage struct {
 	nextCursor *string
 }
 
+// The two stats of an issue row, each read from events_issue_stats. They take
+// the since flag and the since bound, twice.
+const issueStats = `CAST(CASE WHEN ? = '' THEN i.event_count
+                     ELSE (SELECT COUNT(*) FROM events ev WHERE ev.issue_id = i.id AND ev.timestamp >= ?)
+                END AS BIGINT) AS period_event_count,
+                CAST((SELECT COUNT(DISTINCT ev.user_key) FROM events ev
+                      WHERE ev.issue_id = i.id AND ev.user_key != '' AND (? = '' OR ev.timestamp >= ?)) AS BIGINT) AS user_count`
+
 // issueSort is one order of the feed. Each breaks ties by id in the same
 // direction, so `(key, id)` is a total order a cursor can resume from.
 type issueSort struct {
-	column string
+	// The sort key: an expression over the issue `i`, or the name of a stat.
+	key string
+	// The key is one of issueStats.
+	stat bool
 	// The direction when the request names none.
 	ascending bool
 	numeric   bool
@@ -118,17 +129,18 @@ type issueSort struct {
 func parseIssueSort(sort string) issueSort {
 	switch sort {
 	case "age", "first_seen":
-		return issueSort{"t.first_seen", true, false, func(i *issueRow) app.Cursor { return app.TextCursor(i.FirstSeen, i.ID) }}
+		return issueSort{"i.first_seen", false, true, false, func(i *issueRow) app.Cursor { return app.TextCursor(i.FirstSeen, i.ID) }}
 	case "events":
-		return issueSort{"t.period_event_count", false, true, func(i *issueRow) app.Cursor { return app.IntCursor(i.PeriodEventCount, i.ID) }}
+		return issueSort{"period_event_count", true, false, true, func(i *issueRow) app.Cursor { return app.IntCursor(i.PeriodEventCount, i.ID) }}
 	case "users":
-		return issueSort{"t.user_count", false, true, func(i *issueRow) app.Cursor { return app.IntCursor(i.UserCount, i.ID) }}
+		return issueSort{"user_count", true, false, true, func(i *issueRow) app.Cursor { return app.IntCursor(i.UserCount, i.ID) }}
 	case "title":
-		return issueSort{"t.title", true, false, func(i *issueRow) app.Cursor { return app.TextCursor(i.Title, i.ID) }}
+		return issueSort{"i.title", false, true, false, func(i *issueRow) app.Cursor { return app.TextCursor(i.Title, i.ID) }}
 	case "priority":
-		return issueSort{"t.priority_rank", false, true, func(i *issueRow) app.Cursor { return app.IntCursor(priorityRank(i.Level), i.ID) }}
+		return issueSort{"CAST(CASE i.level WHEN 'fatal' THEN 2 WHEN 'error' THEN 1 ELSE 0 END AS BIGINT)", false, false, true,
+			func(i *issueRow) app.Cursor { return app.IntCursor(priorityRank(i.Level), i.ID) }}
 	}
-	return issueSort{"t.last_seen", false, false, func(i *issueRow) app.Cursor { return app.TextCursor(i.LastSeen, i.ID) }}
+	return issueSort{"i.last_seen", false, false, false, func(i *issueRow) app.Cursor { return app.TextCursor(i.LastSeen, i.ID) }}
 }
 
 func listIssues(ctx context.Context, db platform.Querier, query *issueQuery, paging app.Paging) (*issuePage, error) {
@@ -165,43 +177,47 @@ func listIssues(ctx context.Context, db platform.Querier, query *issueQuery, pag
 	if ascending {
 		direction, past = "ASC", ">"
 	}
-	column := order.column
+	// The inner query picks the page. The stats read every event of an issue
+	// in the range, so only a sort by a stat computes them for every issue:
+	// any other sort computes them for the issues of the page.
+	picked, column, stats := order.key+" AS sort_key", "sort_key", issueStats
+	if order.stat {
+		picked, column, stats = issueStats, order.key, "page.period_event_count, page.user_count"
+	}
 	keyset := "1 = 1"
 	if after != nil {
-		keyset = "(" + column + " " + past + " ? OR (" + column + " = ? AND t.id " + past + " ?))"
+		keyset = "(t." + column + " " + past + " ? OR (t." + column + " = ? AND t.id " + past + " ?))"
 	}
-	// The stats are columns so the sort and the cursor see them.
 	args := []any{sinceFlag, since, sinceFlag, since, query.status, query.status}
 	args = append(args, filters...)
 	args = append(args, after...)
 	args = append(args, paging.Fetch())
 	rows, err := db.QueryContext(ctx, statement(
-		`SELECT * FROM (SELECT `+issueColumns+`,
-                CAST(CASE WHEN ? = '' THEN i.event_count
-                     ELSE (SELECT COUNT(*) FROM events ev WHERE ev.issue_id = i.id AND ev.timestamp >= ?)
-                END AS BIGINT) AS period_event_count,
-                CAST((SELECT COUNT(DISTINCT ev.user_key) FROM events ev
-                      WHERE ev.issue_id = i.id AND ev.user_key != '' AND (? = '' OR ev.timestamp >= ?)) AS BIGINT) AS user_count,
-                CAST(CASE i.level WHEN 'fatal' THEN 2 WHEN 'error' THEN 1 ELSE 0 END AS BIGINT) AS priority_rank
-         FROM `+issueSource+`
-         WHERE (? = '' OR i.status = ?)
-           AND `+allIssueFilters()+`) t
-         WHERE `+keyset+`
-         ORDER BY `+column+` `+direction+`, t.id `+direction+`
-         LIMIT ?`), args...)
+		`SELECT `+issueColumns+`,
+                `+stats+`
+         FROM (SELECT t.* FROM (SELECT i.id, `+picked+`
+                                FROM `+issueSource+`
+                                WHERE (? = '' OR i.status = ?)
+                                  AND `+allIssueFilters()+`) t
+               WHERE `+keyset+`
+               ORDER BY t.`+column+` `+direction+`, t.id `+direction+`
+               LIMIT ?) page
+         JOIN issues i ON i.id = page.id
+         JOIN error_apps a ON a.id = i.app_id
+         ORDER BY page.`+column+` `+direction+`, page.id `+direction), args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	issues := []issueRow{}
 	for rows.Next() {
-		var periodEventCount, userCount, priorityRank int64
-		issue, err := scanIssue(rows, &periodEventCount, &userCount, &priorityRank)
+		var periodEvents, users int64
+		issue, err := scanIssue(rows, &periodEvents, &users)
 		if err != nil {
 			return nil, err
 		}
-		issue.PeriodEventCount = periodEventCount
-		issue.UserCount = userCount
+		issue.PeriodEventCount = periodEvents
+		issue.UserCount = users
 		issues = append(issues, *issue)
 	}
 	if err := rows.Err(); err != nil {
@@ -242,19 +258,30 @@ func listIssues(ctx context.Context, db platform.Querier, query *issueQuery, pag
 }
 
 // listEnvironments is the environments of the workspace's events, narrowed
-// like the issue feed.
+// like the issue feed. It steps from one environment of an app to the next
+// through events_app_environment, so it reads one index entry for each
+// environment and not one for each event.
 func listEnvironments(ctx context.Context, db platform.Querier, workspaceID platform.ID, visible visibleApps, projectID, appID string) ([]string, error) {
 	args := append([]any{workspaceID.String(), projectID, projectID, appID, appID}, visible.binds()...)
 	rows, err := db.QueryContext(ctx, statement(
-		`SELECT DISTINCT e.environment FROM events e
-         JOIN error_apps a ON a.id = e.app_id
-         JOIN projects pr ON pr.id = a.project_id
-         WHERE e.environment IS NOT NULL AND e.environment != ''
-           AND pr.workspace_id = ?
-           AND (? = '' OR a.project_id = ?)
-           AND (? = '' OR e.app_id = ?)
-           AND `+visibleFilter("e.app_id")+`
-         ORDER BY e.environment`), args...)
+		`WITH RECURSIVE seen (app_id, environment) AS (
+             SELECT a.id, (SELECT e.environment FROM events e
+                           WHERE e.app_id = a.id AND e.environment > ''
+                           ORDER BY e.environment LIMIT 1)
+             FROM error_apps a
+             JOIN projects pr ON pr.id = a.project_id
+             WHERE pr.workspace_id = ?
+               AND (? = '' OR a.project_id = ?)
+               AND (? = '' OR a.id = ?)
+               AND `+visibleFilter("a.id")+`
+             UNION ALL
+             SELECT s.app_id, (SELECT e.environment FROM events e
+                               WHERE e.app_id = s.app_id AND e.environment > s.environment
+                               ORDER BY e.environment LIMIT 1)
+             FROM seen s
+             WHERE s.environment IS NOT NULL
+         )
+         SELECT DISTINCT environment FROM seen WHERE environment IS NOT NULL ORDER BY environment`), args...)
 	if err != nil {
 		return nil, err
 	}
@@ -477,15 +504,11 @@ func loadIssueAnalytics(ctx context.Context, db platform.Querier, issueID, timeR
 				analytics.histogram[index]++
 			}
 		}
-		if raw, err := decodeValue([]byte(payload)); err == nil {
-			if object, ok := raw.(map[string]any); ok {
-				for _, tag := range parseTags(object) {
-					if tags[tag.Key] == nil {
-						tags[tag.Key] = map[string]int64{}
-					}
-					tags[tag.Key][tag.Value]++
-				}
+		for _, tag := range storedTags([]byte(payload)) {
+			if tags[tag.Key] == nil {
+				tags[tag.Key] = map[string]int64{}
 			}
+			tags[tag.Key][tag.Value]++
 		}
 		if analytics.latestPayload == nil {
 			analytics.latestPayload = &payload
@@ -580,15 +603,14 @@ func issueEvents(ctx context.Context, db platform.Querier, issueID string, filte
 	for rows.Next() {
 		var event eventSummary
 		var environment, release sql.NullString
-		var payload string
+		// The payload is read in place: storedUser keeps none of its bytes.
+		var payload sql.RawBytes
 		if err := rows.Scan(&event.ID, &event.Timestamp, &event.Level, &event.Title, &environment, &release, &payload); err != nil {
 			return app.Paged[eventSummary]{}, err
 		}
 		event.Environment = nullable(environment)
 		event.Release = nullable(release)
-		if raw, err := decodeValue([]byte(payload)); err == nil {
-			event.User = userLabel(get(raw, "user"))
-		}
+		event.User = userLabel(storedUser(payload))
 		events = append(events, event)
 	}
 	if err := rows.Err(); err != nil {
@@ -695,16 +717,19 @@ func attachTrends(ctx context.Context, db platform.Querier, issues []issueRow) e
 		return nil
 	}
 	now := time.Now()
-	rows, err := db.QueryContext(ctx, statement("SELECT issue_id, timestamp FROM events WHERE timestamp >= ?"),
-		now.Add(-14*24*time.Hour).UTC().Format(rfc3339Millis))
+	index := make(map[string]int, len(issues))
+	args := []any{now.Add(-14 * 24 * time.Hour).UTC().Format(rfc3339Millis)}
+	for position := range issues {
+		index[issues[position].ID] = position
+		args = append(args, issues[position].ID)
+	}
+	// Only the events of the page's issues, through events_issue_stats.
+	rows, err := db.QueryContext(ctx, statement("SELECT issue_id, timestamp FROM events WHERE timestamp >= ? AND issue_id IN ("+
+		strings.TrimSuffix(strings.Repeat("?, ", len(issues)), ", ")+")"), args...)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
-	index := make(map[string]int, len(issues))
-	for position := range issues {
-		index[issues[position].ID] = position
-	}
 	for rows.Next() {
 		var issueID, timestamp string
 		if err := rows.Scan(&issueID, &timestamp); err != nil {

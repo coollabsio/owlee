@@ -266,19 +266,3 @@ func sha32(text string) string {
 	sum := sha256.Sum256([]byte(text))
 	return hex.EncodeToString(sum[:16])
 }
-
-func TestCleanHostLowercasesFullUnicode(t *testing.T) {
-	const message = "Enter a hostname without a scheme or path."
-	for value, want := range map[string][2]string{
-		" Shop.Example.COM.:8080 ": {"shop.example.com.", ""},
-		"Shop.Example.COM..":       {"shop.example.com", ""},
-		"İSTANBUL.example":         {"i̇stanbul.example", ""},
-		"https://example.com/":     {"", message},
-		":443":                     {"", message},
-	} {
-		host, problem := CleanHost(value)
-		if host != want[0] || problem != want[1] {
-			t.Errorf("CleanHost(%q) = %q, %q, want %q, %q", value, host, problem, want[0], want[1])
-		}
-	}
-}

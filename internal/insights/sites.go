@@ -178,7 +178,7 @@ func validSite(body siteBody) (name, domain, color string, err error) {
 	if name, err = fieldOf("name")(cleanName(body.Name)); err != nil {
 		return
 	}
-	if domain, err = fieldOf("domain")(CleanHost(body.Domain)); err != nil {
+	if domain, err = fieldOf("domain")(accounts.CleanHost(body.Domain)); err != nil {
 		return
 	}
 	color = defaultColor

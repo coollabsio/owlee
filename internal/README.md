@@ -26,6 +26,7 @@ A call that goes up this list is a field of `app.Hooks`. The owner sets it in `R
 |---|---|---|
 | `Hooks.PruneExpired` | `ops` (retention) | the `status` scheduler, hourly |
 | `Hooks.HostRedirect` | `insights` (custom-domain short links) | `server`, before the web app is served |
+| `Hooks.StatusPageMeta`, `Hooks.StatusPageHost` | `status` (public status pages) | `server`, for the HTML of a status page and of its custom hostname |
 | `Hooks.PosthogException` | `errortrack` (the error intake) | `insights`, for a `$exception` event of a site that names an error app |
 | `Hooks.PosthogRecording` | `errortrack` (the replay intake) | `insights`, for the `$snapshot` events of a site that names an error app |
 
@@ -47,7 +48,7 @@ A call that goes up this list is a field of `app.Hooks`. The owner sets it in `R
 
 | Package | Holds |
 |---|---|
-| `accounts` | setup, auth, sessions, users, invitations, workspaces, API tokens, instance settings, domain verification, update check, SMTP transport |
+| `accounts` | setup, auth, sessions, users, invitations, workspaces, API tokens, instance settings, domain verification and hostnames, update check, SMTP transport |
 | `status` | monitors, checks, the scheduler, agents, status pages, incidents, maintenances, notification channels and deliveries, public status reads |
 | `insights` | web analytics, PostHog intake, short links, bot and browser detection |
 | `errortrack` | Sentry-compatible error and replay intake, issues, source maps |
@@ -64,10 +65,11 @@ output.
 Notes on the split:
 
 - `status` sends channel mail through the SMTP transport that `accounts` exports.
+- `status` imports `accounts` for domain verification of status page hostnames. `accounts` also holds `CleanHost`, `DNSName` and `HostInUse`, which status pages and short-link hosts share, so a hostname serves one of them only. Its proxy endpoints list the custom hostnames of both: `GET /api/tls-allowed` (Caddy on-demand TLS) and `GET /api/traefik` (Traefik HTTP provider).
 - `insights` imports `accounts` for domain verification.
-- `errortrack` imports `insights` for host and bot checks (`HostOf`, `IsBot`, `IsLocalHost`, `RequestHost`, `HostAllowed`, `CleanHost`), `ParseUserAgent`, and `HeaderText`. It imports `status` to deliver notifications and `telemetry` to check whether a trace has spans.
+- `errortrack` imports `insights` for host and bot checks (`HostOf`, `IsBot`, `IsLocalHost`, `RequestHost`, `HostAllowed`), `ParseUserAgent`, and `HeaderText`. It imports `status` to deliver notifications and `telemetry` to check whether a trace has spans.
 - `ops` imports `status` for `PageBanner` and `WithoutSecrets` (the dashboard), and calls `App.AuthenticateToken` for MCP.
-- `internal/scrub` is called by `errortrack`, `telemetry`, and `insights`. Its three signatures are fixed.
+- `internal/scrub` is called by `errortrack`, `telemetry`, and `insights`. Its four functions (`RawEvent`, `IsSensitive`, `Query`, `Text`) keep their signatures.
 - `ops` embeds the OpenAPI document through `openapi` (`openapi.V1`).
 
 ## Fixed entry points
