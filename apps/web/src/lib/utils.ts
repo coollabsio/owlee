@@ -141,3 +141,8 @@ export function stateTone(state: string) {
   }
   return "bg-muted text-muted-foreground";
 }
+
+/** Unix seconds as an ISO time, for timeAgo and fullTime. */
+export function epochIso(seconds: number) {
+  return new Date(seconds * 1000).toISOString();
+}

@@ -2,9 +2,9 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Owlee API",
-    "version": "1.5.0",
+    "version": "1.6.0",
     "license": { "name": "Apache-2.0", "identifier": "Apache-2.0" },
-    "description": "The Owlee API for error tracking, uptime monitors and status pages, web analytics and short links, OpenTelemetry data, and the workspace itself. Scripts, code generators, and AI tools call it with a personal API token.\n\n## Authentication\n\nSend an API token in the `Authorization` header: `Authorization: Bearer owl_...`. Create a token in **Settings > API & MCP**. Owlee shows a token once. A token belongs to one user in one workspace, and its workspace comes from the token. If the request has an `X-Owlee-Workspace` header that names another workspace, the result is 404. A token can never do more than its owner's current role allows. A missing, unknown, expired, or paused token gets 401.\n\n## Scopes\n\nA token has scopes of the form `<product>:<access>`. This version has `errors:read`, `errors:write`, `errors:delete`, `replays:read`, `projects:read`, `projects:write`, `projects:delete`, `status:read`, `status:write`, `status:delete`, `agents:read`, `agents:write`, `agents:delete`, `notifications:read`, `notifications:write`, `notifications:delete`, `insights:read`, `insights:write`, `insights:delete`, `domains:read`, `domains:write`, `domains:delete`, `telemetry:read`, `sources:read`, `sources:write`, `sources:delete`, `workspace:read`, `workspace:write`, `workspace:delete`, `members:read`, `members:write`, `members:delete`, `audit:read`, `privacy:read`, `privacy:delete`, `admin:read`, `admin:write`, and `admin:delete`. `replays:read` reaches replay recordings, and `errors:read` reaches the replay list and metadata. The scope `sourcemaps:write` is for source map and ProGuard mapping uploads with sentry-cli and the Sentry bundler and Gradle plugins, and reaches no route in this document. The request method gives the scope a route needs: `GET` and `HEAD` need `read`, `DELETE` needs `delete`, and the other methods need `write`. Each operation names its scope in `x-required-scope`. A token without that scope gets 403 with the code `missing_scope`. A member of the workspace (not an owner or admin) gets 403 `forbidden` on routes that change data. Only an installation admin can create a token with `admin` scopes, and only the workspace owner one with `workspace:delete`.\n\n## Resource limits\n\nA token can be limited to some projects and error apps. A resource outside the limit is hidden: a list leaves it out, and a lookup by id returns 404, the same as a resource in another workspace. A limited token that creates an app outside its listed projects gets 403 `resource_not_allowed`. Routes about the whole workspace (members, invitations, the audit log, privacy requests, notification channels, domains, inviting members and changing their roles, creating a project, renaming and deleting the workspace, and the `admin` routes) need a token without a resource limit, and a limited token gets 403 `resource_not_allowed`.\n\n## Errors\n\nAn error response is a JSON problem document (RFC 9457 shape) with the fields `type` (a URI), `title`, `status` (the HTTP status), `code` (a stable machine-readable code such as `not_found`, `missing_scope`, `resource_not_allowed`, `validation_failed`, or `bad_request`), `detail` (a sentence for a person), and, on 422 only, `fields` (an object that maps each invalid field to a message). Branch on `code`, not on `title` or `detail`.\n\n## Paging\n\nList routes that page return `nextCursor`. Send it back as the `cursor` query parameter to get the next page. `nextCursor` is `null` on the last page. A cursor is opaque.\n\n## Versioning\n\nThis document is v1 of the API, at `/api/v1/openapi.json`. `/api/openapi.json` always serves the newest version. A new field or route raises the minor version of `info.version`. A removed or changed field or route makes a new major version with a new URL, and v1 stays while its routes exist.\n\n## MCP\n\nThe same token works with the remote MCP server at `/api/mcp` (Streamable HTTP, JSON responses). Its tools have the same names as the `operationId` of the matching operations here, such as `list_issues` and `update_issue_status`."
+    "description": "The Owlee API for error tracking, uptime monitors and status pages, web analytics and short links, OpenTelemetry data, and the workspace itself. Scripts, code generators, and AI tools call it with a personal API token.\n\n## Authentication\n\nSend an API token in the `Authorization` header: `Authorization: Bearer owl_...`. Create a token in **Settings > API & MCP**. Owlee shows a token once. A token belongs to one user in one workspace, and its workspace comes from the token. If the request has an `X-Owlee-Workspace` header that names another workspace, the result is 404. A token can never do more than its owner's current role allows. A missing, unknown, expired, or paused token gets 401.\n\n## Scopes\n\nA token has scopes of the form `<product>:<access>`. This version has `errors:read`, `errors:write`, `errors:delete`, `replays:read`, `projects:read`, `projects:write`, `projects:delete`, `status:read`, `status:write`, `status:delete`, `agents:read`, `agents:write`, `agents:delete`, `notifications:read`, `notifications:write`, `notifications:delete`, `insights:read`, `insights:write`, `insights:delete`, `flags:read`, `flags:write`, `flags:delete`, `domains:read`, `domains:write`, `domains:delete`, `telemetry:read`, `sources:read`, `sources:write`, `sources:delete`, `workspace:read`, `workspace:write`, `workspace:delete`, `members:read`, `members:write`, `members:delete`, `audit:read`, `privacy:read`, `privacy:delete`, `admin:read`, `admin:write`, and `admin:delete`. `replays:read` reaches replay recordings, and `errors:read` reaches the replay list and metadata. The scope `sourcemaps:write` is for source map and ProGuard mapping uploads with sentry-cli and the Sentry bundler and Gradle plugins, and reaches no route in this document. The request method gives the scope a route needs: `GET` and `HEAD` need `read`, `DELETE` needs `delete`, and the other methods need `write`. Each operation names its scope in `x-required-scope`. A token without that scope gets 403 with the code `missing_scope`. A member of the workspace (not an owner or admin) gets 403 `forbidden` on routes that change data. Only an installation admin can create a token with `admin` scopes, and only the workspace owner one with `workspace:delete`.\n\n## Resource limits\n\nA token can be limited to some projects and error apps. A resource outside the limit is hidden: a list leaves it out, and a lookup by id returns 404, the same as a resource in another workspace. A limited token that creates an app outside its listed projects gets 403 `resource_not_allowed`. Routes about the whole workspace (members, invitations, the audit log, privacy requests, notification channels, domains, inviting members and changing their roles, creating a project, renaming and deleting the workspace, and the `admin` routes) need a token without a resource limit, and a limited token gets 403 `resource_not_allowed`.\n\n## Errors\n\nAn error response is a JSON problem document (RFC 9457 shape) with the fields `type` (a URI), `title`, `status` (the HTTP status), `code` (a stable machine-readable code such as `not_found`, `missing_scope`, `resource_not_allowed`, `validation_failed`, or `bad_request`), `detail` (a sentence for a person), and, on 422 only, `fields` (an object that maps each invalid field to a message). Branch on `code`, not on `title` or `detail`.\n\n## Paging\n\nList routes that page return `nextCursor`. Send it back as the `cursor` query parameter to get the next page. `nextCursor` is `null` on the last page. A cursor is opaque.\n\n## Versioning\n\nThis document is v1 of the API, at `/api/v1/openapi.json`. `/api/openapi.json` always serves the newest version. A new field or route raises the minor version of `info.version`. A removed or changed field or route makes a new major version with a new URL, and v1 stays while its routes exist.\n\n## MCP\n\nThe same token works with the remote MCP server at `/api/mcp` (Streamable HTTP, JSON responses). Its tools have the same names as the `operationId` of the matching operations here, such as `list_issues` and `update_issue_status`."
   },
   "servers": [{ "url": "/api" }],
   "security": [{ "bearerAuth": [] }],
@@ -18,6 +18,7 @@
     { "name": "Agents", "description": "Agents run monitor checks inside private networks. Create and rotate return the agent's token." },
     { "name": "Notifications", "description": "Channels that send monitor, incident, and error alerts." },
     { "name": "Sites", "description": "Web analytics sites and their stats. The tracker script or a PostHog SDK sends the events." },
+    { "name": "Feature flags", "description": "Feature flags of a site, for PostHog SDKs. `/api/posthog/flags` evaluates them, and `/api/posthog/flags/definitions` serves them to server SDKs that evaluate locally." },
     { "name": "Short links", "description": "Short links, the hostnames that serve them, and their click stats." },
     { "name": "Domains", "description": "Verified domains of the workspace. A site or a short-link host on a verified domain accepts events and serves links." },
     { "name": "Telemetry", "description": "OpenTelemetry logs, services, and traces. Read only." },
@@ -1911,6 +1912,85 @@
           "403": { "$ref": "#/components/responses/Forbidden" },
           "404": { "$ref": "#/components/responses/NotFound" },
           "422": { "$ref": "#/components/responses/ValidationFailed" }
+        }
+      }
+    },
+    "/sites/{id}/flags": {
+      "parameters": [{ "$ref": "#/components/parameters/SiteId" }],
+      "get": {
+        "operationId": "list_site_flags",
+        "summary": "List a site's feature flags",
+        "tags": ["Feature flags"],
+        "x-required-scope": "flags:read",
+        "description": "The site's flags by key, with the `$feature_flag_called` counts of each value within analytics retention.",
+        "responses": {
+          "200": {
+            "description": "The flags.",
+            "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/Flag" } } } }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      },
+      "post": {
+        "operationId": "create_site_flag",
+        "summary": "Create a feature flag",
+        "tags": ["Feature flags"],
+        "x-required-scope": "flags:write",
+        "description": "Adds a flag to the site. PostHog SDKs that send the site's public id get it from `/api/posthog/flags` while it is active.",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/FlagInput" } } }
+        },
+        "responses": {
+          "201": {
+            "description": "The new flag.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Flag" } } }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "$ref": "#/components/responses/Conflict" },
+          "422": { "$ref": "#/components/responses/ValidationFailed" }
+        }
+      }
+    },
+    "/sites/{id}/flags/{flag_id}": {
+      "parameters": [{ "$ref": "#/components/parameters/SiteId" }, { "$ref": "#/components/parameters/FlagId" }],
+      "put": {
+        "operationId": "update_site_flag",
+        "summary": "Update a feature flag",
+        "tags": ["Feature flags"],
+        "x-required-scope": "flags:write",
+        "description": "Replaces the flag's key, description, state and rules, and adds one to its version.",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/FlagInput" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "The flag.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Flag" } } }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "$ref": "#/components/responses/Conflict" },
+          "422": { "$ref": "#/components/responses/ValidationFailed" }
+        }
+      },
+      "delete": {
+        "operationId": "delete_site_flag",
+        "summary": "Delete a feature flag",
+        "tags": ["Feature flags"],
+        "x-required-scope": "flags:delete",
+        "description": "Deletes the flag and its call counts. SDKs then get no value for its key.",
+        "responses": {
+          "204": { "description": "Deleted." },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" }
         }
       }
     },
@@ -3885,6 +3965,13 @@
         "description": "The site id.",
         "schema": { "type": "string" }
       },
+      "FlagId": {
+        "name": "flag_id",
+        "in": "path",
+        "required": true,
+        "description": "The flag id.",
+        "schema": { "type": "string", "format": "uuid" }
+      },
       "LinkId": {
         "name": "id",
         "in": "path",
@@ -5260,6 +5347,103 @@
           "posthog_error_app_id": {
             "type": ["string", "null"],
             "description": "An error app id, or `null` to drop the events."
+          }
+        }
+      },
+      "FlagInput": {
+        "type": "object",
+        "required": ["key", "active", "conditions"],
+        "properties": {
+          "key": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,200}$", "description": "The key SDKs ask for, unique in the site." },
+          "description": { "type": "string", "maxLength": 1000, "description": "Empty when left out." },
+          "active": { "type": "boolean", "description": "An inactive flag is left out of `/api/posthog/flags` answers." },
+          "conditions": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 20,
+            "items": { "$ref": "#/components/schemas/FlagCondition" },
+            "description": "The release conditions. Conditions with a `variant` are tried first, then the others in order. The first that matches decides the value. No match is `false`."
+          },
+          "variants": {
+            "type": "array",
+            "maxItems": 20,
+            "items": { "$ref": "#/components/schemas/FlagVariant" },
+            "description": "None for a boolean flag, or 2 to 20 with unique keys and percentages that sum to 100."
+          },
+          "payloads": {
+            "type": "object",
+            "additionalProperties": {},
+            "description": "A JSON value per flag value, at most 10 KiB each: keyed by `true` for a boolean flag, else by variant key. SDKs read it with `getFeatureFlagPayload`."
+          }
+        }
+      },
+      "FlagCondition": {
+        "type": "object",
+        "properties": {
+          "properties": {
+            "type": "array",
+            "maxItems": 20,
+            "items": { "$ref": "#/components/schemas/FlagProperty" },
+            "description": "Every property must match. Empty matches everyone."
+          },
+          "rollout_percentage": {
+            "type": ["number", "null"],
+            "minimum": 0,
+            "maximum": 100,
+            "description": "The share of matching distinct ids that get the flag, by PostHog's hash of the flag key and the distinct id. Null is 100."
+          },
+          "variant": { "type": ["string", "null"], "description": "A variant that every match gets. Null picks a variant by the hash." }
+        }
+      },
+      "FlagProperty": {
+        "type": "object",
+        "required": ["key", "operator"],
+        "properties": {
+          "key": { "type": "string", "description": "A key of the `person_properties` the SDK sends." },
+          "operator": {
+            "type": "string",
+            "enum": ["exact", "is_not", "icontains", "not_icontains", "regex", "not_regex", "gt", "gte", "lt", "lte", "is_set", "is_not_set"],
+            "description": "`exact` and `is_not` compare without case, with one value or a list. `icontains` and `not_icontains` compare without case. `regex` and `not_regex` take an RE2 expression. `gt`, `gte`, `lt` and `lte` compare numbers. A property the request does not have matches only `is_not_set`."
+          },
+          "value": {
+            "type": ["string", "number", "boolean", "array"],
+            "items": { "type": ["string", "number", "boolean"] },
+            "description": "Left out for `is_set` and `is_not_set`. A list only for `exact` and `is_not`."
+          }
+        }
+      },
+      "FlagVariant": {
+        "type": "object",
+        "required": ["key", "rollout_percentage"],
+        "properties": {
+          "key": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,200}$" },
+          "rollout_percentage": { "type": "number", "minimum": 0, "maximum": 100 }
+        }
+      },
+      "Flag": {
+        "type": "object",
+        "required": ["id", "site_id", "key", "description", "active", "conditions", "variants", "payloads", "version", "created_at", "updated_at", "last_called_at", "calls"],
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "site_id": { "type": "string" },
+          "key": { "type": "string" },
+          "description": { "type": "string" },
+          "active": { "type": "boolean" },
+          "conditions": { "type": "array", "items": { "$ref": "#/components/schemas/FlagCondition" } },
+          "variants": { "type": "array", "items": { "$ref": "#/components/schemas/FlagVariant" } },
+          "payloads": { "type": "object", "additionalProperties": {} },
+          "version": { "type": "integer", "description": "1 when created, and one more on each update." },
+          "created_at": { "type": "integer", "description": "Unix seconds." },
+          "updated_at": { "type": "integer", "description": "Unix seconds." },
+          "last_called_at": { "type": ["integer", "null"], "description": "Unix seconds of the last `$feature_flag_called` event within analytics retention." },
+          "calls": {
+            "type": "array",
+            "description": "The `$feature_flag_called` events within analytics retention per value (`true`, `false` or a variant), most first.",
+            "items": {
+              "type": "object",
+              "required": ["value", "count"],
+              "properties": { "value": { "type": "string" }, "count": { "type": "integer" } }
+            }
           }
         }
       },

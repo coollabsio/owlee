@@ -52,9 +52,13 @@ func registerPosthog(r *app.Routes, s *service) {
 		}
 	}
 	for _, path := range []string{"/posthog/flags", "/posthog/flags/"} {
-		r.Ingest("POST "+path, flags)
-		r.Ingest("GET "+path, flags)
+		r.Ingest("POST "+path, s.flags)
+		r.Ingest("GET "+path, s.flags)
 		r.Ingest("OPTIONS "+path, preflight)
+	}
+	for _, path := range []string{"/posthog/flags/definitions", "/posthog/api/feature_flag/local_evaluation"} {
+		r.Open("GET "+path, s.flagDefinitions)
+		r.Open("GET "+path+"/", s.flagDefinitions)
 	}
 	// Convex checks a stream's token at the host's root, as it drops the
 	// host's path, so /decide answers there too.
@@ -113,7 +117,7 @@ func logsPreflight(w http.ResponseWriter, _ *http.Request) error {
 
 // remoteConfig is the config that PostHog's SDKs fetch at start-up. Without it
 // posthog-js stops gzipping its batches. It describes what the intake keeps:
-// no feature flags, autocapture, surveys or heatmaps, uncaught errors only
+// feature flags when the site has an active one, no autocapture, surveys or heatmaps, uncaught errors only
 // when the site names an error app, and recordings only when that app stores
 // replays. posthog-js keeps its masking defaults, as the answer names none.
 // `autocapture_opt_out` must never be false, as false turns autocapture on.
@@ -126,10 +130,14 @@ func (s *service) remoteConfig(w http.ResponseWriter, r *http.Request) error {
 	if site == nil {
 		return app.NotFound()
 	}
+	hasFlags, err := hasActiveFlag(r.Context(), s.a.DB, site.id)
+	if err != nil {
+		return err
+	}
 	w.Header().Set("Cache-Control", "public, max-age=300")
 	config := obj{
 		"supportedCompression":  []string{"gzip", "gzip-js"},
-		"hasFeatureFlags":       false,
+		"hasFeatureFlags":       hasFlags,
 		"autocapture_opt_out":   true,
 		"capturePerformance":    false,
 		"sessionRecording":      false,
@@ -151,14 +159,7 @@ func (s *service) remoteConfig(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// flags answers an empty set: Owlee has no feature flags, and an SDK that asks
-// at start-up then logs no error.
-func flags(w http.ResponseWriter, _ *http.Request) error {
-	withCORS(w)
-	app.WriteJSON(w, http.StatusOK, noFlags)
-	return nil
-}
-
+// noFlags is the answer of /decide, which only checks the token.
 var noFlags = obj{
 	"flags":                     obj{},
 	"featureFlags":              obj{},
@@ -275,7 +276,8 @@ func (s *service) recordings(w http.ResponseWriter, r *http.Request) error {
 }
 
 // storeBatch stores what it can. It fails only when it stored nothing, so an
-// SDK that retries the batch does not count an event twice. A `$exception`
+// SDK that retries the batch does not count an event twice. A
+// `$feature_flag_called` event only counts a call of its flag. A `$exception`
 // event goes to the site's error app, if it names one: an event the app
 // refuses is neither stored nor a failure, and the SDK gets 200.
 func (s *service) storeBatch(r *http.Request, client app.Client, body any) error {
@@ -322,6 +324,14 @@ func (s *service) storeBatch(r *http.Request, client app.Client, body any) error
 			continue
 		}
 		eventAt := eventTime(event, sent, now, oldest)
+		if object, _ := event.(map[string]any); object["event"] == "$feature_flag_called" {
+			if err := countFlagCall(ctx, s.a.DB, site.id, object, eventAt); err != nil {
+				fail(at, err)
+			} else {
+				stored = true
+			}
+			continue
+		}
 		if object, _ := event.(map[string]any); object["event"] == "$exception" && site.posthogErrorAppID != nil &&
 			s.a.Hooks.PosthogException != nil {
 			saved, err := s.a.Hooks.PosthogException(r, *site.posthogErrorAppID, object, eventAt)

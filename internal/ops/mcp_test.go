@@ -38,7 +38,7 @@ var grantable = []string{
 	"errors:read", "errors:write", "errors:delete", "replays:read", "sourcemaps:write",
 	"projects:read", "projects:write", "projects:delete", "status:read", "status:write", "status:delete",
 	"agents:read", "agents:write", "agents:delete", "notifications:read", "notifications:write", "notifications:delete",
-	"insights:read", "insights:write", "insights:delete", "domains:read", "domains:write", "domains:delete",
+	"insights:read", "insights:write", "insights:delete", "flags:read", "flags:write", "flags:delete", "domains:read", "domains:write", "domains:delete",
 	"telemetry:read", "sources:read", "sources:write", "sources:delete",
 	"workspace:read", "workspace:write", "workspace:delete", "members:read", "members:write", "members:delete",
 	"audit:read", "privacy:read", "privacy:delete", "admin:read", "admin:write", "admin:delete",

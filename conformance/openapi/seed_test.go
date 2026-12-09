@@ -29,7 +29,7 @@ type seeded struct {
 	monitorID, agentID, pageID, maintPageID              string
 	incidentID, updateID, maintenanceID, channelID       string
 	siteID, visitorID, linkHostID, linkID, sourceID      string
-	logID                                                string
+	logID, flagID                                        string
 	spareProjectID, invitationID, membershipID, domainID string
 	userID                                               string
 	bucket                                               *fakes3.Fake
@@ -65,6 +65,7 @@ func (s *seeded) pathValue(t *testing.T, path, name string) string {
 		{"sites", "dimension"}:      "path",
 		{"sites", "name"}:           "signup", // An unknown event has empty properties.
 		{"sites", "visitor_id"}:     s.visitorID,
+		{"sites", "flag_id"}:        s.flagID,
 		{"link-hosts", "id"}:        s.linkHostID,
 		{"links", "id"}:             s.linkID,
 		{"links", "dimension"}:      "country",
@@ -208,6 +209,10 @@ func (s *seeded) body(t *testing.T, operationID string) any {
 		return obj{"posthog_error_app_id": s.appID}
 	case "set_site_posthog_logs":
 		return obj{"posthog_log_source_id": s.sourceID}
+	case "create_site_flag":
+		return flagBody("contract-new")
+	case "update_site_flag":
+		return flagBody("contract-renamed")
 	case "update_site_public":
 		return obj{"enabled": true, "slug": "docs-stats", "threshold": 0, "sections": []string{"pageviews", "visitors"}}
 	case "create_link_host":
@@ -350,6 +355,7 @@ func seed(t *testing.T, s *harness.Server, editor, member *harness.Client) *seed
 		},
 	}).Expect(202)
 	out.visitorID = poll(t, editor, "/api/sites/"+out.siteID+"/visitors", nonEmpty("rows")).Str("rows.0.id")
+	out.flagID = create("/api/sites/"+out.siteID+"/flags", flagBody("contract")).Str("id")
 	out.linkHostID = create("/api/link-hosts", obj{"hostname": "go.docs.example", "site_id": out.siteID}).Str("id")
 	// hook: sql no DNS stub reaches a subprocess, so mark the workspace's domains verified as if their TXT records resolved
 	s.Exec("UPDATE domains SET verified = 1 WHERE workspace_id = $1", editor.Workspace)
@@ -470,4 +476,18 @@ func seedBundle(s *harness.Server, appID, workspaceID string) {
 	s.Exec(`INSERT INTO sourcemap_files (app_id, debug_id, bundle_id, url, map_gz, minified_gz, size, last_used_at)
 		VALUES ($1, 'a0000000-0000-4000-8000-000000000001', $2, '~/app.js.map', $3, NULL, 3, 1700000000000)`,
 		appID, bundleID, []byte{1, 2, 3})
+}
+
+// flagBody is a flag with a variant, a property condition and a payload, so
+// every part of the schema is in the walk.
+func flagBody(key string) obj {
+	return obj{
+		"key": key, "description": "Contract", "active": true,
+		"conditions": []any{
+			obj{"properties": []any{obj{"key": "plan", "operator": "exact", "value": []string{"pro"}}}, "rollout_percentage": 50, "variant": "test"},
+			obj{"properties": []any{obj{"key": "beta", "operator": "is_set"}}, "rollout_percentage": nil, "variant": nil},
+		},
+		"variants": []any{obj{"key": "control", "rollout_percentage": 50}, obj{"key": "test", "rollout_percentage": 50}},
+		"payloads": obj{"test": obj{"color": "green"}},
+	}
 }

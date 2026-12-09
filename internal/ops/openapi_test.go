@@ -41,7 +41,7 @@ func TestOpenAPIDocumentIsPublicAndNamesThisInstance(t *testing.T) {
 				t.Fatalf("%s: the document is not v1.json with this instance's server, compact with sorted keys", path)
 			}
 			document := decode(t, got.body)
-			if document["openapi"] != "3.1.0" || document["info"].(map[string]any)["version"] != "1.5.0" {
+			if document["openapi"] != "3.1.0" || document["info"].(map[string]any)["version"] != "1.6.0" {
 				t.Fatalf("%s: wrong document", path)
 			}
 			for name, value := range map[string]string{
