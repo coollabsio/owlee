@@ -69,7 +69,7 @@ Notes on the split:
 - `insights` imports `accounts` for domain verification.
 - `errortrack` imports `insights` for host and bot checks (`HostOf`, `IsBot`, `IsLocalHost`, `RequestHost`, `HostAllowed`), `ParseUserAgent`, and `HeaderText`. It imports `status` to deliver notifications and `telemetry` to check whether a trace has spans.
 - `ops` imports `status` for `PageBanner` and `WithoutSecrets` (the dashboard), and calls `App.AuthenticateToken` for MCP.
-- `internal/scrub` is called by `errortrack`, `telemetry`, and `insights`. Its three signatures are fixed.
+- `internal/scrub` is called by `errortrack`, `telemetry`, and `insights`. Its four functions (`RawEvent`, `IsSensitive`, `Query`, `Text`) keep their signatures.
 - `ops` embeds the OpenAPI document through `openapi` (`openapi.V1`).
 
 ## Fixed entry points

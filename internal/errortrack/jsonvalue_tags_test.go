@@ -29,3 +29,40 @@ func TestStoredTagsMatchFullDecode(t *testing.T) {
 		}
 	}
 }
+
+// storedUser must give the `user` member of the full decode, and so the same
+// label, for every stored payload.
+func TestStoredUserMatchesFullDecode(t *testing.T) {
+	payloads := []string{
+		`{"exception":{"values":[{"type":"E"}]},"user":{"id":"9","email":"ada@example.com","username":"ada"}}`,
+		`{"user":{"id":"9","username":" "},"breadcrumbs":[1,2,3]}`,
+		`{"user":{"id":7,"geo":{"city":"Wien"},"n":1.50}}`,
+		`{"user":{"email":"😀@example.com","username":"a\"b"}}`,
+		`{"user":{}}`,
+		`{"user":null}`,
+		`{"user":"ada"}`,
+		`{"user":["ada"]}`,
+		`{"level":"error"}`,
+		`{"User":{"id":"upper"},"user":{"id":"lower"}}`,
+		`{"user":{"id":"first"},"user":{"id":"second"}}`,
+		`{"user":{"id":"first","id":"second"}}`,
+		`{"user":{"id":"9"}} trailing`,
+		`{"user":{"id":"\ud800"}}`,
+		`["user"]`,
+		`null`,
+		`not json`,
+	}
+	for _, payload := range payloads {
+		var want any
+		if raw, err := decodeValue([]byte(payload)); err == nil {
+			want = get(raw, "user")
+		}
+		got := storedUser([]byte(payload))
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: storedUser = %#v, full decode = %#v", payload, got, want)
+		}
+		if !reflect.DeepEqual(userLabel(got), userLabel(want)) {
+			t.Errorf("%s: label = %v, full decode = %v", payload, userLabel(got), userLabel(want))
+		}
+	}
+}

@@ -106,6 +106,9 @@ func start(ctx context.Context, a *app.App) {
 	state := newScheduler(platform.Now())
 	for {
 		state.guardedTick(ctx, a, platform.Now())
+		if err := a.DB.Checkpoint(ctx); err != nil && ctx.Err() == nil {
+			logError("database checkpoint failed", err)
+		}
 		select {
 		case <-ctx.Done():
 			return

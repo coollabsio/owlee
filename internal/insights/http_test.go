@@ -1651,3 +1651,124 @@ func TestPostHogScriptsLoadFromTheIntake(t *testing.T) {
 	}
 	expect(t, call(t, env, nil, "POST", "/api/posthog/static/array.js", nil), 405)
 }
+
+// A batch is stored in one transaction. It must count what the same events
+// count when each arrives alone: a later event joins the visit of an earlier
+// one, a visitor counts once a day for each value, and a uuid counts once.
+func TestAPostHogBatchCountsLikeItsEventsSentOneByOne(t *testing.T) {
+	apptest.Each(t, func(t *testing.T, env *apptest.Env) {
+		editor := env.EditorSession(t)
+		now := time.Now().UTC()
+		events := func(domain string) []any {
+			event := func(name, uuid string, ago time.Duration, path string, properties m) m {
+				if properties == nil {
+					properties = m{}
+				}
+				properties["$current_url"] = "https://" + domain + path
+				return m{"event": name, "uuid": "0193a1b2-c3d4-7e5f-8a9b-0000000000" + uuid,
+					"timestamp": now.Add(-ago).Format(time.RFC3339), "properties": properties}
+			}
+			return []any{
+				event("$pageview", "01", 50*time.Hour, "/offline", m{"$referrer": "https://news.example.org/a"}),
+				event("$pageview", "02", 3*time.Hour, "/", m{"$referrer": "https://news.example.org/a"}),
+				event("$pageview", "03", 3*time.Hour-time.Minute, "/pricing", nil),
+				event("$pageview", "03", 3*time.Hour-time.Minute, "/pricing", nil),
+				event("signup", "04", 3*time.Hour-2*time.Minute, "/pricing", m{"plan": "pro"}),
+				event("$web_vitals", "05", 3*time.Hour-2*time.Minute, "/pricing", m{"$web_vitals_LCP_value": 1800.5}),
+				event("$pageview", "06", time.Hour, "/", nil),
+				// Late: before the visit that the event above started.
+				event("$pageview", "07", 2*time.Hour, "/docs", m{"$referrer": "https://search.example.com/"}),
+				event("$pageview", "02", 3*time.Hour, "/", nil),
+				event("$pageview", "08", 59*time.Minute, "/pricing", nil),
+			}
+		}
+		report := func(send func(domain, publicID string, batch []any)) string {
+			domain := unique("batch") + ".test"
+			site := createSite(t, env, &editor, domain)
+			siteID := site["id"].(string)
+			send(domain, site["public_id"].(string), events(domain))
+			out := []any{}
+			overview := expect(t, call(t, env, &editor, "GET", "/api/sites/"+siteID+"/overview", nil), 200).object(t)
+			delete(overview, "from")
+			delete(overview, "to")
+			out = append(out, overview)
+			for _, dimension := range []string{"path", "referrer", "browser", "os", "device"} {
+				out = append(out, expect(t, call(t, env, &editor, "GET", "/api/sites/"+siteID+"/breakdown/"+dimension, nil), 200).object(t)["rows"])
+			}
+			visitors := expect(t, call(t, env, &editor, "GET", "/api/sites/"+siteID+"/visitors", nil), 200).object(t)["rows"].([]any)
+			for _, visitor := range visitors {
+				delete(visitor.(map[string]any), "id")
+			}
+			out = append(out, visitors, expect(t, call(t, env, &editor, "GET", "/api/sites/"+siteID, nil), 200).object(t)["intake"])
+			var used int64
+			if err := env.App.DB.QueryRowContext(context.Background(),
+				"SELECT CAST(COALESCE(SUM(count), 0) AS BIGINT) FROM ingest_usage WHERE kind = 'analytics' AND subject_id = $1", siteID).Scan(&used); err != nil {
+				t.Fatal(err)
+			}
+			return strings.ReplaceAll(jsonText(t, append(out, used)), domain, "site.test")
+		}
+		post := func(domain, publicID string, batch []any) {
+			expect(t, call(t, env, nil, "POST", "/api/posthog/batch/", m{"batch": batch},
+				"Origin", "https://"+domain, "Authorization", "Bearer "+publicID), 200)
+		}
+		together := report(post)
+		alone := report(func(domain, publicID string, batch []any) {
+			for _, event := range batch {
+				post(domain, publicID, []any{event})
+			}
+		})
+		if together != alone {
+			t.Fatalf("one batch:\n%s\none by one:\n%s", together, alone)
+		}
+		if !strings.Contains(together, `"pageviews":6`) || !strings.Contains(together, `"visits":4`) || !strings.Contains(together, `"stored":8`) {
+			t.Fatalf("%s", together)
+		}
+	})
+}
+
+// One event that fails does not undo or stop the others of its batch, and the
+// batch fails only when nothing of it was stored.
+func TestAPostHogBatchKeepsTheEventsAroundOneThatFails(t *testing.T) {
+	apptest.Each(t, func(t *testing.T, env *apptest.Env) {
+		editor := env.EditorSession(t)
+		domain := unique("partial") + ".test"
+		site := createSite(t, env, &editor, domain)
+		siteID := site["id"].(string)
+		post := func(paths ...string) response {
+			batch := []any{}
+			for _, path := range paths {
+				batch = append(batch, m{"event": "$pageview", "properties": m{"$current_url": "https://" + domain + path, "title": "T" + path}})
+			}
+			return call(t, env, nil, "POST", "/api/posthog/batch/", m{"batch": batch},
+				"Origin", "https://"+domain, "Authorization", "Bearer "+site["public_id"].(string))
+		}
+		paths := func() string {
+			rows := expect(t, call(t, env, &editor, "GET", "/api/sites/"+siteID+"/breakdown/path", nil), 200).object(t)["rows"].([]any)
+			names := []string{}
+			for _, row := range rows {
+				names = append(names, fmt.Sprintf("%v=%v", row.(map[string]any)["label"], row.(map[string]any)["count"]))
+			}
+			return strings.Join(names, " ")
+		}
+		// Postgres refuses a NUL in a text, and SQLite stores it.
+		expect(t, post("/a", "/nul\x00", "/b"), 200)
+		if got := paths(); !strings.Contains(got, "/a=1") || !strings.Contains(got, "/b=1") {
+			t.Fatalf("paths = %q", got)
+		}
+		used := expect(t, call(t, env, &editor, "GET", "/api/sites/"+siteID, nil), 200).object(t)["used_today"].(float64)
+		expect(t, call(t, env, &editor, "PUT", "/api/sites/"+siteID+"/quota", m{"daily_quota": used + 2}), 200)
+		expect(t, post("/c", "/d", "/e", "/f"), 200)
+		if got := paths(); !strings.Contains(got, "/c=1") || !strings.Contains(got, "/d=1") || strings.Contains(got, "/e") || strings.Contains(got, "/f") {
+			t.Fatalf("paths = %q", got)
+		}
+		refused := expect(t, post("/g", "/h"), 429)
+		if refused.header.Get("Retry-After") == "" {
+			t.Fatalf("%v", refused.header)
+		}
+		detail := expect(t, call(t, env, &editor, "GET", "/api/sites/"+siteID, nil), 200).object(t)
+		intake := detail["intake"].(map[string]any)
+		if detail["used_today"] != used+2 || intake["stored"] != used+2 || intake["dropped"].(float64) < 4 {
+			t.Fatalf("used = %v, intake = %v", detail["used_today"], intake)
+		}
+	})
+}

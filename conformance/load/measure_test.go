@@ -184,6 +184,9 @@ type phaseResult struct {
 	RSSEndMB    float64 `json:"rss_end_mb"`
 	StoredRows  int64   `json:"stored_rows"`
 	WantRows    int64   `json:"want_rows"`
+	// The SQLite file and its WAL at the end of the phase. Zero on Postgres.
+	DBFileMB float64 `json:"db_file_mb"`
+	WALMB    float64 `json:"wal_mb"`
 	// The Go heap at the end of the phase, and what the phase allocated. Only with OWLEE_PPROF_LISTEN.
 	Heap         *goHeap          `json:"go_heap_end,omitempty"`
 	AllocatedMB  float64          `json:"allocated_mb,omitempty"`
@@ -326,6 +329,7 @@ func (r *runner) run(p phase) *phaseResult {
 	overall := summarize("", all)
 	cpu := float64(end.cpuTicks-start.cpuTicks) / ticksPerSecond
 	res := phaseResult{
+		DBFileMB: fileMB(r.s.DBPath), WALMB: fileMB(r.s.DBPath + "-wal"),
 		Name: p.name, WallS: wall.Seconds(), DrainS: drain.Seconds(),
 		Requests: overall.Requests, ReqPerS: float64(overall.Requests) / wall.Seconds(),
 		Non2xx: overall.Non2xx, SentMB: mb(sentBytes.Load()),
@@ -555,4 +559,13 @@ func writeJSON(t *testing.T, path string, v any) {
 	if err := os.WriteFile(path, append(data, '\n'), 0o644); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// fileMB is the size of a file in MB, or 0 when it does not exist.
+func fileMB(path string) float64 {
+	info, err := os.Stat(path)
+	if err != nil {
+		return 0
+	}
+	return float64(info.Size()) / (1 << 20)
 }

@@ -304,18 +304,29 @@ func (s *service) storeBatch(r *http.Request, client app.Client, body any) error
 	for range len(events) - min(len(events), posthogMaxEvents) {
 		s.a.AnalyticsIntake.Dropped(site.id, app.DropMalformed)
 	}
+	// The error of the first event that failed, by its place in the batch.
 	var firstErr error
+	firstAt := 0
+	fail := func(at int, err error) {
+		if firstErr == nil || at < firstAt {
+			firstErr, firstAt = err, at
+		}
+	}
 	stored := false
-	for _, event := range events[:min(len(events), posthogMaxEvents)] {
+	// The hooks open write transactions of their own, so they and prepare run
+	// before the one transaction that writes the analytics events.
+	var prepared []incoming
+	var places []int
+	for at, event := range events[:min(len(events), posthogMaxEvents)] {
 		if other := eventToken(event); other != nil && *other != *token {
 			continue
 		}
-		at := eventTime(event, sent, now, oldest)
+		eventAt := eventTime(event, sent, now, oldest)
 		if object, _ := event.(map[string]any); object["event"] == "$exception" && site.posthogErrorAppID != nil &&
 			s.a.Hooks.PosthogException != nil {
-			saved, err := s.a.Hooks.PosthogException(r, *site.posthogErrorAppID, object, at)
-			if err != nil && firstErr == nil {
-				firstErr = err
+			saved, err := s.a.Hooks.PosthogException(r, *site.posthogErrorAppID, object, eventAt)
+			if err != nil {
+				fail(at, err)
 			}
 			stored = stored || saved
 			continue
@@ -324,12 +335,24 @@ func (s *service) storeBatch(r *http.Request, client app.Client, body any) error
 		if !ok {
 			continue
 		}
-		if err := s.store(ctx, site, headers, client, payload, sdk, at); err != nil {
-			if firstErr == nil {
-				firstErr = err
-			}
-		} else {
+		row, err := s.prepare(ctx, site, headers, client, payload, sdk, eventAt)
+		switch {
+		case err != nil:
+			fail(at, err)
+		case row == nil:
 			stored = true
+		default:
+			prepared = append(prepared, *row)
+			places = append(places, at)
+		}
+	}
+	if len(prepared) > 0 {
+		for index, err := range s.storeEvents(ctx, site, prepared) {
+			if err != nil {
+				fail(places[index], err)
+			} else {
+				stored = true
+			}
 		}
 	}
 	if firstErr != nil && !stored {

@@ -205,3 +205,35 @@ func TestSQLiteWritersWaitTheirTurn(t *testing.T) {
 		t.Fatalf("notes = %d, %v", count, err)
 	}
 }
+
+// Writes stay in the WAL until Checkpoint copies them to the database file.
+func TestCheckpointCopiesTheWAL(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "t.sqlite")
+	db := openSQLite(t, path)
+	ctx := context.Background()
+	if _, err := db.ExecContext(ctx, "CREATE TABLE notes (body TEXT)"); err != nil {
+		t.Fatal(err)
+	}
+	size := func() int64 {
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return info.Size()
+	}
+	before := size()
+	for range 200 {
+		if _, err := db.ExecContext(ctx, "INSERT INTO notes (body) VALUES ($1)", strings.Repeat("x", 4000)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if size() != before {
+		t.Fatalf("a commit checkpointed: the file grew from %d to %d bytes", before, size())
+	}
+	if err := db.Checkpoint(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if size() < before+200*4000 {
+		t.Fatalf("after Checkpoint the file has %d bytes, want at least %d", size(), before+200*4000)
+	}
+}

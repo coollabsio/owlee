@@ -69,12 +69,18 @@ type Database struct {
 // auto_vacuum takes effect only before the first table exists, so new
 // databases can return freed pages and older files keep it off.
 // busy_timeout comes first: a new connection that meets a held lock must wait, not fail.
+// `serve` checkpoints the WAL each second (Checkpoint), so a commit, which
+// holds the write lock, seldom does. wal_autocheckpoint still bounds the WAL
+// at about 40 MB when nothing else checkpoints, and journal_size_limit
+// shrinks the file to 64 MB after a reset.
 var sqlitePragmas = []string{
 	"PRAGMA busy_timeout = 5000",
 	"PRAGMA auto_vacuum = INCREMENTAL",
 	"PRAGMA foreign_keys = ON",
 	"PRAGMA journal_mode = WAL",
 	"PRAGMA synchronous = NORMAL",
+	"PRAGMA wal_autocheckpoint = 10000",
+	"PRAGMA journal_size_limit = 67108864",
 }
 
 const acquireTimeout = 10 * time.Second
@@ -205,6 +211,19 @@ func (db *Database) Optimize(ctx context.Context) error {
 	// 0x10000 checks every table, not only the ones this connection queried.
 	_, err := db.pool.ExecContext(ctx, "PRAGMA optimize = 0x10002")
 	return err
+}
+
+// Checkpoint copies the committed pages of the SQLite WAL to the database
+// file, without waiting for readers or writers. It does nothing on Postgres.
+func (db *Database) Checkpoint(ctx context.Context) error {
+	if db.backend != SQLite {
+		return nil
+	}
+	rows, err := db.pool.QueryContext(ctx, "PRAGMA wal_checkpoint(PASSIVE)")
+	if err != nil {
+		return err
+	}
+	return rows.Close()
 }
 
 // ReclaimFreePages returns free SQLite pages to the file system. It does

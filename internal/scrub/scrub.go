@@ -74,17 +74,39 @@ func RawEvent(raw any) {
 
 // IsSensitive reports whether a key names a secret, such as `password` or `authorization`.
 func IsSensitive(key string) bool {
-	key = strings.ReplaceAll(asciiLower(key), "-", "_")
+	key = normalKey(key)
 	// `auth` alone, because as a substring it would match `author`.
 	if key == "auth" || slices.Contains(addressHeaders, key) {
 		return true
 	}
-	for _, word := range sensitive {
-		if strings.Contains(key, word) {
-			return true
+	for i := 0; i < len(key); i++ {
+		for _, word := range sensitiveFrom[key[i]] {
+			if strings.HasPrefix(key[i:], word) {
+				return true
+			}
 		}
 	}
 	return false
+}
+
+// sensitiveFrom is the sensitive words by their first byte, so a key is read
+// once and not once for each word.
+var sensitiveFrom = func() (words [256][]string) {
+	for _, word := range sensitive {
+		words[word[0]] = append(words[word[0]], word)
+	}
+	return words
+}()
+
+// normalKey is the key in ASCII lowercase with `_` for `-`. Most keys are in
+// that form already and come back as they are.
+func normalKey(key string) string {
+	for i := 0; i < len(key); i++ {
+		if b := key[i]; 'A' <= b && b <= 'Z' || b == '-' {
+			return strings.ReplaceAll(asciiLower(key), "-", "_")
+		}
+	}
+	return key
 }
 
 func asciiLower(text string) string {
@@ -104,7 +126,10 @@ func scrubValue(value any) {
 			if IsSensitive(key) {
 				value[key] = filtered
 			} else if text, ok := item.(string); ok {
-				value[key] = Text(text)
+				// Most text holds no secret and stays in place.
+				if cleaned := Text(text); cleaned != text {
+					value[key] = cleaned
+				}
 			} else {
 				scrubValue(item)
 			}
@@ -118,7 +143,9 @@ func scrubValue(value any) {
 				}
 			}
 			if text, ok := item.(string); ok {
-				value[i] = Text(text)
+				if cleaned := Text(text); cleaned != text {
+					value[i] = cleaned
+				}
 			} else {
 				scrubValue(item)
 			}
@@ -140,20 +167,27 @@ func Query(query string) string {
 
 // Text replaces secrets found by their shape, for example `Bearer [Filtered]`.
 func Text(text string) string {
+	i := nextStart(text, 0)
+	if i < 0 {
+		return text
+	}
 	data := []byte(text)
 	scan := scanner{data: data}
 	var out strings.Builder
 	copied := 0
-	for i := 0; i < len(data); {
+	for ; i >= 0; i = nextStart(text, i) {
 		start, end, found := i, 0, false
-		if end, found = scan.privateKey(i); !found && (i == 0 || !alphanumeric(data[i-1])) {
-			if end, found = scan.jwt(i); !found {
-				if end, found = awsKey(data, i); !found {
-					if end, found = card(data, i); !found {
-						start, end, found = authScheme(data, i)
-					}
-				}
-			}
+		switch data[i] {
+		case '-':
+			end, found = scan.privateKey(i)
+		case 'e':
+			end, found = scan.jwt(i)
+		case 'A':
+			end, found = awsKey(data, i)
+		case 'b', 'B':
+			start, end, found = authScheme(data, i)
+		default:
+			end, found = card(data, i)
 		}
 		if !found {
 			i++
@@ -170,6 +204,52 @@ func Text(text string) string {
 	out.WriteString(text[copied:])
 	return out.String()
 }
+
+// nextStart is the first index at or after from where a secret can start, or
+// -1. Each shape has its own first byte: `-` a private key, `e` a JWT, `A` an
+// AWS key id, `b` or `B` an auth scheme, and a digit from 2 to 6 a card
+// number. All but the private key start a word, and the byte after the first
+// rules out most of the rest, so text without a secret costs one pass and no
+// copy.
+func nextStart(text string, from int) int {
+	for i := from; i+1 < len(text); i++ {
+		first, second := text[i], text[i+1]
+		if !startByte[first] {
+			continue
+		}
+		if first == '-' {
+			if second == '-' {
+				return i
+			}
+			continue
+		}
+		if i > 0 && alphanumeric(text[i-1]) {
+			continue
+		}
+		switch first {
+		case 'e':
+			if second == 'y' {
+				return i
+			}
+		case 'A':
+			if second == 'K' || second == 'S' {
+				return i
+			}
+		case 'b', 'B':
+			// The `e` of bearer or the `a` of basic, in either case.
+			if lower := second | 0x20; lower == 'e' || lower == 'a' {
+				return i
+			}
+		default:
+			if digit(second) || second == ' ' || second == '-' {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
+var startByte = [256]bool{'-': true, 'e': true, 'A': true, 'b': true, 'B': true, '2': true, '3': true, '4': true, '5': true, '6': true}
 
 func alphanumeric(b byte) bool {
 	return '0' <= b && b <= '9' || 'a' <= b && b <= 'z' || 'A' <= b && b <= 'Z'
@@ -295,7 +375,8 @@ func card(data []byte, at int) (int, bool) {
 	if data[at] < '2' || data[at] > '6' {
 		return 0, false
 	}
-	var digits []byte
+	var buffer [19]byte
+	digits := buffer[:0]
 	end := at
 	for i := at; i < len(data) && len(digits) < 19; {
 		b := data[i]

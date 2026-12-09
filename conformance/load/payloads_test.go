@@ -13,6 +13,7 @@ import (
 	"math"
 	mrand "math/rand/v2"
 	"strings"
+	"time"
 )
 
 var (
@@ -463,7 +464,9 @@ func posthogBatch(token, domain string, size, visitors int, rng *mrand.Rand) []b
 			props["sku"] = fmt.Sprintf("A%d", rng.IntN(300))
 			props["amount"] = rng.IntN(900)
 		}
-		batch[i] = map[string]any{"event": name, "distinct_id": fmt.Sprintf("ph-%d", rng.IntN(visitors)), "properties": props}
+		// Spread over the last 6 days, so the daily totals hold many days. PostHog accepts 7 days late.
+		at := time.Now().Add(-time.Duration(rng.Int64N(int64(6 * 24 * time.Hour)))).UTC().Format(time.RFC3339)
+		batch[i] = map[string]any{"event": name, "distinct_id": fmt.Sprintf("ph-%d", rng.IntN(visitors)), "properties": props, "timestamp": at}
 	}
 	return gzipBytes(mustJSON(map[string]any{"api_key": token, "batch": batch}))
 }

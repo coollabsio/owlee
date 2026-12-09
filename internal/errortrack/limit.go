@@ -82,7 +82,9 @@ func clipStringArray(frame any, key string) {
 	}
 	for i, line := range lines {
 		if text, ok := line.(string); ok {
-			lines[i] = truncate(text, 300)
+			if clipped := truncate(text, 300); clipped != text {
+				lines[i] = clipped
+			}
 		}
 	}
 }
@@ -159,9 +161,13 @@ func clipMessage(raw map[string]any, key string) {
 	}
 }
 
+// clipField writes the text back only when it cut it: most text is under its
+// cap, and a write would allocate the same string again.
 func clipField(value any, key string, max int) {
 	if text, ok := getString(value, key); ok {
-		value.(map[string]any)[key] = truncate(text, max)
+		if clipped := truncate(text, max); clipped != text {
+			value.(map[string]any)[key] = clipped
+		}
 	}
 }
 
@@ -171,19 +177,21 @@ func clipValue(value any, depth int) any {
 	if depth > maxDepth {
 		return nil
 	}
-	switch value := value.(type) {
+	switch typed := value.(type) {
 	case string:
-		return truncate(value, maxString)
+		if clipped := truncate(typed, maxString); clipped != typed {
+			return clipped
+		}
 	case []any:
-		if len(value) > maxArray {
-			value = value[:maxArray]
+		if len(typed) > maxArray {
+			typed = typed[:maxArray]
+			value = typed
 		}
-		for i, item := range value {
-			value[i] = clipValue(item, depth+1)
+		for i, item := range typed {
+			typed[i] = clipValue(item, depth+1)
 		}
-		return value
 	case map[string]any:
-		clipMap(value, depth)
+		clipMap(typed, depth)
 	}
 	return value
 }

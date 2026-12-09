@@ -2,7 +2,10 @@ package scrub
 
 import (
 	"encoding/json"
+	"math/rand/v2"
 	"reflect"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -92,4 +95,54 @@ func TestFiltersQueryStringPairsAndIsIdempotent(t *testing.T) {
 		t.Fatalf("not idempotent: %s then %s", once, twice)
 	}
 	assertScrubbed(t, raw, `{"request": {"query_string": [["q", "owl"], ["xsrf", "[Filtered]"]]}}`)
+}
+
+func TestIsSensitiveMatchesKeysInAnyCaseAndWithDashes(t *testing.T) {
+	// The rule in full: lowercase, `-` as `_`, then the lists.
+	reference := func(key string) bool {
+		key = strings.ReplaceAll(strings.Map(func(r rune) rune {
+			if 'A' <= r && r <= 'Z' {
+				return r + ('a' - 'A')
+			}
+			return r
+		}, key), "-", "_")
+		if key == "auth" || slices.Contains(addressHeaders, key) {
+			return true
+		}
+		return slices.ContainsFunc(sensitive, func(word string) bool { return strings.Contains(key, word) })
+	}
+	parts := []string{"x", "X", "-", "_", "é", "É", "auth", "Auth", "AUTH", "author", "user", "id", " "}
+	for _, word := range append(append([]string{}, sensitive...), addressHeaders...) {
+		parts = append(parts, word, strings.ToUpper(word), strings.ReplaceAll(word, "_", "-"), strings.ToUpper(word[:1])+word[1:], word[:len(word)-1])
+	}
+	random := rand.New(rand.NewPCG(7, 7))
+	sensitiveKeys := 0
+	for range 50_000 {
+		var key strings.Builder
+		for range random.IntN(4) {
+			key.WriteString(parts[random.IntN(len(parts))])
+		}
+		// One letter in eight changes its case.
+		letters := []byte(key.String())
+		for i, b := range letters {
+			if ('a' <= b|0x20 && b|0x20 <= 'z') && random.IntN(8) == 0 {
+				letters[i] = b ^ 0x20
+			}
+		}
+		want := reference(string(letters))
+		if got := IsSensitive(string(letters)); got != want {
+			t.Fatalf("IsSensitive(%q) = %v, want %v", letters, got, want)
+		}
+		if want {
+			sensitiveKeys++
+		}
+	}
+	if sensitiveKeys < 5000 || sensitiveKeys > 45_000 {
+		t.Fatalf("%d of 50000 keys were sensitive", sensitiveKeys)
+	}
+	for key, want := range map[string]bool{"auth": true, "AUTH": true, "author": false, "X-Forwarded-For": true, "x_real_ip": true, "My-Api-Key": true, "PassWord": true, "pass": false, "": false} {
+		if IsSensitive(key) != want {
+			t.Errorf("IsSensitive(%q) = %v, want %v", key, !want, want)
+		}
+	}
 }

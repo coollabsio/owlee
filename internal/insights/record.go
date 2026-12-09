@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/coollabsio/owlee/internal/platform"
+	"github.com/coollabsio/owlee/internal/quota"
 )
 
 // record writes one event and the daily aggregates it belongs to. It reports
@@ -24,6 +25,99 @@ func record(ctx context.Context, db *platform.Database, event incoming) (bool, e
 		return false, err
 	}
 	return true, tx.Commit()
+}
+
+var errQuotaUsedUp = errors.New("the daily quota of the site is used up")
+
+// recorded is what recordAll did with one event. stored is false for an event
+// whose uuid the site already has.
+type recorded struct {
+	stored bool
+	err    error
+}
+
+// recordAll counts each event against the site's daily quota and writes it,
+// in order. Each event has a savepoint, so one that fails leaves nothing
+// behind, also not its count against the quota, and the ones after it are
+// still written.
+//
+// On SQLite, writes queue for one write lock, so the events share one
+// transaction: one turn in the queue and one commit. An error that is not of
+// one event fails all of them. On Postgres, writers run at the same time, and
+// one transaction would hold the site's quota and daily rows for the whole
+// batch, so the batches of a site would wait for each other. There each event
+// has its own transaction, as before batches were stored together.
+func recordAll(ctx context.Context, db *platform.Database, site *intakeSite, events []incoming) ([]recorded, error) {
+	if db.Backend() == platform.SQLite {
+		return recordTogether(ctx, db, site, events)
+	}
+	results := make([]recorded, len(events))
+	for index := range events {
+		one, err := recordTogether(ctx, db, site, events[index:index+1])
+		if err != nil {
+			results[index].err = err
+			continue
+		}
+		results[index] = one[0]
+	}
+	return results, nil
+}
+
+func recordTogether(ctx context.Context, db *platform.Database, site *intakeSite, events []incoming) ([]recorded, error) {
+	tx, err := db.BeginImmediate(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	global, err := quota.AnalyticsQuota(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	daily := quota.Effective(global, site.dailyQuota)
+	if len(events) == 1 {
+		// One event needs no savepoint: a rollback undoes the same.
+		stored, err := recordWithinQuota(ctx, tx, site.id, daily, events[0])
+		if err != nil {
+			return []recorded{{err: err}}, tx.Rollback()
+		}
+		return []recorded{{stored: stored}}, tx.Commit()
+	}
+	results := make([]recorded, len(events))
+	for index, event := range events {
+		if _, err := tx.ExecContext(ctx, "SAVEPOINT event"); err != nil {
+			return nil, err
+		}
+		stored, err := recordWithinQuota(ctx, tx, site.id, daily, event)
+		if err != nil {
+			if _, undo := tx.ExecContext(ctx, "ROLLBACK TO SAVEPOINT event"); undo != nil {
+				return nil, err
+			}
+		}
+		if _, err := tx.ExecContext(ctx, "RELEASE SAVEPOINT event"); err != nil {
+			return nil, err
+		}
+		results[index] = recorded{stored, err}
+	}
+	return results, tx.Commit()
+}
+
+// recordWithinQuota writes the event, then counts it against the quota, also
+// when its uuid is a repeat. Every event of the site writes the quota row, so
+// it is locked last and held for the shortest time. An event past the quota
+// returns errQuotaUsedUp, and the caller's savepoint undoes its write.
+func recordWithinQuota(ctx context.Context, tx *platform.Tx, siteID string, daily int64, event incoming) (bool, error) {
+	stored, err := insertEvent(ctx, tx, event)
+	if err != nil {
+		return false, err
+	}
+	reserved, err := quota.Reserve(ctx, tx, quota.Analytics, siteID, daily)
+	if err != nil {
+		return false, err
+	}
+	if !reserved {
+		return false, errQuotaUsedUp
+	}
+	return stored, nil
 }
 
 func bit(flag bool) int64 {
