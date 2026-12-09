@@ -6,6 +6,8 @@ import (
 	"math"
 	"net/http"
 	"sort"
+	"strconv"
+	"strings"
 
 	"github.com/coollabsio/owlee/internal/app"
 	"github.com/coollabsio/owlee/internal/platform"
@@ -308,8 +310,30 @@ func (s *service) siteVisitors(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	b := resolveBounds(window.from, window.to, nowSecs())
+	ctx := r.Context()
+	query := "SELECT session_id AS id, CAST(MIN(timestamp) AS BIGINT) AS first_seen, CAST(MAX(timestamp) AS BIGINT) AS last_seen, " +
+		"CAST(SUM(CASE WHEN event_type = 'pageview' THEN 1 ELSE 0 END) AS BIGINT) AS views, " +
+		"CAST(SUM(CASE WHEN event_type NOT IN ('pageview', 'performance') THEN 1 ELSE 0 END) AS BIGINT) AS events " +
+		"FROM insight_events WHERE site_id = $1 AND session_id IS NOT NULL AND timestamp >= $2 AND timestamp <= $3 "
+	args := []any{id, b.from, b.to}
+	sessions, found, err := newestSessions(ctx, s.a.DB, id, b.from, b.to)
+	if err != nil {
+		return err
+	}
+	if found {
+		if len(sessions) == 0 {
+			app.WriteJSON(w, http.StatusOK, obj{"rows": []any{}})
+			return nil
+		}
+		marks := make([]string, len(sessions))
+		for index, session := range sessions {
+			marks[index] = "$" + strconv.Itoa(len(args)+1)
+			args = append(args, session)
+		}
+		query += "AND session_id IN (" + strings.Join(marks, ", ") + ") "
+	}
 	out := []any{}
-	err = eachRow(r.Context(), s.a.DB, func(rows *sql.Rows) error {
+	err = eachRow(ctx, s.a.DB, func(rows *sql.Rows) error {
 		var visitor string
 		var firstSeen, lastSeen, views, events int64
 		if err := rows.Scan(&visitor, &firstSeen, &lastSeen, &views, &events); err != nil {
@@ -317,16 +341,42 @@ func (s *service) siteVisitors(w http.ResponseWriter, r *http.Request) error {
 		}
 		out = append(out, obj{"id": visitor, "first_seen": firstSeen, "last_seen": lastSeen, "views": views, "events": events})
 		return nil
-	}, "SELECT session_id AS id, CAST(MIN(timestamp) AS BIGINT) AS first_seen, CAST(MAX(timestamp) AS BIGINT) AS last_seen, "+
-		"CAST(SUM(CASE WHEN event_type = 'pageview' THEN 1 ELSE 0 END) AS BIGINT) AS views, "+
-		"CAST(SUM(CASE WHEN event_type NOT IN ('pageview', 'performance') THEN 1 ELSE 0 END) AS BIGINT) AS events "+
-		"FROM insight_events WHERE site_id = $1 AND session_id IS NOT NULL AND timestamp >= $2 AND timestamp <= $3 "+
-		"GROUP BY session_id ORDER BY last_seen DESC LIMIT 100", id, b.from, b.to)
+	}, query+"GROUP BY session_id ORDER BY last_seen DESC LIMIT "+strconv.Itoa(visitorsPage), args...)
 	if err != nil {
 		return err
 	}
 	app.WriteJSON(w, http.StatusOK, obj{"rows": out})
 	return nil
+}
+
+const (
+	visitorsPage = 100
+	// visitorsScan is how many of the newest events newestSessions reads.
+	visitorsScan = 10_000
+)
+
+// newestSessions reads the newest events of the window, newest first, and
+// returns the first visitorsPage sessions it meets: the sessions with the
+// latest last_seen. Grouping every session of a long window costs seconds on
+// a busy site. found is false when the newest visitorsScan events hold fewer
+// sessions and the window has more events, so the caller must group them all.
+func newestSessions(ctx context.Context, db platform.Querier, siteID string, from, to int64) (sessions []string, found bool, err error) {
+	seen := map[string]bool{}
+	read := 0
+	err = eachRow(ctx, db, func(rows *sql.Rows) error {
+		read++
+		var session string
+		if err := rows.Scan(&session); err != nil {
+			return err
+		}
+		if len(sessions) < visitorsPage && !seen[session] {
+			seen[session] = true
+			sessions = append(sessions, session)
+		}
+		return nil
+	}, "SELECT session_id FROM insight_events WHERE site_id = $1 AND session_id IS NOT NULL AND timestamp >= $2 AND timestamp <= $3 "+
+		"ORDER BY timestamp DESC LIMIT "+strconv.Itoa(visitorsScan), siteID, from, to)
+	return sessions, len(sessions) == visitorsPage || read < visitorsScan, err
 }
 
 func (s *service) visitorDetail(w http.ResponseWriter, r *http.Request) error {

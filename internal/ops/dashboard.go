@@ -453,7 +453,7 @@ func dashboardPages(ctx context.Context, db *platform.Database, filter *dashboar
 const (
 	appsJoin      = "error_apps a JOIN projects pr ON pr.id = a.project_id"
 	issueAppsJoin = "error_apps a ON a.id = i.app_id JOIN projects pr ON pr.id = a.project_id"
-	eventAppsJoin = "error_apps a ON a.id = e.app_id JOIN projects pr ON pr.id = a.project_id"
+	usageAppsJoin = "error_apps a ON a.id = h.app_id JOIN projects pr ON pr.id = a.project_id"
 )
 
 func dashboardErrorSummary(ctx context.Context, db *platform.Database, filter *dashboardFilter) (dashboardErrors, error) {
@@ -495,19 +495,19 @@ func dashboardErrorSummary(ctx context.Context, db *platform.Database, filter *d
 		return result, err
 	}
 
-	byHour := map[string]int64{}
+	// Ingest counts each stored event in error_hourly_usage, by the hour it arrived.
+	byHour := map[int64]int64{}
 	err = queryRows(ctx, db,
-		"SELECT substr(e.timestamp, 1, 13) AS bucket, CAST(COUNT(*) AS BIGINT) AS n "+
-			"FROM events e JOIN "+eventAppsJoin+" "+
-			"WHERE e.timestamp >= $3 AND "+dashboardScope+" "+
-			"GROUP BY substr(e.timestamp, 1, 13)",
-		filter.args(cutoff), func(rows *sql.Rows) error {
-			var bucket string
-			var n int64
-			if err := rows.Scan(&bucket, &n); err != nil {
+		"SELECT h.hour, CAST(SUM(h.count) AS BIGINT) AS n "+
+			"FROM error_hourly_usage h JOIN "+usageAppsJoin+" "+
+			"WHERE h.hour >= $3 AND "+dashboardScope+" "+
+			"GROUP BY h.hour",
+		filter.args(start.Unix()), func(rows *sql.Rows) error {
+			var hour, n int64
+			if err := rows.Scan(&hour, &n); err != nil {
 				return err
 			}
-			byHour[bucket] = n
+			byHour[hour] = n
 			return nil
 		})
 	if err != nil {
@@ -515,8 +515,7 @@ func dashboardErrorSummary(ctx context.Context, db *platform.Database, filter *d
 	}
 	result.Events24h = make([]int64, 0, 24)
 	for index := range 24 {
-		hour := start.Add(time.Duration(index) * time.Hour).Format("2006-01-02T15")
-		result.Events24h = append(result.Events24h, byHour[hour])
+		result.Events24h = append(result.Events24h, byHour[start.Add(time.Duration(index)*time.Hour).Unix()])
 	}
 	return result, nil
 }

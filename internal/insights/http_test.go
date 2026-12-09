@@ -1772,3 +1772,78 @@ func TestAPostHogBatchKeepsTheEventsAroundOneThatFails(t *testing.T) {
 		}
 	})
 }
+
+// The visitor list reads the newest sessions first. It must return the same
+// rows as grouping every session of the window, also when the newest events
+// all come from a few sessions.
+func TestVisitorsMatchEveryGroupedSession(t *testing.T) {
+	apptest.Each(t, func(t *testing.T, env *apptest.Env) {
+		editor := env.EditorSession(t)
+		now := time.Now().Unix()
+		insert := func(siteID, session string, count, newest int64, eventType string) {
+			t.Helper()
+			_, err := env.App.DB.ExecContext(context.Background(),
+				"INSERT INTO insight_events (id, site_id, timestamp, event_type, session_id) "+
+					"WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < $1 - 1) "+
+					"SELECT CAST($2 AS TEXT) || CAST(i AS TEXT), CAST($3 AS TEXT), $4 - i, CAST($5 AS TEXT), CAST($6 AS TEXT) FROM n",
+				count, fmt.Sprint(siteID, session, eventType, newest, "-"), siteID, newest, eventType, session)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		grouped := func(siteID string) string {
+			t.Helper()
+			rows := []any{}
+			result, err := env.App.DB.QueryContext(context.Background(), "SELECT session_id, CAST(MIN(timestamp) AS BIGINT), CAST(MAX(timestamp) AS BIGINT), "+
+				"CAST(SUM(CASE WHEN event_type = 'pageview' THEN 1 ELSE 0 END) AS BIGINT), "+
+				"CAST(SUM(CASE WHEN event_type NOT IN ('pageview', 'performance') THEN 1 ELSE 0 END) AS BIGINT) "+
+				"FROM insight_events WHERE site_id = $1 AND session_id IS NOT NULL AND timestamp >= $2 AND timestamp <= $3 "+
+				"GROUP BY session_id ORDER BY MAX(timestamp) DESC LIMIT 100", siteID, now-30*86_400, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer result.Close()
+			for result.Next() {
+				var id string
+				var firstSeen, lastSeen, views, events int64
+				if err := result.Scan(&id, &firstSeen, &lastSeen, &views, &events); err != nil {
+					t.Fatal(err)
+				}
+				rows = append(rows, m{"id": id, "first_seen": firstSeen, "last_seen": lastSeen, "views": views, "events": events})
+			}
+			if err := result.Err(); err != nil {
+				t.Fatal(err)
+			}
+			return jsonText(t, rows)
+		}
+		listed := func(siteID string) string {
+			return jsonText(t, expect(t, call(t, env, &editor, "GET", "/api/sites/"+siteID+"/visitors", nil), 200).object(t)["rows"])
+		}
+
+		many := createSite(t, env, &editor, unique("many")+".test")["id"].(string)
+		for k := range int64(150) {
+			session := fmt.Sprintf("s%03d", k)
+			insert(many, session, k%4+1, now-k*60, "pageview")
+			insert(many, session, k%3, now-k*60-30, "signup")
+			insert(many, session, 1, now-k*60-40, "performance")
+		}
+		insert(many, "s000", 5, now-40*86_400, "pageview")
+
+		busy := createSite(t, env, &editor, unique("busy")+".test")["id"].(string)
+		insert(busy, "busy", 10_050, now, "pageview")
+		insert(busy, "early", 2, now-20_000, "signup")
+		insert(busy, "earlier", 3, now-30_000, "pageview")
+
+		for _, siteID := range []string{many, busy} {
+			if got, want := listed(siteID), grouped(siteID); got != want {
+				t.Fatalf("got  %.300s\nwant %.300s", got, want)
+			}
+		}
+		if rows := strings.Count(listed(many), `"id"`); rows != 100 {
+			t.Fatalf("many: %d rows, want 100", rows)
+		}
+		if rows := strings.Count(listed(busy), `"id"`); rows != 3 {
+			t.Fatalf("busy: %d rows, want 3", rows)
+		}
+	})
+}

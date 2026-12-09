@@ -237,3 +237,60 @@ func TestCheckpointCopiesTheWAL(t *testing.T) {
 		t.Fatalf("after Checkpoint the file has %d bytes, want at least %d", size(), before+200*4000)
 	}
 }
+
+// A connection keeps the statistics it loaded when it opened, so after
+// Optimize the pool must not hand out a connection that opened before it.
+func TestOptimizeReachesOpenConnections(t *testing.T) {
+	db := openSQLite(t, filepath.Join(t.TempDir(), "t.sqlite"))
+	ctx := context.Background()
+	for _, statement := range []string{
+		"CREATE TABLE spans (source_id BIGINT, trace_id BIGINT, start_us BIGINT)",
+		"CREATE INDEX spans_source_start ON spans (source_id, start_us)",
+		"CREATE INDEX spans_trace ON spans (trace_id)",
+		"INSERT INTO spans WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 20000) " +
+			"SELECT 1, i / 10, i FROM n",
+	} {
+		if _, err := db.ExecContext(ctx, statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	plan := func(conn *sql.Conn) string {
+		t.Helper()
+		var id, parent, unused int
+		var detail string
+		err := conn.QueryRowContext(ctx, "EXPLAIN QUERY PLAN SELECT * FROM spans WHERE source_id = 1 AND trace_id = 5 ORDER BY start_us").
+			Scan(&id, &parent, &unused, &detail)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return detail
+	}
+	conns := func() []*sql.Conn {
+		t.Helper()
+		var out []*sql.Conn
+		for range 8 {
+			conn, err := db.Pool().Conn(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			out = append(out, conn)
+		}
+		return out
+	}
+	// Every pooled connection opens and plans without statistics.
+	for _, conn := range conns() {
+		if got := plan(conn); !strings.Contains(got, "spans_source_start") {
+			t.Fatalf("plan without statistics: %s", got)
+		}
+		conn.Close()
+	}
+	if err := db.Optimize(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, conn := range conns() {
+		if got := plan(conn); !strings.Contains(got, "spans_trace") {
+			t.Fatalf("a connection planned with old statistics: %s", got)
+		}
+		conn.Close()
+	}
+}

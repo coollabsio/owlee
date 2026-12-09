@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -63,6 +64,10 @@ type Database struct {
 	// queue here instead of in busy_timeout, which fails a write that waits
 	// longer than 5 seconds behind others.
 	writer chan struct{}
+	// statistics counts the SQLite Optimize runs. A connection keeps the
+	// statistics it loaded when it opened, so the pool drops connections
+	// opened before the last run.
+	statistics *atomic.Uint64
 }
 
 // The pragmas run on every new SQLite connection, in this order.
@@ -92,18 +97,19 @@ func Connect(ctx context.Context, config DatabaseConfig) (*Database, error) {
 			return nil, err
 		}
 		pool := stdlib.OpenDB(*parsed)
-		return open(ctx, pool, Postgres, config.MaxConnections)
+		return open(ctx, pool, Postgres, config.MaxConnections, nil)
 	}
 	if parent := filepath.Dir(config.Path); parent != "." && parent != "" {
 		if err := os.MkdirAll(parent, 0o755); err != nil {
 			return nil, fmt.Errorf("failed to create the database directory: %w", err)
 		}
 	}
-	pool := sql.OpenDB(sqliteConnector{path: config.Path})
-	return open(ctx, pool, SQLite, config.MaxConnections)
+	statistics := new(atomic.Uint64)
+	pool := sql.OpenDB(sqliteConnector{path: config.Path, statistics: statistics})
+	return open(ctx, pool, SQLite, config.MaxConnections, statistics)
 }
 
-func open(ctx context.Context, pool *sql.DB, backend Backend, maxConnections int) (*Database, error) {
+func open(ctx context.Context, pool *sql.DB, backend Backend, maxConnections int, statistics *atomic.Uint64) (*Database, error) {
 	pool.SetMaxOpenConns(maxConnections)
 	pool.SetMaxIdleConns(maxConnections)
 	pool.SetConnMaxIdleTime(10 * time.Minute)
@@ -114,10 +120,13 @@ func open(ctx context.Context, pool *sql.DB, backend Backend, maxConnections int
 		pool.Close()
 		return nil, err
 	}
-	return &Database{pool: pool, backend: backend, writer: make(chan struct{}, 1)}, nil
+	return &Database{pool: pool, backend: backend, writer: make(chan struct{}, 1), statistics: statistics}, nil
 }
 
-type sqliteConnector struct{ path string }
+type sqliteConnector struct {
+	path       string
+	statistics *atomic.Uint64
+}
 
 func (c sqliteConnector) Driver() driver.Driver { return &sqlite.Driver{} }
 
@@ -128,18 +137,46 @@ func (c sqliteConnector) Connect(ctx context.Context) (driver.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	execer, ok := conn.(driver.ExecerContext)
+	full, ok := conn.(sqliteDriverConn)
 	if !ok {
 		conn.Close()
-		return nil, errors.New("the SQLite driver cannot run pragmas")
+		return nil, errors.New("the SQLite driver connection lacks a method that the pool needs")
 	}
+	statistics := c.statistics.Load()
 	for _, pragma := range sqlitePragmas {
-		if _, err := execer.ExecContext(ctx, pragma, nil); err != nil {
+		if _, err := full.ExecContext(ctx, pragma, nil); err != nil {
 			conn.Close()
 			return nil, fmt.Errorf("%s: %w", pragma, err)
 		}
 	}
-	return conn, nil
+	return &sqliteConn{sqliteDriverConn: full, statistics: statistics, current: c.statistics}, nil
+}
+
+// sqliteDriverConn is the modernc connection as database/sql uses it.
+type sqliteDriverConn interface {
+	driver.Conn
+	driver.ConnBeginTx
+	driver.ConnPrepareContext
+	driver.ExecerContext
+	driver.QueryerContext
+	driver.Pinger
+	driver.SessionResetter
+	driver.Validator
+}
+
+// sqliteConn is a SQLite connection that the pool drops after Optimize ran,
+// so that the next connection loads the new statistics.
+type sqliteConn struct {
+	sqliteDriverConn
+	statistics uint64
+	current    *atomic.Uint64
+}
+
+func (c *sqliteConn) ResetSession(ctx context.Context) error {
+	if c.statistics != c.current.Load() {
+		return driver.ErrBadConn
+	}
+	return c.sqliteDriverConn.ResetSession(ctx)
 }
 
 // Pool is the database/sql pool, for callers that need *sql.Conn or statistics.
@@ -209,8 +246,11 @@ func (db *Database) Optimize(ctx context.Context) error {
 		return nil
 	}
 	// 0x10000 checks every table, not only the ones this connection queried.
-	_, err := db.pool.ExecContext(ctx, "PRAGMA optimize = 0x10002")
-	return err
+	if _, err := db.pool.ExecContext(ctx, "PRAGMA optimize = 0x10002"); err != nil {
+		return err
+	}
+	db.statistics.Add(1)
+	return nil
 }
 
 // Checkpoint copies the committed pages of the SQLite WAL to the database
