@@ -2038,7 +2038,6 @@ html[data-page-width="full"] .app-content {
   }
 
   html[data-nav-style="floating"] .app-sidebar {
-    overflow: hidden;
     border: 1px solid var(--floating-line);
     border-radius: var(--floating-radius);
     top: var(--floating-gap);
@@ -2513,13 +2512,13 @@ html[data-theme="custom"] :is(.app-sidebar, .app-drawer) .profile-menu-divider {
   top: calc(100% + 4px);
   bottom: auto;
   width: 100%;
-  min-width: 14rem;
   transform-origin: top left;
 }
 
 .sidebar-collapsed .scope-switcher .profile-menu-panel {
   left: calc(100% + 4px);
   top: 0;
+  min-width: 14rem;
 }
 
 .sidebar-collapsed .scope-trigger {

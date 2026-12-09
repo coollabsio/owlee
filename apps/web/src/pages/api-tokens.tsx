@@ -312,7 +312,7 @@ function TokenList({ onCreate, onIssued }: { onCreate: () => void; onIssued: (is
                       {token.last_used_at ? ` · used ${timeAgo(token.last_used_at)}` : null}
                     </span>
                   </div>
-                  <span className="flex flex-wrap gap-1">
+                  <span className="flex flex-wrap gap-1 sm:max-w-[50%]">
                     {token.scopes.map((item) => (
                       <span key={item} className="rounded border border-[var(--ui-control-border)] bg-[var(--ui-control-bg)] px-1.5 py-px font-mono text-[0.6875rem] text-[var(--ui-fg)]">{item}</span>
                     ))}
