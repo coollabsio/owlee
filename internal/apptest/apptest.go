@@ -5,12 +5,15 @@ package apptest
 
 import (
 	"context"
+	"fmt"
+	"hash/fnv"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/coollabsio/owlee/internal/app"
@@ -33,7 +36,9 @@ func New(t *testing.T) *Env {
 }
 
 // NewPostgres boots Owlee on OWLEE_TEST_POSTGRES_URL and skips the test when
-// it is not set. The database is reused across tests: make every row a test
+// it is not set. Each test package gets its own schema, because go test runs
+// packages at the same time and instance settings are one shared row. The
+// schema is reused across the tests of the package: make every row a test
 // needs, and filter by the workspace you made.
 func NewPostgres(t *testing.T) *Env {
 	t.Helper()
@@ -41,9 +46,45 @@ func NewPostgres(t *testing.T) *Env {
 	if !strings.HasPrefix(postgresURL, "postgres") {
 		t.Skip("OWLEE_TEST_POSTGRES_URL is not set")
 	}
+	packageSchema.once.Do(func() { packageSchema.url, packageSchema.err = createPackageSchema(postgresURL) })
+	if packageSchema.err != nil {
+		t.Fatal(packageSchema.err)
+	}
 	config := server.TestingConfig("")
-	config.DatabaseURL = postgresURL
+	config.DatabaseURL = packageSchema.url
 	return boot(t, config)
+}
+
+var packageSchema struct {
+	once sync.Once
+	url  string
+	err  error
+}
+
+// createPackageSchema creates the schema of the test package, which go test
+// runs in its own directory, and returns the URL that selects it.
+func createPackageSchema(postgresURL string) (string, error) {
+	directory, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+	hash := fnv.New32a()
+	hash.Write([]byte(directory))
+	schema := fmt.Sprintf("apptest_%s_%08x", strings.ReplaceAll(filepath.Base(directory), "-", "_"), hash.Sum32())
+	ctx := context.Background()
+	database, err := platform.Connect(ctx, platform.PostgresConfig(postgresURL))
+	if err != nil {
+		return "", err
+	}
+	defer database.Close()
+	if _, err := database.ExecContext(ctx, "CREATE SCHEMA IF NOT EXISTS "+schema); err != nil {
+		return "", err
+	}
+	separator := "?"
+	if strings.Contains(postgresURL, "?") {
+		separator = "&"
+	}
+	return postgresURL + separator + "search_path=" + schema, nil
 }
 
 // Each runs the test on SQLite and, when OWLEE_TEST_POSTGRES_URL is set, on Postgres.
