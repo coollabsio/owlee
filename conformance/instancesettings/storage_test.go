@@ -24,7 +24,7 @@ func TestRootSavesAnS3BucketAfterAProbe(t *testing.T) {
 	s.Anon().Get("/api/admin/storage").Expect(401)
 	s.Editor().Get("/api/admin/storage").Expect(403)
 	root.Get("/api/admin/storage").Expect(200).Eq("", map[string]any{
-		"bucket": nil, "blobs_in_s3": false, "in_database": 0, "in_bucket": 0, "move_error": nil,
+		"bucket": nil, "blobs_in_s3": false, "in_database": 0, "in_bucket": 0, "move_error": nil, "from_environment": false,
 	})
 
 	switchTo := func(on bool) map[string]any { return map[string]any{"blobs_in_s3": on} }
@@ -97,4 +97,32 @@ func TestStorageRoutesReadTheBodyBeforeTheRootCheck(t *testing.T) {
 	editor.Put("/api/admin/storage", map[string]any{"blobs_in_s3": true}).Expect(403)
 	editor.Put("/api/admin/storage/bucket", map[string]any{}).Expect(422)
 	editor.Put("/api/admin/storage/bucket", fakes3.Start(t).Body("secret")).Expect(403)
+}
+
+func TestOwleeS3VariablesSetTheBucketAndLockTheRoutes(t *testing.T) {
+	t.Parallel()
+	fake := fakes3.Start(t)
+	var opts []harness.Option
+	for name, value := range fake.Env() {
+		opts = append(opts, harness.Env(name, value))
+	}
+	s := harness.Start(t, opts...)
+	root := s.Owner().As("", "")
+
+	view := root.Get("/api/admin/storage").Expect(200)
+	view.Eq("from_environment", true).Eq("blobs_in_s3", true).Eq("bucket", map[string]any{
+		"endpoint": fake.Endpoint, "region": "", "bucket": fakes3.Bucket, "prefix": fakes3.Prefix,
+		"access_key_id": fakes3.AccessKeyID, "has_secret": true, "path_style": true,
+	})
+	root.Put("/api/admin/storage", map[string]any{"blobs_in_s3": false}).Expect(409)
+	root.Put("/api/admin/storage/bucket", fake.Body(fakes3.Secret)).Expect(409)
+	root.Delete("/api/admin/storage/bucket").Expect(409)
+	// hook: sql the environment never writes the bucket to the database
+	var saved *string
+	if err := s.DB().QueryRow("SELECT s3_endpoint FROM instance_settings WHERE id = 1").Scan(&saved); err != nil {
+		t.Fatal(err)
+	}
+	if saved != nil {
+		t.Fatalf("the bucket from the environment was saved: %s", *saved)
+	}
 }

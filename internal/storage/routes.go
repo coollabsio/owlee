@@ -32,10 +32,20 @@ type storageView struct {
 	InDatabase int64       `json:"in_database"`
 	InBucket   int64       `json:"in_bucket"`
 	MoveError  *string     `json:"move_error"`
+	// The bucket and the switch come from OWLEE_S3_*, and the routes that change them answer 409.
+	FromEnvironment bool `json:"from_environment"`
+}
+
+// fromEnvironment refuses a change to the bucket or the switch while OWLEE_S3_* sets them.
+func fromEnvironment(a *app.App) error {
+	if a.Config.S3 != nil {
+		return app.Conflict("OWLEE_S3_* sets the bucket. Change the environment variables and restart Owlee.")
+	}
+	return nil
 }
 
 func writeView(w http.ResponseWriter, r *http.Request, a *app.App) error {
-	settings, err := LoadSettings(r.Context(), a.DB, a.Config.AppKey)
+	settings, err := settingsOf(r.Context(), a)
 	if err != nil {
 		return err
 	}
@@ -44,10 +54,11 @@ func writeView(w http.ResponseWriter, r *http.Request, a *app.App) error {
 		return err
 	}
 	out := storageView{
-		BlobsInS3:  settings.BlobsInS3,
-		InDatabase: counts.InDatabase,
-		InBucket:   counts.InBucket,
-		MoveError:  stateOf(a).currentMoveError(),
+		BlobsInS3:       settings.BlobsInS3,
+		InDatabase:      counts.InDatabase,
+		InBucket:        counts.InBucket,
+		MoveError:       stateOf(a).currentMoveError(),
+		FromEnvironment: a.Config.S3 != nil,
 	}
 	if config := settings.Bucket; config != nil {
 		out.Bucket = &bucketView{
@@ -97,6 +108,9 @@ func saveBucket(a *app.App) app.Handler {
 			return err
 		}
 		if err := a.EnsureRoot(ctx, actor); err != nil {
+			return err
+		}
+		if err := fromEnvironment(a); err != nil {
 			return err
 		}
 		saved, err := LoadSettings(ctx, a.DB, a.Config.AppKey)
@@ -160,6 +174,9 @@ func removeBucket(a *app.App) app.Handler {
 		if err != nil {
 			return err
 		}
+		if err := fromEnvironment(a); err != nil {
+			return err
+		}
 		saved, err := LoadSettings(ctx, a.DB, a.Config.AppKey)
 		if err != nil {
 			return err
@@ -199,6 +216,9 @@ func setSwitch(a *app.App) app.Handler {
 			return err
 		}
 		if err := a.EnsureRoot(ctx, actor); err != nil {
+			return err
+		}
+		if err := fromEnvironment(a); err != nil {
 			return err
 		}
 		saved, err := LoadSettings(ctx, a.DB, a.Config.AppKey)

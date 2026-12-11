@@ -97,7 +97,7 @@ func boot(ctx context.Context, database *platform.Database, config *platform.Con
 	if err != nil {
 		return nil, err
 	}
-	for _, step := range []func(context.Context, *app.App) error{errortrack.Boot, insights.Boot, accounts.Boot} {
+	for _, step := range []func(context.Context, *app.App) error{storage.Boot, errortrack.Boot, insights.Boot, accounts.Boot} {
 		if err := step(ctx, a); err != nil {
 			return nil, err
 		}

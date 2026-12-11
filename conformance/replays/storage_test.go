@@ -166,3 +166,43 @@ func TestSegmentsMoveToTheBucketAndBack(t *testing.T) {
 		return true
 	})
 }
+
+// OWLEE_S3_* moves segments without a saved bucket, and a start refuses
+// variables that name another bucket than the saved one that holds blobs.
+func TestOwleeS3VariablesMoveSegmentsAndKeepTheSavedBucket(t *testing.T) {
+	t.Parallel()
+	fake := fakes3.Start(t)
+	var opts []harness.Option
+	for name, value := range fake.Env() {
+		opts = append(opts, harness.Env(name, value))
+	}
+	base := newRig(t, opts...)
+	r := &bucketRig{rig: base, root: base.s.Owner(), fake: fake}
+	a := r.errorApp(true)
+	id := replayID()
+	r.ingest(a, envelope(newSegment(t, id, 0), nil)).Expect(200)
+	r.waitLocations(id, "s3")
+	if got := r.fake.Get(fmt.Sprintf("%s/replays/%s/%s/0", fakes3.Prefix, a.ID, id)); len(got) == 0 {
+		t.Fatal("the segment is not in the bucket of OWLEE_S3_*")
+	}
+
+	saved := newRig(t)
+	sr := &bucketRig{rig: saved, root: saved.s.Owner(), fake: fakes3.Start(t)}
+	sa := sr.errorApp(true)
+	sid := replayID()
+	sr.ingest(sa, envelope(newSegment(t, sid, 0), nil)).Expect(200)
+	sr.root.Put("/api/admin/storage/bucket", sr.fake.Body(fakes3.Secret)).Expect(200)
+	sr.blobsInS3(true)
+	sr.waitLocations(sid, "s3")
+	sr.s.Stop()
+	for name, value := range sr.fake.Env() {
+		sr.s.SetEnv(name, value)
+	}
+	if out := sr.s.CLI("", "migrate"); out.Code != 0 {
+		t.Fatalf("the saved bucket in OWLEE_S3_* was refused: %s", out.Stderr)
+	}
+	sr.s.SetEnv("OWLEE_S3_PREFIX", "other")
+	if out := sr.s.CLI("", "migrate"); out.Code == 0 || !strings.Contains(out.Stderr, "another bucket") {
+		t.Fatalf("another bucket was accepted: %d %s", out.Code, out.Stderr)
+	}
+}

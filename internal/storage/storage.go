@@ -78,6 +78,49 @@ func LoadSettings(ctx context.Context, db platform.Querier, key platform.AppKey)
 	return settings, nil
 }
 
+// settingsOf is the bucket and the switch in use: OWLEE_S3_* when set, else the saved ones.
+func settingsOf(ctx context.Context, a *app.App) (Settings, error) {
+	if env := a.Config.S3; env != nil {
+		return Settings{Bucket: &Config{
+			Endpoint:        env.Endpoint,
+			Region:          env.Region,
+			Bucket:          env.Bucket,
+			Prefix:          env.Prefix,
+			AccessKeyID:     env.AccessKeyID,
+			SecretAccessKey: env.SecretAccessKey,
+			PathStyle:       env.PathStyle,
+		}, BlobsInS3: env.Blobs}, nil
+	}
+	return LoadSettings(ctx, a.DB, a.Config.AppKey)
+}
+
+// Boot checks OWLEE_S3_*. A bucket saved in Admin > Storage that holds blobs
+// must be the same bucket, else the blobs in it could not be read.
+func Boot(ctx context.Context, a *app.App) error {
+	env, err := settingsOf(ctx, a)
+	if err != nil || a.Config.S3 == nil {
+		return err
+	}
+	if _, err := NewClient(*env.Bucket); err != nil {
+		return fmt.Errorf("OWLEE_S3_ENDPOINT: %s", Summary(err))
+	}
+	saved, err := LoadSettings(ctx, a.DB, a.Config.AppKey)
+	if err != nil {
+		return err
+	}
+	if old := saved.Bucket; old != nil && (old.Endpoint != env.Bucket.Endpoint || old.Bucket != env.Bucket.Bucket || old.Prefix != env.Bucket.Prefix) {
+		counts, err := CountBlobs(ctx, a.DB)
+		if err != nil {
+			return err
+		}
+		if counts.InBucket > 0 {
+			return errors.New("OWLEE_S3_* names another bucket than the one saved in Admin > Storage, which holds blobs. " +
+				"Use the saved endpoint, bucket and prefix, or unset OWLEE_S3_BUCKET and turn off Store in the bucket until the blobs are back in the database")
+		}
+	}
+	return nil
+}
+
 // SaveSettings writes the bucket and the switch. The secret is sealed with `OWLEE_APP_KEY`.
 func SaveSettings(ctx context.Context, db platform.Querier, key platform.AppKey, settings Settings, now platform.TimestampMillis) error {
 	var endpoint, region, bucket, prefix, accessKeyID, sealed any
@@ -111,7 +154,7 @@ func stateOf(a *app.App) *state { return app.State(a, func(*app.App) *state { re
 
 // client is the client of the saved bucket, built again when the settings change. Nil without a bucket.
 func (s *state) clientFor(ctx context.Context, a *app.App) (*Client, error) {
-	settings, err := LoadSettings(ctx, a.DB, a.Config.AppKey)
+	settings, err := settingsOf(ctx, a)
 	if err != nil || settings.Bucket == nil {
 		return nil, err
 	}
@@ -319,7 +362,7 @@ func StartPass(ctx context.Context, a *app.App) {
 // number of rows moved. The page shows the error until a later pass succeeds.
 func RunPass(ctx context.Context, a *app.App) (int64, error) {
 	s := stateOf(a)
-	settings, err := LoadSettings(ctx, a.DB, a.Config.AppKey)
+	settings, err := settingsOf(ctx, a)
 	if err != nil {
 		return 0, err
 	}
@@ -632,7 +675,7 @@ func exec(ctx context.Context, db platform.Querier, query string, args ...any) (
 
 // Sweep deletes objects older than beforeMs that no row in `s3` needs, and returns how many.
 func Sweep(ctx context.Context, a *app.App, beforeMs int64) (int64, error) {
-	settings, err := LoadSettings(ctx, a.DB, a.Config.AppKey)
+	settings, err := settingsOf(ctx, a)
 	if err != nil || settings.Bucket == nil {
 		return 0, err
 	}

@@ -24,7 +24,7 @@ where it fits.
 - Error events, logs, traces, analytics, and check results. They are many small rows that Owlee filters and
   searches, so they stay in the database.
 - Source map upload chunks. They are deleted after one day.
-- Presigned downloads, multipart uploads, and `OWLEE_S3_*` environment variables.
+- Presigned downloads and multipart uploads. (`OWLEE_S3_*` was a non-goal until D8.)
 - A bucket for each workspace, as Orbit has.
 
 ## 3. Where a blob is
@@ -115,5 +115,6 @@ example with versioning or replication, and that a restored database can referen
 | D3 | A `location` column with keys that come from the row, not a key column. The key is known from the primary key, so the column would repeat it. | 2026-12-03 |
 | D4 | Objects of deleted rows are removed by a daily sweep, not at each delete. Cascades from replay, app, project, and workspace deletes and retention all drop rows without seeing the blobs, and a trigger cannot be written once for SQLite and Postgres. The one-day age keeps objects that the mover put a moment before. | 2026-12-03 |
 | D5 | The client is Orbit's hand-written SigV4 client over reqwest, without streaming and without the public-address check. Owlee already has reqwest, so no AWS SDK is needed. Only the root user sets the bucket, and a private endpoint such as MinIO must work. | 2026-12-03 |
-| D6 | No environment variables for the bucket in this version. The settings are in the database, as the mail server can be. | 2026-12-03 |
+| D6 | No environment variables for the bucket in this version. The settings are in the database, as the mail server can be. D8 replaces it. | 2026-12-03 |
 | D7 | Triggers queue the keys of deleted `s3` rows in `blob_deletions`, and the mover deletes them. Only a trigger sees cascades and retention, so no delete path can forget a key. SQLite and Postgres write triggers differently, so a migration line `-- only: sqlite` or `-- only: postgres` keeps the next statement to one engine. The drain runs in the mover pass, so it never races the mover's put of the same key. The sweep of D4 stays as the safety net. | 2026-12-09 |
+| D8 | `OWLEE_S3_*` sets the bucket and the switch, and replaces D6 ([#84](https://github.com/coollabsio/owlee/issues/84)). `OWLEE_S3_BUCKET` turns it on, and the variables win over the saved bucket, so a compose file declares the whole configuration and a token with `admin:write` is not needed to set it up. The secret stays in the environment, not in the database. The routes that change the bucket or the switch answer 409, and the page only shows them. `OWLEE_S3_BLOBS` is `true` when unset, because a bucket in the environment is there to be used. At start, Owlee refuses variables that name another endpoint, bucket or prefix than a saved bucket that holds blobs, as the save route refuses that change. A change between two buckets in the environment is not checked: no copy of the old bucket is kept. | 2026-12-11 |

@@ -54,6 +54,18 @@ func Start(t testing.TB) *Fake {
 }
 
 // Body is the JSON of PUT /api/admin/storage/bucket for this fake.
+// Env is the fake as OWLEE_S3_* variables.
+func (f *Fake) Env() map[string]string {
+	return map[string]string{
+		"OWLEE_S3_ENDPOINT":          f.Endpoint,
+		"OWLEE_S3_BUCKET":            Bucket,
+		"OWLEE_S3_PREFIX":            Prefix,
+		"OWLEE_S3_ACCESS_KEY_ID":     AccessKeyID,
+		"OWLEE_S3_SECRET_ACCESS_KEY": Secret,
+		"OWLEE_S3_PATH_STYLE":        "true",
+	}
+}
+
 func (f *Fake) Body(secret string) map[string]any {
 	return map[string]any{
 		"endpoint":          f.Endpoint,

@@ -22,6 +22,8 @@ type StorageSettings = {
   in_database: number;
   in_bucket: number;
   move_error: string | null;
+  /** `OWLEE_S3_*` sets the bucket and the switch, so the page only shows them. */
+  from_environment: boolean;
 };
 
 const storageKey = ["admin-storage"];
@@ -43,7 +45,12 @@ export function AdminStoragePage() {
         title="S3 bucket"
         description="Any S3-compatible service works, such as AWS S3, Cloudflare R2, Backblaze B2, or MinIO. Owlee tests the bucket before it saves it."
       >
-        <BucketForm key={JSON.stringify(data?.bucket ?? null)} bucket={data?.bucket ?? null} canRemove={!!data && !data.blobs_in_s3 && data.in_bucket === 0} />
+        <BucketForm
+          key={JSON.stringify(data?.bucket ?? null)}
+          bucket={data?.bucket ?? null}
+          canRemove={!!data && !data.blobs_in_s3 && data.in_bucket === 0}
+          locked={!!data?.from_environment}
+        />
       </LayerCard>
       {data ? <PlacementCard data={data} /> : null}
     </SettingsView>
@@ -74,13 +81,19 @@ function PlacementCard({ data }: { data: StorageSettings }) {
           <div>
             <p className="text-[0.8125rem] text-[var(--ui-fg)]">Store in the bucket</p>
             <p className="text-[0.8125rem] text-[var(--ui-fg-faint)]">
-              New files go to the database first and move to the bucket within a minute. Turn it off to move every file back.
+              {data.from_environment ? (
+                <>
+                  <code>OWLEE_S3_BLOBS</code> sets it. Set it to <code>false</code> and restart Owlee to move every file back.
+                </>
+              ) : (
+                "New files go to the database first and move to the bucket within a minute. Turn it off to move every file back."
+              )}
             </p>
           </div>
           <Switch
             aria-label="Store in the bucket"
             checked={data.blobs_in_s3}
-            disabled={!data.bucket || toggle.isPending}
+            disabled={!data.bucket || data.from_environment || toggle.isPending}
             onCheckedChange={(on) => toggle.mutate(on)}
           />
         </div>
@@ -103,7 +116,7 @@ function PlacementCard({ data }: { data: StorageSettings }) {
   );
 }
 
-function BucketForm({ bucket, canRemove }: { bucket: Bucket | null; canRemove: boolean }) {
+function BucketForm({ bucket, canRemove, locked }: { bucket: Bucket | null; canRemove: boolean; locked: boolean }) {
   const client = useQueryClient();
   const [endpoint, setEndpoint] = useState(bucket?.endpoint ?? "");
   const [region, setRegion] = useState(bucket?.region ?? "");
@@ -143,44 +156,53 @@ function BucketForm({ bucket, canRemove }: { bucket: Bucket | null; canRemove: b
   }
   return (
     <form className="space-y-3" onSubmit={submit}>
-      <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="Endpoint" error={fields.endpoint}>
-          <Input value={endpoint} onChange={(event) => setEndpoint(event.target.value)} placeholder="https://s3.eu-central-1.amazonaws.com" required />
-        </Field>
-        <Field label="Region" hint="optional">
-          <Input value={region} onChange={(event) => setRegion(event.target.value)} placeholder="us-east-1" />
-        </Field>
-        <Field label="Bucket" error={fields.bucket}>
-          <Input value={name} onChange={(event) => setName(event.target.value)} required />
-        </Field>
-        <Field label="Prefix" hint="optional">
-          <Input value={prefix} onChange={(event) => setPrefix(event.target.value)} placeholder="owlee" />
-        </Field>
-        <Field label="Access key ID" error={fields.access_key_id}>
-          <Input value={accessKeyId} onChange={(event) => setAccessKeyId(event.target.value)} autoComplete="off" required />
-        </Field>
-        <Field label="Secret access key" hint={bucket?.has_secret ? "leave blank to keep" : undefined} error={fields.secret_access_key}>
-          <Input type="password" value={secret} onChange={(event) => setSecret(event.target.value)} autoComplete="new-password" required={!bucket?.has_secret} />
-        </Field>
-      </div>
-      <div className="flex items-center justify-between gap-4">
-        <div>
-          <p className="text-[0.8125rem] text-[var(--ui-fg)]">Path-style URLs</p>
-          <p className="text-[0.8125rem] text-[var(--ui-fg-faint)]">For MinIO and other services that do not support bucket names in the hostname.</p>
+      {locked ? (
+        <p className="text-[0.8125rem] text-[var(--ui-fg-dim)]">
+          <code>OWLEE_S3_*</code> environment variables set the bucket. Change them and restart Owlee to use another bucket.
+        </p>
+      ) : null}
+      <fieldset disabled={locked} className="min-w-0 space-y-3">
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="Endpoint" error={fields.endpoint}>
+            <Input value={endpoint} onChange={(event) => setEndpoint(event.target.value)} placeholder="https://s3.eu-central-1.amazonaws.com" required />
+          </Field>
+          <Field label="Region" hint="optional">
+            <Input value={region} onChange={(event) => setRegion(event.target.value)} placeholder="us-east-1" />
+          </Field>
+          <Field label="Bucket" error={fields.bucket}>
+            <Input value={name} onChange={(event) => setName(event.target.value)} required />
+          </Field>
+          <Field label="Prefix" hint="optional">
+            <Input value={prefix} onChange={(event) => setPrefix(event.target.value)} placeholder="owlee" />
+          </Field>
+          <Field label="Access key ID" error={fields.access_key_id}>
+            <Input value={accessKeyId} onChange={(event) => setAccessKeyId(event.target.value)} autoComplete="off" required />
+          </Field>
+          <Field label="Secret access key" hint={bucket?.has_secret ? "leave blank to keep" : undefined} error={fields.secret_access_key}>
+            <Input type="password" value={secret} onChange={(event) => setSecret(event.target.value)} autoComplete="new-password" required={!bucket?.has_secret} />
+          </Field>
         </div>
-        <Switch aria-label="Path-style URLs" checked={pathStyle} onCheckedChange={setPathStyle} />
-      </div>
+        <div className="flex items-center justify-between gap-4">
+          <div>
+            <p className="text-[0.8125rem] text-[var(--ui-fg)]">Path-style URLs</p>
+            <p className="text-[0.8125rem] text-[var(--ui-fg-faint)]">For MinIO and other services that do not support bucket names in the hostname.</p>
+          </div>
+          <Switch aria-label="Path-style URLs" checked={pathStyle} onCheckedChange={setPathStyle} disabled={locked} />
+        </div>
+      </fieldset>
       {save.error && Object.keys(fields).length === 0 ? <ErrorText error={save.error} /> : null}
-      <div className="flex justify-end gap-2 pt-1">
-        {bucket ? (
-          <Button type="button" disabled={!canRemove || remove.isPending} title={canRemove ? undefined : "Move every file back to the database first."} onClick={() => setRemoving(true)}>
-            Remove
+      {locked ? null : (
+        <div className="flex justify-end gap-2 pt-1">
+          {bucket ? (
+            <Button type="button" disabled={!canRemove || remove.isPending} title={canRemove ? undefined : "Move every file back to the database first."} onClick={() => setRemoving(true)}>
+              Remove
+            </Button>
+          ) : null}
+          <Button type="submit" variant="primary" disabled={save.isPending}>
+            {save.isPending ? <><Spinner />Testing bucket…</> : "Save bucket"}
           </Button>
-        ) : null}
-        <Button type="submit" variant="primary" disabled={save.isPending}>
-          {save.isPending ? <><Spinner />Testing bucket…</> : "Save bucket"}
-        </Button>
-      </div>
+        </div>
+      )}
       <ConfirmDialog
         open={removing}
         title="Remove the bucket?"

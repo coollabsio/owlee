@@ -12,6 +12,9 @@ Owlee reads these environment variables. Production is `OWLEE_ENV` unset or `pro
 | `OWLEE_DATABASE_URL` | none | `postgres://` URL. Selects Postgres ([Postgres](install.md#postgres)) |
 | `OWLEE_LOG` | `info` | Filters the server log: `level` and `target=level`, such as `info,platform/config=debug`. A target is the Go package and file, such as `platform` or `platform/config`. `OWLEE_LOG=info,server/access=debug` adds one line per request with its method, route, status, duration and size; query strings, headers and bodies are never logged. Keep `info,` in front: a value with only `server/access=debug` turns every other log line off |
 | `OWLEE_SMTP_HOST`, `OWLEE_SMTP_PORT`, `OWLEE_SMTP_USERNAME`, `OWLEE_SMTP_PASSWORD`, `OWLEE_SMTP_FROM` | none, port `587` | Mail server. `OWLEE_SMTP_FROM` is required with `OWLEE_SMTP_HOST` |
+| `OWLEE_S3_BUCKET`, `OWLEE_S3_ENDPOINT`, `OWLEE_S3_ACCESS_KEY_ID`, `OWLEE_S3_SECRET_ACCESS_KEY` | none | The bucket for replays and source maps ([Object storage](install.md#object-storage)). `OWLEE_S3_BUCKET` turns it on, and the other three are required with it. They replace the bucket saved in Admin |
+| `OWLEE_S3_REGION`, `OWLEE_S3_PREFIX`, `OWLEE_S3_PATH_STYLE` | `us-east-1`, none, `false` | Region, key prefix, and `endpoint/bucket/key` URLs for MinIO and other services that do not support bucket names in the hostname |
+| `OWLEE_S3_BLOBS` | `true` | New replays and source maps move to the bucket. `false` moves every file back to the database |
 | `OWLEE_OPEN_SIGNUP` | | Ignored. The root user opens registration in Admin |
 | `OWLEE_ARGON_MEMORY_KIB` | `19456` | Memory of each new password hash (Argon2id), in KiB |
 | `OWLEE_PROXY_HOPS` | `0` | Proxies in front of Owlee that add to `X-Forwarded-For` ([Reverse proxy and TLS](install.md#reverse-proxy-and-tls)) |

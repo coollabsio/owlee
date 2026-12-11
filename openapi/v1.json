@@ -6585,7 +6585,7 @@
       },
       "BlobStorage": {
         "type": "object",
-        "required": ["bucket", "blobs_in_s3", "in_database", "in_bucket", "move_error"],
+        "required": ["bucket", "blobs_in_s3", "in_database", "in_bucket", "move_error", "from_environment"],
         "properties": {
           "bucket": {
             "oneOf": [
@@ -6612,6 +6612,10 @@
           "move_error": {
             "type": ["string", "null"],
             "description": "Why the last background move failed."
+          },
+          "from_environment": {
+            "type": "boolean",
+            "description": "`OWLEE_S3_*` sets the bucket and `blobs_in_s3`, and the routes that change them answer 409."
           }
         },
         "additionalProperties": false

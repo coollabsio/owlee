@@ -39,3 +39,51 @@ func TestTraefikSettingsNeedATokenAndAnUpstream(t *testing.T) {
 		}
 	}
 }
+
+func TestS3SettingsNeedABucketEndpointAndKeys(t *testing.T) {
+	const secret = "secret-key-value"
+	full := map[string]string{"OWLEE_S3_BUCKET": "owlee", "OWLEE_S3_ENDPOINT": "http://minio:9000",
+		"OWLEE_S3_ACCESS_KEY_ID": "id", "OWLEE_S3_SECRET_ACCESS_KEY": secret}
+	with := func(extra map[string]string) map[string]string {
+		env := map[string]string{}
+		for k, v := range full {
+			env[k] = v
+		}
+		for k, v := range extra {
+			env[k] = v
+		}
+		return env
+	}
+	for _, test := range []struct {
+		env  map[string]string
+		want *S3Config
+		err  string
+	}{
+		{env: map[string]string{}},
+		{env: full, want: &S3Config{Endpoint: "http://minio:9000", Bucket: "owlee", AccessKeyID: "id", SecretAccessKey: secret, Blobs: true}},
+		{env: with(map[string]string{"OWLEE_S3_REGION": "auto", "OWLEE_S3_PREFIX": "owlee/", "OWLEE_S3_PATH_STYLE": "true", "OWLEE_S3_BLOBS": "false"}),
+			want: &S3Config{Endpoint: "http://minio:9000", Region: "auto", Bucket: "owlee", Prefix: "owlee/", AccessKeyID: "id", SecretAccessKey: secret, PathStyle: true}},
+		{env: with(map[string]string{"OWLEE_S3_SECRET_ACCESS_KEY": ""}), err: "missing OWLEE_S3_SECRET_ACCESS_KEY"},
+		{env: with(map[string]string{"OWLEE_S3_ENDPOINT": ""}), err: "missing OWLEE_S3_ENDPOINT"},
+		{env: with(map[string]string{"OWLEE_S3_BLOBS": "maybe"}), err: "OWLEE_S3_BLOBS is invalid"},
+		{env: map[string]string{"OWLEE_S3_ENDPOINT": "http://minio:9000"}, err: "OWLEE_S3_ENDPOINT is set without OWLEE_S3_BUCKET"},
+	} {
+		for _, name := range []string{"OWLEE_S3_BUCKET", "OWLEE_S3_ENDPOINT", "OWLEE_S3_REGION", "OWLEE_S3_PREFIX", "OWLEE_S3_ACCESS_KEY_ID",
+			"OWLEE_S3_SECRET_ACCESS_KEY", "OWLEE_S3_PATH_STYLE", "OWLEE_S3_BLOBS"} {
+			t.Setenv(name, test.env[name])
+		}
+		got, err := s3FromEnv()
+		if test.err != "" {
+			if err == nil || !strings.Contains(err.Error(), test.err) || strings.Contains(err.Error(), secret) {
+				t.Errorf("%v: error %v, want %q", test.env, err, test.err)
+			}
+			continue
+		}
+		if err != nil || !reflect.DeepEqual(got, test.want) {
+			t.Errorf("%v: %+v, %v", test.env, got, err)
+		}
+		if got != nil && strings.Contains(got.String(), secret) {
+			t.Errorf("String() shows the secret")
+		}
+	}
+}

@@ -147,6 +147,25 @@ type SMTPConfig struct {
 	From     string
 }
 
+// S3Config is the bucket from OWLEE_S3_*. It replaces the bucket and the
+// switch saved in Admin > Storage.
+type S3Config struct {
+	Endpoint        string
+	Region          string
+	Bucket          string
+	Prefix          string
+	AccessKeyID     string
+	SecretAccessKey string
+	PathStyle       bool
+	// OWLEE_S3_BLOBS, true when unset: new blobs go to the bucket. False moves them back to the database.
+	Blobs bool
+}
+
+// String leaves out the secret.
+func (c S3Config) String() string {
+	return fmt.Sprintf("S3Config{Endpoint:%s Bucket:%s Prefix:%s}", c.Endpoint, c.Bucket, c.Prefix)
+}
+
 // AppKey is the 32-byte key that encrypts secrets saved in the database. It
 // is base64 in OWLEE_APP_KEY.
 type AppKey [32]byte
@@ -186,9 +205,11 @@ type Config struct {
 	PublicOrigin string
 	DatabasePath string
 	// Empty selects SQLite at DatabasePath.
-	DatabaseURL    string
-	OpenSignup     bool
-	SMTP           *SMTPConfig
+	DatabaseURL string
+	OpenSignup  bool
+	SMTP        *SMTPConfig
+	// Nil unless OWLEE_S3_BUCKET is set.
+	S3             *S3Config
 	ArgonMemoryKiB uint32
 	// host:port targets that prove the Owlee host itself has network. Empty disables the check.
 	ConnectivityTargets []string
@@ -322,6 +343,11 @@ func ConfigFromEnv() (Config, error) {
 		}
 		config.SMTP = smtp
 	}
+	s3, err := s3FromEnv()
+	if err != nil {
+		return Config{}, err
+	}
+	config.S3 = s3
 	if err := envU32("OWLEE_ARGON_MEMORY_KIB", &config.ArgonMemoryKiB); err != nil {
 		return Config{}, err
 	}
@@ -516,6 +542,41 @@ func parseIP(value string) (netip.Addr, error) {
 }
 
 // optional is the trimmed value of a variable that is set and not blank.
+// s3FromEnv reads OWLEE_S3_*. OWLEE_S3_BUCKET turns the bucket on, and the
+// other variables without it are an error, so a typo does not go unnoticed.
+func s3FromEnv() (*S3Config, error) {
+	bucket, set := optional("OWLEE_S3_BUCKET")
+	if !set {
+		for _, name := range []string{"OWLEE_S3_ENDPOINT", "OWLEE_S3_REGION", "OWLEE_S3_PREFIX", "OWLEE_S3_ACCESS_KEY_ID",
+			"OWLEE_S3_SECRET_ACCESS_KEY", "OWLEE_S3_PATH_STYLE", "OWLEE_S3_BLOBS"} {
+			if _, set := optional(name); set {
+				return nil, fmt.Errorf("%s is set without OWLEE_S3_BUCKET", name)
+			}
+		}
+		return nil, nil
+	}
+	s3 := &S3Config{Bucket: bucket, Blobs: true}
+	for _, field := range []struct {
+		name   string
+		target *string
+	}{{"OWLEE_S3_ENDPOINT", &s3.Endpoint}, {"OWLEE_S3_ACCESS_KEY_ID", &s3.AccessKeyID}, {"OWLEE_S3_SECRET_ACCESS_KEY", &s3.SecretAccessKey}} {
+		value, set := optional(field.name)
+		if !set {
+			return nil, fmt.Errorf("missing %s, which OWLEE_S3_BUCKET needs", field.name)
+		}
+		*field.target = value
+	}
+	s3.Region, _ = optional("OWLEE_S3_REGION")
+	s3.Prefix, _ = optional("OWLEE_S3_PREFIX")
+	if err := envBool("OWLEE_S3_PATH_STYLE", &s3.PathStyle); err != nil {
+		return nil, err
+	}
+	if err := envBool("OWLEE_S3_BLOBS", &s3.Blobs); err != nil {
+		return nil, err
+	}
+	return s3, nil
+}
+
 func optional(name string) (string, bool) {
 	value := strings.TrimSpace(os.Getenv(name))
 	return value, value != ""
