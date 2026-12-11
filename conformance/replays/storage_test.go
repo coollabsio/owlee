@@ -152,22 +152,17 @@ func TestSegmentsMoveToTheBucketAndBack(t *testing.T) {
 		t.Fatal("a segment back in the database reads other bytes")
 	}
 
-	// Deleted replays leave objects that only the sweep sees.
+	// A deleted replay frees its objects in the next mover pass, without the sweep.
 	r.blobsInS3(true)
 	r.waitLocations(id, "s3,s3,s3")
 	r.editor.Delete("/api/error-apps/" + a.ID + "/replays/" + id).Expect(204)
-	if r.fake.Get(object(0)) == nil {
-		t.Fatal("the delete took the object")
-	}
-	r.sweep()
-	if n := len(r.fake.Keys()); n != 3 {
-		t.Fatalf("young objects stay, have %v", r.fake.Keys())
-	}
-	r.fake.Age(48 * time.Hour)
-	r.sweep()
-	for _, key := range r.fake.Keys() {
-		if strings.Contains(key, id) {
-			t.Fatalf("the sweep left %s", key)
+	r.blobsInS3(true)
+	r.waitFor("the objects of the deleted replay go", func() bool {
+		for _, key := range r.fake.Keys() {
+			if strings.Contains(key, id) {
+				return false
+			}
 		}
-	}
+		return true
+	})
 }

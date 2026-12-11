@@ -109,4 +109,12 @@ func TestSourceMapsMoveToTheBucketAndBack(t *testing.T) {
 		}
 		return true
 	})
+
+	// The last app deletes the bundle: the next mover pass deletes the objects, without the sweep.
+	blobsInS3(true)
+	waitFor("the row in s3", func() bool { return locations() == "s3" })
+	eq(t, r.deleteBundle(r.editor, admin, bundleID), 204, "delete")
+	blobsInS3(true)
+	waitFor("the objects of the deleted bundle go", func() bool { return fake.Get(mapKey) == nil })
+	eq(t, r.count("SELECT CAST(COUNT(*) AS BIGINT) FROM blob_deletions"), 0, "queue drained")
 }

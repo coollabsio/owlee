@@ -66,8 +66,14 @@ when the saved settings change, so every server process reads with the same buck
 ## 6. Deleting objects
 
 Rows go by cascade when a replay, an app, a project, or a workspace is deleted, and by retention. These paths never
-see the objects. Once a day the leader lists the objects under `replays/` and `sourcemaps/` and deletes each one
-that is older than one day and that no row in `s3` references (D4). Keys of another form are left alone.
+see the objects, so the database records the keys (D7). Triggers on `replay_segments` and `sourcemap_files` write the
+keys of a row in `s3` to `blob_deletions` when the row is deleted, and when a new bundle replaces a source map row
+with the same debug ID. Each mover pass first deletes the queued objects that no row in `s3` references, then moves.
+Thus the objects of deleted rows go within about 15 seconds.
+
+Once a day the leader also lists the objects under `replays/` and `sourcemaps/` and deletes each one that is older
+than one day and that no row in `s3` references (D4). This catches the rest, for example an object that the mover put
+just before its row was deleted. Keys of another form are left alone.
 
 ## 7. Settings and admin page
 
@@ -96,6 +102,7 @@ example with versioning or replication, and that a restored database can referen
 - The S3 client against a fake S3 server (`tests/it/fake_s3.rs`), and the SigV4 signer against the AWS example.
 - The mover: blobs move to the bucket and back, reads work in both places, a failing bucket keeps rows in the
   database, and a replaced source map is not marked as moved.
+- Deleting a replay or the last copy of a bundle deletes its objects in the next mover pass, on SQLite and Postgres.
 - The sweep deletes objects of deleted rows and keeps referenced ones.
 - The routes: root only, the probe, the `409` guards, and that the secret is never returned.
 
@@ -109,3 +116,4 @@ example with versioning or replication, and that a restored database can referen
 | D4 | Objects of deleted rows are removed by a daily sweep, not at each delete. Cascades from replay, app, project, and workspace deletes and retention all drop rows without seeing the blobs, and a trigger cannot be written once for SQLite and Postgres. The one-day age keeps objects that the mover put a moment before. | 2026-12-03 |
 | D5 | The client is Orbit's hand-written SigV4 client over reqwest, without streaming and without the public-address check. Owlee already has reqwest, so no AWS SDK is needed. Only the root user sets the bucket, and a private endpoint such as MinIO must work. | 2026-12-03 |
 | D6 | No environment variables for the bucket in this version. The settings are in the database, as the mail server can be. | 2026-12-03 |
+| D7 | Triggers queue the keys of deleted `s3` rows in `blob_deletions`, and the mover deletes them. Only a trigger sees cascades and retention, so no delete path can forget a key. SQLite and Postgres write triggers differently, so a migration line `-- only: sqlite` or `-- only: postgres` keeps the next statement to one engine. The drain runs in the mover pass, so it never races the mover's put of the same key. The sweep of D4 stays as the safety net. | 2026-12-09 |

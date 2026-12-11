@@ -331,6 +331,11 @@ func RunPass(ctx context.Context, a *app.App) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
+	if err := drainDeletions(ctx, a.DB, client); err != nil {
+		message := Summary(err)
+		s.setMoveError(&message)
+		return 0, err
+	}
 	batch := func() (int64, error) { return outBatch(ctx, a.DB, client) }
 	if !settings.BlobsInS3 {
 		limits := limits{
@@ -510,6 +515,43 @@ func inBatch(ctx context.Context, db *platform.Database, client *Client, limits 
 		handled++
 	}
 	return handled, nil
+}
+
+// drainDeletions deletes the objects of the keys that the triggers queued
+// when rows in `s3` were deleted or replaced, unless a row still references
+// them. It runs in the mover pass, before the moves, so it never races the
+// mover's put of the same key.
+func drainDeletions(ctx context.Context, db *platform.Database, client *Client) error {
+	for {
+		rows, err := db.QueryContext(ctx, "SELECT object_key FROM blob_deletions LIMIT $1", int64(moveBatch))
+		if err != nil {
+			return err
+		}
+		var keys []string
+		for rows.Next() {
+			var key string
+			if err := rows.Scan(&key); err != nil {
+				rows.Close()
+				return err
+			}
+			keys = append(keys, key)
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil || len(keys) == 0 {
+			return err
+		}
+		for _, key := range keys {
+			if blob, ok := ParseBlob(key); ok {
+				if err := deleteUnreferenced(ctx, db, client, blob); err != nil {
+					return err
+				}
+			}
+			if _, err := db.ExecContext(ctx, "DELETE FROM blob_deletions WHERE object_key = $1", key); err != nil {
+				return err
+			}
+		}
+	}
 }
 
 func deleteUnreferenced(ctx context.Context, db platform.Querier, client *Client, blobs ...Blob) error {

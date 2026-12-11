@@ -183,7 +183,7 @@ func (r *MigrationRunner) apply(ctx context.Context, database *Database, migrati
 		return err
 	}
 	defer tx.Rollback()
-	for _, statement := range Statements(migration.SQL) {
+	for _, statement := range Statements(migration.SQL, database.Backend()) {
 		if _, err := tx.ExecContext(ctx, statement); err != nil {
 			return err
 		}
@@ -198,21 +198,32 @@ func (r *MigrationRunner) apply(ctx context.Context, database *Database, migrati
 	return tx.Commit()
 }
 
-// Statements splits a migration. Owlee migrations keep semicolons at the end
-// of statements only, and use `--` for full-line comments.
-func Statements(sql string) []string {
+// Statements splits a migration into the statements that backend runs.
+// Owlee migrations keep semicolons at the end of statements only, and use `--`
+// for full-line comments. A `-- only: sqlite` or `-- only: postgres` line
+// keeps the next statement to that engine, for SQL that the two engines write
+// differently, such as triggers. A trigger body keeps its inner semicolons
+// inside a line.
+func Statements(sql string, backend Backend) []string {
 	var statements []string
 	var current strings.Builder
+	skip := false
 	push := func() {
 		statement := strings.TrimSpace(strings.TrimRight(strings.TrimSpace(current.String()), ";"))
-		if statement != "" {
+		if statement != "" && !skip {
 			statements = append(statements, statement)
 		}
 		current.Reset()
+		skip = false
 	}
+	engine := strings.ToLower(backend.String())
 	for line := range strings.Lines(sql) {
 		line = strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r")
 		trimmed := strings.TrimSpace(line)
+		if only, ok := strings.CutPrefix(trimmed, "-- only:"); ok {
+			skip = strings.TrimSpace(only) != engine
+			continue
+		}
 		if strings.HasPrefix(trimmed, "--") {
 			continue
 		}

@@ -156,9 +156,26 @@ func TestFlagsAndTransactions(t *testing.T) {
 }
 
 func TestSplitsCommentsAndStatements(t *testing.T) {
-	got := platform.Statements("-- header\nCREATE TABLE a (id TEXT);\r\n\n-- next\nCREATE TABLE b (id TEXT);\n")
+	got := platform.Statements("-- header\nCREATE TABLE a (id TEXT);\r\n\n-- next\nCREATE TABLE b (id TEXT);\n", platform.SQLite)
 	if len(got) != 2 || got[0] != "CREATE TABLE a (id TEXT)" || got[1] != "CREATE TABLE b (id TEXT)" {
 		t.Fatalf("got %q", got)
+	}
+}
+
+// A `-- only:` line keeps the next statement to one engine, and a statement
+// ends only at a line that ends with a semicolon.
+func TestStatementsOfOneEngine(t *testing.T) {
+	sql := "CREATE TABLE a (id TEXT);\n" +
+		"-- only: sqlite\nCREATE TRIGGER t AFTER DELETE ON a\nBEGIN DELETE FROM a; END;\n" +
+		"-- only: postgres\nCREATE FUNCTION f() RETURNS trigger LANGUAGE plpgsql AS $$\nBEGIN RETURN NULL; END $$;\n" +
+		"CREATE TABLE b (id TEXT);\n"
+	sqlite := platform.Statements(sql, platform.SQLite)
+	if len(sqlite) != 3 || sqlite[1] != "CREATE TRIGGER t AFTER DELETE ON a\nBEGIN DELETE FROM a; END" || sqlite[2] != "CREATE TABLE b (id TEXT)" {
+		t.Fatalf("sqlite: %q", sqlite)
+	}
+	postgres := platform.Statements(sql, platform.Postgres)
+	if len(postgres) != 3 || !strings.HasPrefix(postgres[1], "CREATE FUNCTION f()") || postgres[2] != "CREATE TABLE b (id TEXT)" {
+		t.Fatalf("postgres: %q", postgres)
 	}
 }
 
