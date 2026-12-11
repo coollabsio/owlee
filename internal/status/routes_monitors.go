@@ -51,13 +51,16 @@ func (h handlers) overview(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	audits, err := recentAudit(ctx, h.a.DB, member.WorkspaceID, 12)
-	if err != nil {
-		return err
-	}
-	activity := make([]auditResponse, 0, len(audits))
-	for _, audit := range audits {
-		activity = append(activity, auditResponse(audit))
+	// The audit trail is for editors, like /api/audit.
+	activity := []auditResponse{}
+	if member.IsEditor() {
+		audits, err := recentAudit(ctx, h.a.DB, member.WorkspaceID, 12)
+		if err != nil {
+			return err
+		}
+		for _, audit := range audits {
+			activity = append(activity, auditResponse(audit))
+		}
 	}
 	app.WriteJSON(w, http.StatusOK, map[string]any{"monitors": monitors, "incidents": views, "activity": activity})
 	return nil

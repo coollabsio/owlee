@@ -629,6 +629,28 @@ func requireLinkHost(ctx context.Context, db platform.Querier, member *app.Membe
 	return member.RequireVisible(siteProject.ID)
 }
 
+// requireHostLinksVisible: the links on a host can be in other projects than
+// the host's site. A change to the host or its deletion acts on them too, so a
+// token with a limit gets 403 when a link on the host is in a project that the
+// limit leaves out.
+func requireHostLinksVisible(ctx context.Context, db platform.Querier, member *app.Member, id string) error {
+	if member.Limit == nil {
+		return nil
+	}
+	projects := member.VisibleProjects()
+	var hidden int64
+	err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM insight_links WHERE host_id = $1 "+
+		"AND project_id NOT IN (SELECT id FROM projects WHERE 1 = 1"+projects.SQL("id", 2)+")",
+		append([]any{id}, projects.Args()...)...).Scan(&hidden)
+	if err != nil {
+		return err
+	}
+	if hidden > 0 {
+		return app.ResourceNotAllowed()
+	}
+	return nil
+}
+
 // requireHostSite checks the site_id a link host is created or updated with.
 // No site makes the host workspace-wide.
 func requireHostSite(ctx context.Context, db platform.Querier, member *app.Member, siteID *string) error {

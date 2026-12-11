@@ -187,7 +187,7 @@ The Sentry browser SDK records the page with [rrweb](https://github.com/rrweb-io
 
 `examples/` has PHP, Node, browser, and Rust SDK programs. Set `SENTRY_DSN` to the app's DSN.
 
-Short-link hostnames only take over a request when the `Host` is a configured link domain and not Owlee's own origin, and only after `/api` and `/go` have already been routed. Sentry ingest stays on `/api/...`. In production a link hostname redirects only after its TXT record is verified, the same way as a site domain. A link slug cannot start with a path that Owlee uses, such as `api`. Each address may record 30 clicks a minute. Past that, the redirect still works and the click is not counted.
+Short-link hostnames only take over a request when the `Host` is a configured link domain and not Owlee's own origin, and only after `/api` and `/go` have already been routed. Sentry ingest stays on `/api/...`. In production a link hostname redirects only after its TXT record is verified, the same way as a site domain. A link hostname is unique on the instance. When an unverified host of another workspace has the hostname, and a verified domain of your workspace covers it, saving the hostname takes it. The other host keeps its links, is disabled, and gets the hostname `{id}.released.invalid`. An API token with a project limit cannot change or delete a link host that has links in other projects. A link slug cannot start with a path that Owlee uses, such as `api`. Each address may record 30 clicks a minute. Past that, the redirect still works and the click is not counted.
 
 ## Logs
 

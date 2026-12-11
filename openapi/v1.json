@@ -2271,7 +2271,7 @@
         "summary": "Create a short link host",
         "tags": ["Short links"],
         "x-required-scope": "insights:write",
-        "description": "Adds a hostname for short links. A token with a resource limit must name a site it can see.",
+        "description": "Adds a hostname for short links. A token with a resource limit must name a site it can see. A hostname is unique on the instance. When a host of another workspace has it, and a verified domain of this workspace covers it but no verified domain of the other workspace does, this host takes the hostname. The other host keeps its links, is disabled, and gets the hostname `{id}.released.invalid`. Otherwise the response is 409.",
         "requestBody": {
           "required": true,
           "content": {
@@ -2300,6 +2300,7 @@
         "summary": "Update a short link host",
         "tags": ["Short links"],
         "x-required-scope": "insights:write",
+        "description": "A new hostname follows the same rules as on create. A token with a resource limit gets 403 when the host has a link in a project that the limit leaves out.",
         "requestBody": {
           "required": true,
           "content": {
@@ -2325,7 +2326,7 @@
         "summary": "Delete a short link host",
         "tags": ["Short links"],
         "x-required-scope": "insights:delete",
-        "description": "Deletes the host with its links.",
+        "description": "Deletes the host with its links. A token with a resource limit gets 403 when the host has a link in a project that the limit leaves out.",
         "responses": {
           "204": { "description": "Deleted." },
           "401": { "$ref": "#/components/responses/Unauthorized" },

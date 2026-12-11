@@ -390,3 +390,50 @@ func TestPauseResumeAndChannelEditsAreAudited(t *testing.T) {
 		}
 	}
 }
+
+// A limited token sends only the monitors it sees, so an update keeps the
+// links to the monitors outside its limit.
+func TestLimitedTokenUpdatesKeepHiddenLinks(t *testing.T) {
+	t.Parallel()
+	s := harness.Start(t)
+	editor := s.Editor()
+	shop := editor.Project
+	billing := created(editor, "/api/projects", map[string]any{"name": "Billing"})
+	hidden := created(editor, "/api/monitors", monitorBody(shop, "https://example.com/shop"))
+	seen := created(editor, "/api/monitors", monitorBody(billing, "https://example.com/billing"))
+	added := created(editor, "/api/monitors", monitorBody(billing, "https://example.com/invoices"))
+	page := func(monitorIDs ...string) map[string]any {
+		return map[string]any{"project_id": billing, "title": "Billing", "slug": "billing-status", "monitor_ids": monitorIDs}
+	}
+	pageID := created(editor, "/api/pages", page(hidden, seen))
+	window := func(monitorIDs ...string) map[string]any {
+		return map[string]any{
+			"project_id": billing, "title": "Upgrade", "message": "Short", "page_id": pageID,
+			"monitor_ids": monitorIDs, "starts_at": windowStart, "ends_at": windowEnd,
+		}
+	}
+	maintenanceID := created(editor, "/api/maintenances", window(hidden, seen))
+	auth := editor.WithBearer(token(t, editor, statusScopes[:3], limitTo(billing)))
+
+	updated := auth.Put("/api/pages/"+pageID, page(added, seen)).Expect(200)
+	if got := ids(updated, "components", "monitor_id"); !slices.Equal(got, []string{added, seen}) {
+		t.Fatalf("the token's view of the page = %q\n%s", got, updated.Text())
+	}
+	saved := editor.Get("/api/pages/" + pageID).Expect(200)
+	if got := ids(saved, "components", "monitor_id"); !slices.Equal(got, []string{hidden, added, seen}) {
+		t.Fatalf("page components = %q, want the hidden monitor kept in its place", got)
+	}
+
+	auth.Put("/api/maintenances/"+maintenanceID, window(added)).Expect(200).Eq("monitor_ids", []string{added})
+	maintenances := editor.Get("/api/maintenances").Expect(200)
+	got := []string{}
+	for i := 0; i < maintenances.Len("0.monitor_ids"); i++ {
+		got = append(got, maintenances.Str("0.monitor_ids."+strconv.Itoa(i)))
+	}
+	slices.Sort(got)
+	want := []string{hidden, added}
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Fatalf("maintenance monitors = %q, want %q", got, want)
+	}
+}

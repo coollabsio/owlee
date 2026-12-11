@@ -318,13 +318,25 @@ func (s *service) createLinkHost(w http.ResponseWriter, r *http.Request) error {
 	if err := requireHostSite(ctx, s.a.DB, member, body.SiteID); err != nil {
 		return err
 	}
-	if _, err := s.a.DB.ExecContext(ctx,
+	workspace := member.WorkspaceID.String()
+	tx, err := s.a.DB.BeginImmediate(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := releaseHostname(ctx, tx, workspace, hostname, id); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx,
 		"INSERT INTO insight_link_hosts (id, workspace_id, site_id, hostname, note, enabled, created_at) "+
 			"VALUES ($1, $2, $3, $4, $5, $6, $7)",
-		id, member.WorkspaceID.String(), body.SiteID, hostname, note, enabledOf(body.Enabled), nowSecs()); err != nil {
+		id, workspace, body.SiteID, hostname, note, enabledOf(body.Enabled), nowSecs()); err != nil {
 		return mapDB(err)
 	}
-	if err := accounts.EnsureDomain(ctx, s.a.DB, member.WorkspaceID.String(), hostname); err != nil {
+	if err := accounts.EnsureDomain(ctx, tx, workspace, hostname); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
 		return err
 	}
 	return s.writeLinkHost(w, r, http.StatusCreated, id)
@@ -347,6 +359,9 @@ func (s *service) updateLinkHost(w http.ResponseWriter, r *http.Request) error {
 	if err := requireLinkHost(ctx, s.a.DB, member, id); err != nil {
 		return err
 	}
+	if err := requireHostLinksVisible(ctx, s.a.DB, member, id); err != nil {
+		return err
+	}
 	hostname, err := s.linkHostname(ctx, body.Hostname)
 	if err != nil {
 		return err
@@ -354,14 +369,26 @@ func (s *service) updateLinkHost(w http.ResponseWriter, r *http.Request) error {
 	if err := requireHostSite(ctx, s.a.DB, member, body.SiteID); err != nil {
 		return err
 	}
-	result, err := s.a.DB.ExecContext(ctx,
+	workspace := member.WorkspaceID.String()
+	tx, err := s.a.DB.BeginImmediate(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := releaseHostname(ctx, tx, workspace, hostname, id); err != nil {
+		return err
+	}
+	result, err := tx.ExecContext(ctx,
 		"UPDATE insight_link_hosts SET hostname = $1, note = $2, enabled = $3, site_id = $4 "+
 			"WHERE id = $5 AND workspace_id = $6",
-		hostname, noteOf(body.Note), enabledOf(body.Enabled), body.SiteID, id, member.WorkspaceID.String())
+		hostname, noteOf(body.Note), enabledOf(body.Enabled), body.SiteID, id, workspace)
 	if err := changedOne(result, mapDB(err)); err != nil {
 		return err
 	}
-	if err := accounts.EnsureDomain(ctx, s.a.DB, member.WorkspaceID.String(), hostname); err != nil {
+	if err := accounts.EnsureDomain(ctx, tx, workspace, hostname); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
 		return err
 	}
 	return s.writeLinkHost(w, r, http.StatusOK, id)
@@ -378,6 +405,9 @@ func (s *service) deleteLinkHost(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	id := r.PathValue("id")
 	if err := requireLinkHost(ctx, s.a.DB, member, id); err != nil {
+		return err
+	}
+	if err := requireHostLinksVisible(ctx, s.a.DB, member, id); err != nil {
 		return err
 	}
 	result, err := s.a.DB.ExecContext(ctx, "DELETE FROM insight_link_hosts WHERE id = $1 AND workspace_id = $2",
@@ -411,6 +441,36 @@ func (s *service) linkHostname(ctx context.Context, raw string) (string, error) 
 		return "", conflict()
 	}
 	return hostname, nil
+}
+
+// releaseHostname lets a workspace take a hostname from a host row of another
+// workspace when a verified domain of the caller covers the hostname and no
+// verified domain of the holder does. The holder's host could not redirect
+// anyway. It keeps its id, settings, and links, but gets the placeholder
+// hostname `<id>.released.invalid` and is disabled, so the holder can give it
+// another hostname. In all other cases the save meets the UNIQUE hostname and
+// gets 409.
+func releaseHostname(ctx context.Context, tx platform.Querier, workspaceID, hostname, selfID string) error {
+	var holderID, holderWorkspace string
+	err := tx.QueryRowContext(ctx, "SELECT id, workspace_id FROM insight_link_hosts WHERE hostname = $1 AND id <> $2",
+		hostname, selfID).Scan(&holderID, &holderWorkspace)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil || holderWorkspace == workspaceID {
+		return err
+	}
+	ours, err := accounts.Covered(ctx, tx, workspaceID, hostname)
+	if err != nil || !ours {
+		return err
+	}
+	theirs, err := accounts.Covered(ctx, tx, holderWorkspace, hostname)
+	if err != nil || theirs {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, "UPDATE insight_link_hosts SET hostname = $1, enabled = 0 WHERE id = $2",
+		holderID+".released.invalid", holderID)
+	return err
 }
 
 type linkHostRow struct {

@@ -887,6 +887,32 @@ func updatePage(ctx context.Context, db platform.Querier, page *Page) error {
 	return err
 }
 
+// savePage writes page with write and, in the same transaction, clears the
+// hostname of squatter, the page it takes the hostname from.
+func savePage(ctx context.Context, db *platform.Database, page *Page, squatter *platform.ID, write func(context.Context, platform.Querier, *Page) error) error {
+	tx, err := db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if squatter != nil {
+		_, err := tx.ExecContext(ctx, "UPDATE status_pages SET hostname = NULL, updated_at = $1 WHERE id = $2",
+			page.UpdatedAt.Millis(), squatter.String())
+		if err != nil {
+			return err
+		}
+	}
+	if err := write(ctx, tx, page); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func projectWorkspace(ctx context.Context, db platform.Querier, projectID platform.ID) (platform.ID, error) {
+	var workspaceID platform.ID
+	return workspaceID, db.QueryRowContext(ctx, "SELECT workspace_id FROM projects WHERE id = $1", projectID.String()).Scan(&workspaceID)
+}
+
 type Component struct {
 	ID          platform.ID
 	MonitorID   platform.ID

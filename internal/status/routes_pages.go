@@ -108,6 +108,24 @@ func (s shown) maintenance(view maintenanceResponse) maintenanceResponse {
 	return view
 }
 
+// keepHidden merges the monitor links of an update. The body lists only the
+// monitors the caller sees, so a saved link outside its limit stays in its
+// place, the body fills the other places in order, and the rest of the body
+// comes last.
+func keepHidden[T any](s shown, saved, body []T, monitorID func(T) platform.ID) []T {
+	merged := make([]T, 0, len(saved)+len(body))
+	next := 0
+	for _, link := range saved {
+		if !s.monitor(monitorID(link)) {
+			merged = append(merged, link)
+		} else if next < len(body) {
+			merged = append(merged, body[next])
+			next++
+		}
+	}
+	return append(merged, body[next:]...)
+}
+
 func (h handlers) listPages(w http.ResponseWriter, r *http.Request) error {
 	member, err := h.a.RequireMember(r)
 	if err != nil {
@@ -165,7 +183,8 @@ func (h handlers) createPage(w http.ResponseWriter, r *http.Request) error {
 	if other != nil {
 		return app.Conflict("That status page slug is already in use.")
 	}
-	if page.Hostname, err = h.pageHostname(ctx, body.Hostname, nil); err != nil {
+	var squatter *platform.ID
+	if page.Hostname, squatter, err = h.pageHostname(ctx, member, body.Hostname, nil); err != nil {
 		return err
 	}
 	names, err := h.componentNames(ctx, member, body.MonitorIDs)
@@ -175,7 +194,7 @@ func (h handlers) createPage(w http.ResponseWriter, r *http.Request) error {
 	now := platform.Now()
 	page.ID, page.ProjectID, page.CreatedAt, page.UpdatedAt = platform.NewID(), projectID, now, now
 	page.Published = body.Published == nil || *body.Published
-	if err := insertPage(ctx, h.a.DB, page); err != nil {
+	if err := savePage(ctx, h.a.DB, page, squatter, insertPage); err != nil {
 		return err
 	}
 	if err := ensureHostDomain(ctx, h.a.DB, member, page.Hostname); err != nil {
@@ -250,20 +269,34 @@ func (h handlers) updatePage(w http.ResponseWriter, r *http.Request) error {
 	if other != nil && other.ID != id {
 		return app.Conflict("That status page slug is already in use.")
 	}
-	if page.Hostname, err = h.pageHostname(ctx, body.Hostname, &id); err != nil {
+	var squatter *platform.ID
+	if page.Hostname, squatter, err = h.pageHostname(ctx, member, body.Hostname, &id); err != nil {
 		return err
 	}
 	names, err := h.componentNames(ctx, member, body.MonitorIDs)
 	if err != nil {
 		return err
 	}
+	shown, err := h.shownTo(ctx, member)
+	if err != nil {
+		return err
+	}
+	parts, err := components(ctx, h.a.DB, id)
+	if err != nil {
+		return err
+	}
+	saved := make([]namedMonitor, 0, len(parts))
+	for _, part := range parts {
+		saved = append(saved, namedMonitor{Name: part.Name, ID: part.MonitorID})
+	}
+	names = keepHidden(shown, saved, names, func(monitor namedMonitor) platform.ID { return monitor.ID })
 	now := platform.Now()
 	page.ID, page.ProjectID, page.CreatedAt, page.UpdatedAt = id, existing.ProjectID, existing.CreatedAt, now
 	page.Published = existing.Published
 	if body.Published != nil {
 		page.Published = *body.Published
 	}
-	if err := updatePage(ctx, h.a.DB, page); err != nil {
+	if err := savePage(ctx, h.a.DB, page, squatter, updatePage); err != nil {
 		return err
 	}
 	if err := ensureHostDomain(ctx, h.a.DB, member, page.Hostname); err != nil {
@@ -273,7 +306,7 @@ func (h handlers) updatePage(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	app.Audit(ctx, h.a.DB, member, "page.updated", "page", &id, now)
-	view, err := h.pageView(ctx, page, shownAll)
+	view, err := h.pageView(ctx, page, shown)
 	if err != nil {
 		return err
 	}
@@ -284,35 +317,62 @@ func (h handlers) updatePage(w http.ResponseWriter, r *http.Request) error {
 // pageHostname is the clean custom hostname of the page with id, nil when
 // raw is empty. A hostname serves one page or one short-link host, and never
 // the Owlee server's own hostname.
-func (h handlers) pageHostname(ctx context.Context, raw *string, id *platform.ID) (*string, error) {
+//
+// A hostname is saved before its domain is verified, so another workspace can
+// hold one it cannot serve. When a verified domain of the member's workspace
+// covers the hostname and none of the holder's does, the member takes it over:
+// squatter is the page to clear the hostname from.
+func (h handlers) pageHostname(ctx context.Context, member *app.Member, raw *string, id *platform.ID) (hostname *string, squatter *platform.ID, err error) {
 	if raw == nil || strings.TrimSpace(*raw) == "" {
-		return nil, nil
+		return nil, nil, nil
 	}
-	hostname, message := accounts.CleanHost(*raw)
+	clean, message := accounts.CleanHost(*raw)
 	if message != "" {
-		return nil, app.Field("hostname", message)
+		return nil, nil, app.Field("hostname", message)
 	}
-	if !accounts.DNSName(hostname) {
-		return nil, app.Field("hostname", accounts.DNSNameMessage)
+	if !accounts.DNSName(clean) {
+		return nil, nil, app.Field("hostname", accounts.DNSNameMessage)
 	}
-	if own, ok := accounts.OriginHost(h.a.Config.PublicOrigin); ok && own == hostname {
-		return nil, app.Field("hostname", "This is the Owlee server's own hostname. The page is at /status/{slug} there.")
+	if own, ok := accounts.OriginHost(h.a.Config.PublicOrigin); ok && own == clean {
+		return nil, nil, app.Field("hostname", "This is the Owlee server's own hostname. The page is at /status/{slug} there.")
 	}
-	other, err := pageByHostname(ctx, h.a.DB, hostname)
+	other, err := pageByHostname(ctx, h.a.DB, clean)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if other != nil && (id == nil || other.ID != *id) {
-		return nil, app.Conflict("That hostname is already in use.")
+		takes, err := h.takesHostname(ctx, member, other, clean)
+		if err != nil {
+			return nil, nil, err
+		}
+		if !takes {
+			return nil, nil, app.Conflict("That hostname is already in use.")
+		}
+		return &clean, &other.ID, nil
 	}
-	use, err := accounts.HostInUse(ctx, h.a.DB, hostname)
+	use, err := accounts.HostInUse(ctx, h.a.DB, clean)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if use == accounts.HostLinks {
-		return nil, app.Conflict("That hostname is already in use.")
+		return nil, nil, app.Conflict("That hostname is already in use.")
 	}
-	return &hostname, nil
+	return &clean, nil, nil
+}
+
+// takesHostname reports whether member's workspace proves hostname, which
+// holder, a page of another workspace, holds without that proof.
+func (h handlers) takesHostname(ctx context.Context, member *app.Member, holder *Page, hostname string) (bool, error) {
+	holderWorkspace, err := projectWorkspace(ctx, h.a.DB, holder.ProjectID)
+	if err != nil || holderWorkspace == member.WorkspaceID {
+		return false, err
+	}
+	ours, err := accounts.Covered(ctx, h.a.DB, member.WorkspaceID.String(), hostname)
+	if err != nil || !ours {
+		return false, err
+	}
+	theirs, err := accounts.Covered(ctx, h.a.DB, holderWorkspace.String(), hostname)
+	return !theirs, err
 }
 
 // ensureHostDomain lists a new hostname under the workspace's domains, where
@@ -762,13 +822,18 @@ func (h handlers) updateMaintenance(w http.ResponseWriter, r *http.Request) erro
 	if err != nil {
 		return err
 	}
+	shown, err := h.shownTo(ctx, member)
+	if err != nil {
+		return err
+	}
+	maintenance.MonitorIDs = keepHidden(shown, existing.MonitorIDs, maintenance.MonitorIDs, func(id platform.ID) platform.ID { return id })
 	now := platform.Now()
 	maintenance.ID, maintenance.ProjectID, maintenance.CreatedAt = id, existing.ProjectID, existing.CreatedAt
 	if err := updateMaintenance(ctx, h.a.DB, maintenance, now); err != nil {
 		return err
 	}
 	app.Audit(ctx, h.a.DB, member, "maintenance.updated", "maintenance", &id, now)
-	app.WriteJSON(w, http.StatusOK, presentMaintenance(maintenance, now))
+	app.WriteJSON(w, http.StatusOK, shown.maintenance(presentMaintenance(maintenance, now)))
 	return nil
 }
 

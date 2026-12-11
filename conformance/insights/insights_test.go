@@ -589,6 +589,43 @@ func TestAVerifiedDomainDoesNotCoverAnotherWorkspace(t *testing.T) {
 	}
 }
 
+// An unverified host of another workspace does not keep a hostname from the
+// workspace that verified its domain. The squatter's host keeps its links, is
+// disabled, and gets a placeholder hostname.
+func TestAVerifiedDomainTakesALinkHostnameFromAnUnverifiedHolder(t *testing.T) {
+	t.Parallel()
+	s := productionApp(t)
+	owner := s.Editor()
+	squatter := s.Editor()
+	squatted := createLink(squatter, "go.brand.test", "launch")
+	squatterHost := squatted.Str("host_id")
+	// hook: sql the TXT lookup uses the system resolver, which a test cannot answer
+	s.Exec("UPDATE domains SET verified = 0")
+
+	// Without a verified domain the owner cannot take it.
+	owner.Post("/api/link-hosts", map[string]any{"hostname": "go.brand.test"}).Expect(409)
+	domain := owner.Post("/api/domains", map[string]any{"domain": "brand.test"}).Expect(201).Str("id")
+	// hook: sql the TXT lookup uses the system resolver, which a test cannot answer
+	s.Exec("UPDATE domains SET verified = 1 WHERE id = $1", domain)
+
+	host := createLinkHost(owner, "go.brand.test").Eq("verified", true)
+	owner.Post("/api/links", map[string]any{
+		"project_id": owner.Project, "host_id": host.Str("id"), "slug": "spring", "destination": "https://brand.test/spring",
+	}).Expect(201)
+	if r := visit(s, "/spring", "go.brand.test", nil); !redirected(r) || r.Header.Get("Location") != "https://brand.test/spring" {
+		t.Fatalf("GET go.brand.test/spring = %d Location %q", r.Status, r.Header.Get("Location"))
+	}
+	released := squatter.Get("/api/link-hosts").Expect(200)
+	released.Eq("0.id", squatterHost).Eq("0.hostname", squatterHost+".released.invalid").Eq("0.enabled", false)
+	squatter.Get("/api/links/"+squatted.Str("id")).Expect(200).Eq("host_id", squatterHost)
+
+	// A holder with a verified domain keeps the hostname, also against a workspace that verified it too.
+	// hook: sql the squatter verifies brand.test too
+	s.Exec("UPDATE domains SET verified = 1")
+	squatter.Put("/api/link-hosts/"+squatterHost, map[string]any{"hostname": "go.brand.test"}).Expect(409)
+	owner.Get("/api/link-hosts").Expect(200).Eq("0.hostname", "go.brand.test")
+}
+
 func TestSqliteAcceptsConcurrentPageviews(t *testing.T) {
 	t.Parallel()
 	s := harness.Start(t,

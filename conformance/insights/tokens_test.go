@@ -125,6 +125,33 @@ func TestALimitedTokenCannotPutALinkOnAHiddenHost(t *testing.T) {
 	limited.Get("/api/links/"+created).Expect(200).Eq("host_id", shopHost)
 }
 
+// A host can carry links of projects other than its site's, and they go with
+// the host, so a limited token cannot change or delete a host with a hidden link.
+func TestALimitedTokenCannotDeleteTheLinksOfHiddenProjectsWithTheirHost(t *testing.T) {
+	t.Parallel()
+	s := harness.Start(t)
+	editor := s.Editor()
+	blog := editor.Post("/api/projects", map[string]any{"name": "Blog"}).Expect(201).Str("id")
+	shopSite := createSite(editor, "coolify.io").Str("id")
+	host := editor.Post("/api/link-hosts", map[string]any{"hostname": "l.coolify.io", "site_id": shopSite}).Expect(201)
+	// hook: sql the TXT lookup uses the system resolver, which a test cannot answer
+	s.Exec("UPDATE domains SET verified = 1")
+	blogLink := editor.Post("/api/links", map[string]any{
+		"project_id": blog, "host_id": host.Str("id"), "slug": "blog", "destination": "https://example.org",
+	}).Expect(201).Str("id")
+	limited := token(editor, []string{"insights:read", "insights:write", "insights:delete"}, only(editor.Project))
+	wantIDs(t, limited.Get("/api/link-hosts"), host.Str("id"))
+
+	limited.Put("/api/link-hosts/"+host.Str("id"), map[string]any{"hostname": "l.coolify.io", "site_id": shopSite, "enabled": false}).
+		Problem(403, "resource_not_allowed")
+	limited.Delete("/api/link-hosts/"+host.Str("id")).Problem(403, "resource_not_allowed")
+	editor.Get("/api/links/"+blogLink).Expect(200).Eq("host_id", host.Str("id"))
+	editor.Get("/api/link-hosts").Expect(200).Eq("0.id", host.Str("id")).Eq("0.enabled", true)
+
+	editor.Delete("/api/links/" + blogLink).Expect(204)
+	limited.Delete("/api/link-hosts/" + host.Str("id")).Expect(204)
+}
+
 // Domains gate ingest for the whole workspace, so a limited token gets 403.
 func TestALimitedTokenCannotReachDomains(t *testing.T) {
 	t.Parallel()

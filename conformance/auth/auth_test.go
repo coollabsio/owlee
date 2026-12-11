@@ -536,3 +536,21 @@ func TestOnlyAdminsManageAccountsAndOnlyRootManagesAdmins(t *testing.T) {
 		}
 	}
 }
+
+// The audit trail is for editors, so the overview shows a read-only member no
+// activity.
+func TestOverviewShowsActivityOnlyToEditors(t *testing.T) {
+	t.Parallel()
+	s := harness.Start(t)
+	owner := s.Owner()
+	member := s.Member(owner)
+	owner.Post("/api/api-tokens", map[string]any{
+		"name": "CI", "scopes": []string{"status:read"}, "expires_in_days": nil, "resources": nil,
+	}).Expect(201)
+
+	if owner.Get("/api/overview").Expect(200).Len("activity") == 0 {
+		t.Fatal("the owner sees no activity")
+	}
+	member.Get("/api/audit").Expect(403)
+	member.Get("/api/overview").Expect(200).Eq("activity", []any{})
+}
