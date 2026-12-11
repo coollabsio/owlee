@@ -142,7 +142,13 @@ Owlee has no SDK of its own. It accepts the protocols of existing SDKs: Sentry f
 | Mobile app | [PostHog mobile SDK](#posthog-sdks) | PostHog mobile SDK or Sentry mobile SDK | Not supported | PostHog mobile SDK for logs, or OpenTelemetry |
 | Server | PostHog server SDK | Sentry server SDK or posthog-node | - | OpenTelemetry SDK or Collector |
 
-- Owlee stores only the `event` items of a Sentry envelope, and replays from the browser SDK. Sentry transactions, spans, and logs are ignored: send traces and logs with OpenTelemetry.
+- Owlee stores only the `event` items of a Sentry envelope, and replays from the browser SDK. Owlee ignores all other items and still answers 200, so the SDK shows no error. Send traces and logs with OpenTelemetry. Owlee ignores these items:
+  - Transactions and spans (tracing).
+  - Logs.
+  - Cron check-ins (`captureCheckIn`, `withMonitor`).
+  - User feedback (`captureFeedback`, the feedback widget, `captureUserFeedback`).
+  - Sessions (release health).
+  - Attachments.
 - The only debug files Owlee reads are ProGuard and R8 mappings, so the Java frames of an Android build shrunk by R8 are readable once its mapping is uploaded ([Errors](#errors)). Owlee does not read dSYMs, so frames of a stripped iOS build show addresses only.
 - One PostHog SDK can send a site's analytics, errors, and logs. Errors and logs are off until an editor names an error app and a telemetry source for the site ([PostHog SDKs](#posthog-sdks)). Turn on error capture in one SDK only, or each error is stored twice.
 - posthog-js recordings are stored as replays of the error app that the site names, when that app stores replays. Recordings from the PostHog mobile SDKs are not supported yet ([#66](https://github.com/coollabsio/owlee/issues/66)).
