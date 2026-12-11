@@ -11,7 +11,9 @@ import (
 
 // protoCheck walks an OTLP protobuf body and returns the error the API answers
 // with: a known field with another wire type, a string that is not UTF-8,
-// nesting past protoRecursionLimit, or broken framing.
+// nesting past protoRecursionLimit, or broken framing. It returns
+// errTooManyItems when the body holds more than maxOTLPItems log records or
+// spans.
 // A body it accepts unmarshals in Go to the same message.
 func protoCheck(body []byte, md protoreflect.MessageDescriptor) error {
 	w := &protoWalker{data: body}
@@ -54,8 +56,9 @@ var protoWireTypes = [...]string{"Varint", "SixtyFourBit", "LengthDelimited", "S
 // protoWalker reads the whole body as one buffer, so a field that runs
 // past the end of its message is read and then refused by the length check.
 type protoWalker struct {
-	data []byte
-	pos  int
+	data  []byte
+	pos   int
+	items int // log records and spans read so far
 }
 
 func (w *protoWalker) remaining() int { return len(w.data) - w.pos }
@@ -145,6 +148,11 @@ func (w *protoWalker) known(fd protoreflect.FieldDescriptor, wireType protowire.
 		}
 		if ctx == 0 {
 			return protoFail("recursion limit reached")
+		}
+		if otlpItem(fd.Message()) {
+			if w.items++; w.items > maxOTLPItems {
+				return errTooManyItems
+			}
 		}
 		return w.delimited(func() error {
 			tag, wireType, err := w.key()

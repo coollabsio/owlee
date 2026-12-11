@@ -12,6 +12,7 @@ import (
 	metricspb "go.opentelemetry.io/proto/otlp/metrics/v1"
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
 // Encoding is one of the two body encodings OTLP/HTTP defines.
@@ -99,18 +100,39 @@ func countPoints(body []byte, encoding Encoding) (uint64, error) {
 	return count, nil
 }
 
+// maxOTLPItems is the most log records or spans one request can hold. The
+// OpenTelemetry SDKs export batches of 512, and the Collector's batch
+// processor of about 8192. Each item takes memory before the daily cap is
+// checked, so a request above it is refused with 413.
+const maxOTLPItems = 16_384
+
+var errTooManyItems = errors.New("the body holds more than " + strconv.Itoa(maxOTLPItems) + " log records or spans")
+
+// otlpItem is a message that maxOTLPItems counts.
+func otlpItem(md protoreflect.MessageDescriptor) bool {
+	name := md.FullName()
+	return name == "opentelemetry.proto.logs.v1.LogRecord" || name == "opentelemetry.proto.trace.v1.Span"
+}
+
+// decode reads the body into message. A body with more than maxOTLPItems
+// items is errTooManyItems, found before the message is built.
 func decode(body []byte, encoding Encoding, message proto.Message) error {
 	if encoding == Protobuf {
 		err := protoCheck(body, message.ProtoReflect().Descriptor())
 		if err == nil {
 			err = proto.Unmarshal(body, message)
 		}
+		if errors.Is(err, errTooManyItems) {
+			return err
+		}
 		if err != nil {
 			return errors.New("the body is not a valid OTLP protobuf message: " + err.Error())
 		}
 		return nil
 	}
-	if err := decodeOTLPJSON(body, message); err != nil {
+	if err := decodeOTLPJSON(body, message); errors.Is(err, errTooManyItems) {
+		return err
+	} else if err != nil {
 		return errors.New("the body is not valid OTLP JSON: " + err.Error())
 	}
 	return nil

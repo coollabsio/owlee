@@ -243,6 +243,25 @@ func TestAPackedSnapshotInflatesWithinTheSegmentLimit(t *testing.T) {
 	})
 }
 
+func TestTheSessionsOfOneRequestInflateWithinOneSegmentLimit(t *testing.T) {
+	each(t, func(t *testing.T, env *apptest.Env) {
+		h := replayHarness(t, env)
+		target, _, publicID, domain := recordingSite(t, h, true)
+		env.App.Config.Ingest.ReplayMaxSegmentBytes = 64 * 1024
+		// Each session inflates to 30 KiB, below the limit. The three together are above it.
+		var events []any
+		for range 3 {
+			event := snapshot(publicID, newUUID(), domain, time.Now().UnixMilli())
+			event["properties"].(map[string]any)["$snapshot_data"].([]any)[1].(map[string]any)["data"] = packed(strings.Repeat("a", 30<<10))
+			events = append(events, event)
+		}
+		refused := record(t, env, domain, events...)
+		problem(t, refused, 400, "bad_request")
+		equal(t, text(refused.json(t), "detail"), "malformed replay: recording exceeds the size limit")
+		equal(t, count(t, env, "SELECT CAST(COUNT(*) AS BIGINT) FROM replays WHERE app_id = $1", target.id), int64(0))
+	})
+}
+
 func TestConcurrentPostHogRecordingsOfOneSessionTakeTheirOwnSegments(t *testing.T) {
 	each(t, func(t *testing.T, env *apptest.Env) {
 		h := replayHarness(t, env)

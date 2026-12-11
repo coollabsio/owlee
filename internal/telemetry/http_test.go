@@ -454,6 +454,54 @@ func TestRefusesBadTokensBodiesAndTypes(t *testing.T) {
 	})
 }
 
+func TestRefusesMoreThan16384LogRecordsOrSpansWith413(t *testing.T) {
+	apptest.Each(t, func(t *testing.T, env *apptest.Env) {
+		h := newHarness(t, env)
+		src := h.source("api")
+		const over = 16_385
+		records := make([]*logspb.LogRecord, over)
+		for i := range records {
+			records[i] = &logspb.LogRecord{}
+		}
+		logs, err := proto.Marshal(&logscollector.ExportLogsServiceRequest{ResourceLogs: []*logspb.ResourceLogs{
+			{ScopeLogs: []*logspb.ScopeLogs{{LogRecords: records[:over/2]}}},
+			{ScopeLogs: []*logspb.ScopeLogs{{LogRecords: records[over/2:]}}},
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		spans := make([]*tracepb.Span, over)
+		for i := range spans {
+			spans[i] = &tracepb.Span{}
+		}
+		traces, err := proto.Marshal(&tracecollector.ExportTraceServiceRequest{ResourceSpans: []*tracepb.ResourceSpans{
+			{ScopeSpans: []*tracepb.ScopeSpans{{Spans: spans}}},
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		empty := strings.TrimSuffix(strings.Repeat("{},", over), ",")
+		// A struct can also be an array of its fields: [resource, scopeLogs].
+		jsonLogs := []byte(`{"resourceLogs":[[null,[{"logRecords":[` + empty + `]}]]]}`)
+		jsonSpans := []byte(`{"resourceSpans":[{"scopeSpans":[{"spans":[` + empty + `]}]}]}`)
+
+		for _, refused := range []hit{
+			h.otlp("logs", src.token, protobufType, logs),
+			h.otlp("logs", src.token, jsonType, jsonLogs),
+			h.otlp("traces", src.token, protobufType, traces),
+			h.otlp("traces", src.token, jsonType, jsonSpans),
+		} {
+			equal(t, refused.status, 413)
+		}
+		equal(t, h.count("SELECT COUNT(*) FROM logs WHERE source_id = $1", src.id), int64(0))
+		equal(t, h.count("SELECT COUNT(*) FROM spans WHERE source_id = $1", src.id), int64(0))
+
+		// One item less is accepted.
+		accepted := h.otlp("logs", src.token, jsonType, []byte(`{"resourceLogs":[{"scopeLogs":[{"logRecords":[`+empty[3:]+`]}]}]}`))
+		equal(t, accepted.status, 200)
+	})
+}
+
 func TestOtherWorkspacesAndMembers(t *testing.T) {
 	apptest.Each(t, func(t *testing.T, env *apptest.Env) {
 		h := newHarness(t, env)

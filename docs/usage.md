@@ -181,7 +181,7 @@ The Sentry browser SDK records the page with [rrweb](https://github.com/rrweb-io
 
 - **Errors > Replays** lists the replays of all apps, with filters for app, page URL, release, environment, and errors. The replay page plays a replay, marks its errors on a timeline, and lists its clicks and page changes. An error event that has a replay shows **Watch replay**.
 - Allowed domains and inbound filters apply to replays. Error caps, the error buckets, and spike protection do not. A replay has its own limits: a daily byte cap and a cap on new replays each UTC hour, set for each app (512 MiB and 1,000 by default), and the token buckets `OWLEE_REPLAY_RATE_APP_PER_MIN` (1,200) and `OWLEE_REPLAY_RATE_IP_PER_MIN` (120). A replay that goes over a limit is dropped with a `replay` rate limit. An error event in the same envelope is still stored.
-- One part of a recording can be at most `OWLEE_REPLAY_MAX_SEGMENT_BYTES` (64 MiB) after it is inflated. Replays are deleted `OWLEE_REPLAY_RETENTION_DAYS` (14) days after the last part arrived.
+- One part of a recording can be at most `OWLEE_REPLAY_MAX_SEGMENT_BYTES` (64 MiB) after it is inflated. All sessions in one PostHog `/s/` request share this limit. Replays are deleted `OWLEE_REPLAY_RETENTION_DAYS` (14) days after the last part arrived.
 - The player runs in `/replay-player.html` with its own strict CSP. The recorded page is rebuilt in an iframe with no script permission, so recorded scripts never run, and the CSP blocks requests to other hosts. Stylesheets and fonts that the SDK could not copy into the recording therefore do not load.
 - An API token needs `replays:read` to download a recording. `errors:read` gives the replay list and details.
 
@@ -200,7 +200,7 @@ OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer <token>"
 
 - Owlee accepts OTLP/HTTP on `POST /otlp/v1/logs`, `/otlp/v1/traces`, and `/otlp/v1/metrics`, in protobuf (`application/x-protobuf`) and JSON (`application/json`), optionally gzip. The answer uses the encoding of the request. gRPC is not supported.
 - Logs and spans are stored. Metrics are not stored yet: they answer `200` with every data point in `partial_success`.
-- A wrong token is `401`, a bad body `400`, and a body above `OWLEE_OTLP_MAX_BODY_BYTES` (4 MiB, before and after gzip) `413`. Each source and each client IP has a token bucket (`OWLEE_OTLP_RATE_SOURCE_*`, `OWLEE_OTLP_RATE_IP_*`, 600 requests a minute). A full bucket is `429` with `Retry-After`.
+- A wrong token is `401`, a bad body `400`, and a body above `OWLEE_OTLP_MAX_BODY_BYTES` (4 MiB, before and after gzip) `413`. A request with more than 16384 log records or spans is also `413`. Each source and each client IP has a token bucket (`OWLEE_OTLP_RATE_SOURCE_*`, `OWLEE_OTLP_RATE_IP_*`, 600 requests a minute). A full bucket is `429` with `Retry-After`.
 - Each source may store `OWLEE_LOG_DAILY_QUOTA` log records per UTC day (1,000,000), or its own cap. A request that passes the cap stores what fits and reports the rest in `partial_success`. When nothing fits, the answer is `429` with `Retry-After` until 00:00 UTC.
 - Owlee answers after the rows are committed. A crash after the answer loses nothing.
 - A record keeps at most 64 attributes, keys of 128 characters, values of 1 KiB, and a body of 16 KiB. Longer parts are cut. Secrets are filtered as for errors, and `client.address`, `source.address`, and `net.peer.ip` are removed.

@@ -77,12 +77,12 @@ func (h *handlers) posthogRecording(r *http.Request, appID string, snapshots []m
 // posthogSegments makes one segment of each session in the request, in the
 // order the sessions first appear. posthog-js sends one session and window
 // per request. maxInflated bounds each segment's JSON, and the packed fields
-// inflate within it.
+// of all sessions in the request inflate within it together.
 func posthogSegments(r *http.Request, snapshots []map[string]any, maxInflated int) ([]*replaySegment, error) {
 	var segments []*replaySegment
 	bySession := map[string]*replaySegment{}
 	events := map[*replaySegment][]any{}
-	budget := map[*replaySegment]int{}
+	left := maxInflated
 	for _, snapshot := range snapshots {
 		props, _ := snapshot["properties"].(map[string]any)
 		session, _ := props["$session_id"].(string)
@@ -117,7 +117,7 @@ func posthogSegments(r *http.Request, snapshots []map[string]any, maxInflated in
 			}
 			event["request"] = request
 			segment.event = event
-			bySession[replayID], budget[segment] = segment, maxInflated
+			bySession[replayID] = segment
 			segments = append(segments, segment)
 		}
 		for _, item := range data {
@@ -125,11 +125,10 @@ func posthogSegments(r *http.Request, snapshots []map[string]any, maxInflated in
 			if !ok {
 				return nil, replayError("a snapshot is not an object")
 			}
-			left, err := unpackRRWeb(event, budget[segment])
-			if err != nil {
+			var err error
+			if left, err = unpackRRWeb(event, left); err != nil {
 				return nil, err
 			}
-			budget[segment] = left
 			addRRWebFacts(segment, event)
 			events[segment] = append(events[segment], event)
 		}

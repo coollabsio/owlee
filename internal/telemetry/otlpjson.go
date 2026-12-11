@@ -42,8 +42,55 @@ func decodeOTLPJSON(body []byte, message proto.Message) error {
 	if err != nil {
 		return err
 	}
+	if countJSONItems(message.ProtoReflect().Descriptor(), root) > maxOTLPItems {
+		return errTooManyItems
+	}
 	clearInvalidIDs(&root)
 	return decodeStruct(message.ProtoReflect(), root, false)
+}
+
+// countJSONItems counts the log records and spans in value, a message md as
+// an object or as an array of its fields. It reads the message fields only,
+// and stops at a flattened message, which holds no items.
+func countJSONItems(md protoreflect.MessageDescriptor, value strictjson.Value) int {
+	if jsonFlattened[md.Name()] {
+		return 0
+	}
+	fields := regularFields(md)
+	count := 0
+	visit := func(fd protoreflect.FieldDescriptor, value strictjson.Value) {
+		if fd.Kind() != protoreflect.MessageKind {
+			return
+		}
+		items := []strictjson.Value{value}
+		if fd.IsList() {
+			items = value.Items
+		}
+		if otlpItem(fd.Message()) {
+			count += len(items)
+			return
+		}
+		for _, item := range items {
+			count += countJSONItems(fd.Message(), item)
+		}
+	}
+	switch value.Kind {
+	case strictjson.Object:
+		for _, member := range value.Members {
+			for _, fd := range fields {
+				if fd.JSONName() == member.Key {
+					visit(fd, member.Value)
+				}
+			}
+		}
+	case strictjson.Array:
+		for i, item := range value.Items {
+			if i < len(fields) {
+				visit(fields[i], item)
+			}
+		}
+	}
+	return count
 }
 
 // clearInvalidIDs empties a trace or span id that is not even-length hex, as

@@ -105,16 +105,14 @@ func intake(a *app.App, w http.ResponseWriter, r *http.Request, signal Signal, f
 	case Logs:
 		request, err := decodeLogs(body, encoding)
 		if err != nil {
-			a.TelemetryIntake.Dropped(key, app.DropMalformed)
-			otlpError(w, encoding, http.StatusBadRequest, err.Error())
+			refuseBody(a, w, key, encoding, err)
 			return
 		}
 		b.logs = normalizeLogs(request, received)
 	case Traces:
 		request, err := decodeTraces(body, encoding)
 		if err != nil {
-			a.TelemetryIntake.Dropped(key, app.DropMalformed)
-			otlpError(w, encoding, http.StatusBadRequest, err.Error())
+			refuseBody(a, w, key, encoding, err)
 			return
 		}
 		b.spans, invalid = normalizeSpans(request, received)
@@ -559,6 +557,17 @@ func readOTLPBody(a *app.App, r *http.Request) ([]byte, int) {
 		return nil, http.StatusBadRequest
 	}
 	return body, 0
+}
+
+// refuseBody answers a body that does not decode: 413 for too many items,
+// else 400.
+func refuseBody(a *app.App, w http.ResponseWriter, key string, encoding Encoding, err error) {
+	a.TelemetryIntake.Dropped(key, app.DropMalformed)
+	status := http.StatusBadRequest
+	if errors.Is(err, errTooManyItems) {
+		status = http.StatusRequestEntityTooLarge
+	}
+	otlpError(w, encoding, status, err.Error())
 }
 
 // otlpError writes a google.rpc.Status with the gRPC code the OTLP specification asks for.
