@@ -79,11 +79,8 @@ type IngestConfig struct {
 	ErrorKeepFirst        int64
 	ErrorSampleWindowSecs int64
 	DomainRecheckSecs     int64
-	// nil leaves the Settings value. Applied until the root user saves quotas.
-	ErrorDailyQuota     *int64
-	AnalyticsDailyQuota *int64
-	LoginRateIPPerMin   uint32
-	LoginRateIPBurst    uint32
+	LoginRateIPPerMin     uint32
+	LoginRateIPBurst      uint32
 	// Failed passwords per account and client address. The limit for the
 	// account across all addresses is 5 times this rate and 20 times the burst.
 	LoginRateAccountPerMin uint32
@@ -695,15 +692,6 @@ func applyIngestEnv(ingest *IngestConfig) error {
 			return err
 		}
 	}
-	quota := func(name string, target **int64) step {
-		return func() error {
-			value, set, err := envPositive(name)
-			if err == nil && set {
-				*target = &value
-			}
-			return err
-		}
-	}
 	steps := []step{
 		size("OWLEE_ERROR_MAX_BODY_BYTES", &ingest.ErrorMaxBodyBytes),
 		size("OWLEE_ANALYTICS_MAX_BODY_BYTES", &ingest.AnalyticsMaxBodyBytes),
@@ -740,8 +728,6 @@ func applyIngestEnv(ingest *IngestConfig) error {
 		positive("OWLEE_ERROR_KEEP_FIRST", &ingest.ErrorKeepFirst, 1),
 		positive("OWLEE_ERROR_SAMPLE_WINDOW_SECS", &ingest.ErrorSampleWindowSecs, 1),
 		positive("OWLEE_DOMAIN_RECHECK_SECS", &ingest.DomainRecheckSecs, 60),
-		quota("OWLEE_ERROR_DAILY_QUOTA", &ingest.ErrorDailyQuota),
-		quota("OWLEE_ANALYTICS_DAILY_QUOTA", &ingest.AnalyticsDailyQuota),
 		rate("OWLEE_LOGIN_RATE_IP_PER_MIN", &ingest.LoginRateIPPerMin),
 		rate("OWLEE_LOGIN_RATE_IP_BURST", &ingest.LoginRateIPBurst),
 		rate("OWLEE_LOGIN_RATE_ACCOUNT_PER_MIN", &ingest.LoginRateAccountPerMin),

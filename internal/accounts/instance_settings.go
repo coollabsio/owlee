@@ -6,7 +6,6 @@ import (
 	"errors"
 	"log/slog"
 
-	"github.com/coollabsio/owlee/internal/app"
 	"github.com/coollabsio/owlee/internal/platform"
 	"github.com/coollabsio/owlee/internal/platform/secretbox"
 )
@@ -111,36 +110,6 @@ func loadInstance(ctx context.Context, db *platform.Database, key platform.AppKe
 		view.rootUser = &rootUser{id: rootID.ID, email: email.String, displayName: displayName.String}
 	}
 	return view, nil
-}
-
-// applyQuotaEnv copies OWLEE_*_DAILY_QUOTA into the row until the root user saves quotas.
-func applyQuotaEnv(ctx context.Context, a *app.App) error {
-	ingest := &a.Config.Ingest
-	if ingest.ErrorDailyQuota == nil && ingest.AnalyticsDailyQuota == nil {
-		return nil
-	}
-	current, err := loadInstance(ctx, a.DB, a.Config.AppKey)
-	if err != nil {
-		return err
-	}
-	var saved sql.NullInt64
-	if err := a.DB.QueryRowContext(ctx, "SELECT quotas_updated_at FROM instance_settings WHERE id = 1").Scan(&saved); err != nil {
-		return err
-	}
-	if saved.Valid {
-		return nil
-	}
-	errorQuota, analyticsQuota := current.errorDailyQuota, current.analyticsDailyQuota
-	if ingest.ErrorDailyQuota != nil {
-		errorQuota = *ingest.ErrorDailyQuota
-	}
-	if ingest.AnalyticsDailyQuota != nil {
-		analyticsQuota = *ingest.AnalyticsDailyQuota
-	}
-	_, err = a.DB.ExecContext(ctx,
-		"UPDATE instance_settings SET error_daily_quota = $1, analytics_daily_quota = $2 WHERE id = 1 AND quotas_updated_at IS NULL",
-		errorQuota, analyticsQuota)
-	return err
 }
 
 func setQuotas(ctx context.Context, db *platform.Database, errorDaily, analyticsDaily int64, now platform.TimestampMillis) error {

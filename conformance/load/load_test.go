@@ -36,7 +36,7 @@ const (
 	assemblePath = "/api/0/organizations/owlee/artifactbundle/assemble/"
 )
 
-// unlimited lifts every intake rate limit and daily quota, so a phase measures the work of
+// unlimited lifts every intake rate limit and the log and span quotas, so a phase measures the work of
 // storing the data and never the limiter.
 var unlimited = map[string]string{
 	"OWLEE_ERROR_RATE_PROJECT_PER_MIN":  "1000000000",
@@ -53,8 +53,6 @@ var unlimited = map[string]string{
 	"OWLEE_OTLP_RATE_SOURCE_BURST":      "1000000000",
 	"OWLEE_OTLP_RATE_IP_PER_MIN":        "1000000000",
 	"OWLEE_OTLP_RATE_IP_BURST":          "1000000000",
-	"OWLEE_ERROR_DAILY_QUOTA":           "1000000000000",
-	"OWLEE_ANALYTICS_DAILY_QUOTA":       "1000000000000",
 	"OWLEE_LOG_DAILY_QUOTA":             "1000000000000",
 	"OWLEE_SPAN_DAILY_QUOTA":            "1000000000000",
 	// Store every event of an issue instead of a sample after the first five.
@@ -154,6 +152,8 @@ func TestLoad(t *testing.T) {
 		opts = append(opts, harness.Env("OWLEE_PPROF_LISTEN", pprof))
 	}
 	s := harness.Start(t, opts...)
+	// The instance quotas are Admin settings: set them to the largest value.
+	s.Owner().Put("/api/admin/settings/quotas", map[string]any{"error_daily": 100_000_000, "analytics_daily": 100_000_000}).Expect(200)
 	g := &rig{t: t, s: s, editor: s.Editor(), verify: map[string]any{}}
 	g.run = newRunner(t, s, workers, out, pprof)
 	if pprof != "" && g.run.heapStats() == nil {

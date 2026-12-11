@@ -13,11 +13,10 @@ import (
 	"github.com/coollabsio/owlee/internal/platform"
 )
 
-// Boot runs after migrations in every command. It applies the quota
-// environment variables and sets a.DNS.
+// Boot runs after migrations in every command. It sets a.DNS.
 func Boot(ctx context.Context, a *app.App) error {
 	a.DNS = newSystemResolver()
-	return applyQuotaEnv(ctx, a)
+	return nil
 }
 
 // Register adds the routes of this package.

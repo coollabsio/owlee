@@ -34,7 +34,6 @@ Owlee reads these environment variables. Production is `OWLEE_ENV` unset or `pro
 | `OWLEE_SOURCEMAP_RETENTION_DAYS` | `90` | Days a source map stays after its last use |
 | `OWLEE_LOG_RETENTION_DAYS`, `OWLEE_TRACE_RETENTION_DAYS` | `7`, `7` | Days of logs and spans |
 | `OWLEE_ROLLUP_RETENTION_DAYS` | `90` | Days of the per-minute service numbers |
-| `OWLEE_ERROR_DAILY_QUOTA`, `OWLEE_ANALYTICS_DAILY_QUOTA` | `100000`, `1000000` | Events per error app or site per UTC day, until the root user saves quotas in Admin |
 | `OWLEE_LOG_DAILY_QUOTA`, `OWLEE_SPAN_DAILY_QUOTA` | `1000000`, `1000000` | Log records and spans per telemetry source per UTC day |
 | `OWLEE_ERROR_KEEP_FIRST`, `OWLEE_ERROR_SAMPLE_WINDOW_SECS` | `5`, `3600` | Full events kept per issue, then one per window ([Errors](usage.md#errors)) |
 | `OWLEE_ERROR_MAX_BODY_BYTES`, `OWLEE_ANALYTICS_MAX_BODY_BYTES` | 1 MiB, 8 KiB | Body limit of an error event and an analytics event |
