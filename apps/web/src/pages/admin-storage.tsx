@@ -178,7 +178,7 @@ function BucketForm({ bucket, canRemove, locked }: { bucket: Bucket | null; canR
           <Field label="Access key ID" error={fields.access_key_id}>
             <Input value={accessKeyId} onChange={(event) => setAccessKeyId(event.target.value)} autoComplete="off" required />
           </Field>
-          <Field label="Secret access key" hint={bucket?.has_secret ? "leave blank to keep" : undefined} error={fields.secret_access_key}>
+          <Field label="Secret access key" hint={bucket?.has_secret && !locked ? "leave blank to keep" : undefined} error={fields.secret_access_key}>
             <Input type="password" value={secret} onChange={(event) => setSecret(event.target.value)} autoComplete="new-password" required={!bucket?.has_secret} />
           </Field>
         </div>
