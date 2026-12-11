@@ -12,6 +12,7 @@ import (
 
 	"github.com/coollabsio/owlee/internal/app"
 	"github.com/coollabsio/owlee/internal/insights"
+	"github.com/coollabsio/owlee/internal/platform"
 	"github.com/coollabsio/owlee/internal/quota"
 )
 
@@ -233,7 +234,7 @@ func (h *handlers) admitOrigin(r *http.Request, target *errorApp) *ingestRespons
 		return nil
 	}
 	host, ok := insights.RequestHost(insights.HeaderText(r.Header, "Origin"), insights.HeaderText(r.Header, "Referer"))
-	if !ok || insights.HostAllowed(host, target.AllowedDomains, h.a.Config.Ingest.AllowLocalhost) {
+	if !ok || insights.HostAllowed(host, target.AllowedDomains, h.a.Config.Environment == platform.Development) {
 		return nil
 	}
 	h.a.ErrorIntake.Dropped(target.ID, app.DropOriginNotAllowed)

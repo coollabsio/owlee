@@ -78,9 +78,7 @@ type IngestConfig struct {
 	RollupRetentionDays   int64
 	ErrorKeepFirst        int64
 	ErrorSampleWindowSecs int64
-	// Accept localhost / 127.0.0.1 analytics origins in addition to the site domain.
-	AllowLocalhost    bool
-	DomainRecheckSecs int64
+	DomainRecheckSecs     int64
 	// nil leaves the Settings value. Applied until the root user saves quotas.
 	ErrorDailyQuota     *int64
 	AnalyticsDailyQuota *int64
@@ -129,7 +127,6 @@ func DefaultIngestConfig() IngestConfig {
 		RollupRetentionDays:     90,
 		ErrorKeepFirst:          5,
 		ErrorSampleWindowSecs:   3600,
-		AllowLocalhost:          true,
 		DomainRecheckSecs:       3600,
 		LoginRateIPPerMin:       30,
 		LoginRateIPBurst:        10,
@@ -282,7 +279,6 @@ func ConfigFromEnv() (Config, error) {
 	config.Environment = environment
 	if environment == Production {
 		config.Bind = netip.IPv4Unspecified()
-		config.Ingest.AllowLocalhost = false
 		config.AllowPrivateWebhooks = false
 	}
 	if bind, set := optional("OWLEE_BIND"); set {
@@ -736,7 +732,6 @@ func applyIngestEnv(ingest *IngestConfig) error {
 		positive("OWLEE_ROLLUP_RETENTION_DAYS", &ingest.RollupRetentionDays, 1),
 		positive("OWLEE_ERROR_KEEP_FIRST", &ingest.ErrorKeepFirst, 1),
 		positive("OWLEE_ERROR_SAMPLE_WINDOW_SECS", &ingest.ErrorSampleWindowSecs, 1),
-		func() error { return envBool("OWLEE_INGEST_ALLOW_LOCALHOST", &ingest.AllowLocalhost) },
 		positive("OWLEE_DOMAIN_RECHECK_SECS", &ingest.DomainRecheckSecs, 60),
 		quota("OWLEE_ERROR_DAILY_QUOTA", &ingest.ErrorDailyQuota),
 		quota("OWLEE_ANALYTICS_DAILY_QUOTA", &ingest.AnalyticsDailyQuota),

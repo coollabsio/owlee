@@ -26,7 +26,6 @@ Owlee reads these environment variables. Production is `OWLEE_ENV` unset or `pro
 | `OWLEE_UPDATE_CHECK` | `true` | Asks the coolLabs CDN for the latest release ([Upgrading](install.md#upgrading)) |
 | `OWLEE_GEOIP_PATH` | none | City `.mmdb` file for analytics locations |
 | `OWLEE_ANALYTICS_GEO` | `city` | Finest location stored: `city`, `region`, `country`, or `off` |
-| `OWLEE_INGEST_ALLOW_LOCALHOST` | `true` in development, `false` in production | Analytics accepts `localhost` origins |
 | `OWLEE_DOMAIN_RECHECK_SECS` | `3600` | How often verified domains are checked again (60 or more) |
 | `OWLEE_CHECK_RETENTION_DAYS` | `14` | Days of monitor check results |
 | `OWLEE_ERROR_RETENTION_DAYS` | `30` | Days of error events |

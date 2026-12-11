@@ -272,82 +272,46 @@ func TestOriginRulesForAHit(t *testing.T) {
 	}
 }
 
-func TestLocalhostHitsFollowOwleeIngestAllowLocalhost(t *testing.T) {
+func TestDevelopmentAcceptsLocalhostHits(t *testing.T) {
 	t.Parallel()
-	for _, c := range []struct {
-		name string
-		opts []harness.Option
-		want int
-	}{
-		{"development default", nil, 202},
-		{"development off", []harness.Option{harness.Env("OWLEE_INGEST_ALLOW_LOCALHOST", "false")}, 403},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			t.Parallel()
-			s := harness.Start(t, c.opts...)
-			editor := s.Editor()
-			site := createSite(editor, "coolify.io")
-			for _, origin := range []string{"http://localhost:3000", "http://127.0.0.1:8080", "http://[::1]:8080"} {
-				r := fetchHit(s, origin, payload("pageview", site.Str("public_id"), origin+"/", "", ""))
-				if r.Status != c.want {
-					t.Fatalf("%s: status %d, want %d\n%s", origin, r.Status, c.want, r.Text())
-				}
-			}
-			if c.want == 403 {
-				fetchHit(s, "https://coolify.io", payload("pageview", site.Str("public_id"), "https://coolify.io/", "", "")).Expect(202)
-			}
-		})
+	s := harness.Start(t)
+	site := createSite(s.Editor(), "coolify.io")
+	for _, origin := range []string{"http://localhost:3000", "http://127.0.0.1:8080", "http://[::1]:8080"} {
+		r := fetchHit(s, origin, payload("pageview", site.Str("public_id"), origin+"/", "", ""))
+		if r.Status != 202 {
+			t.Fatalf("%s: status %d, want 202\n%s", origin, r.Status, r.Text())
+		}
 	}
 }
 
 func TestProductionCollectsOnlyForAVerifiedDomain(t *testing.T) {
 	t.Parallel()
-	for _, c := range []struct {
-		name      string
-		localhost string
-		want      int
-	}{
-		{"localhost refused by default", "", 403},
-		{"localhost allowed by env", "true", 202},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			t.Parallel()
-			opts := []harness.Option{harness.Production()}
-			if c.localhost != "" {
-				opts = append(opts, harness.Env("OWLEE_INGEST_ALLOW_LOCALHOST", c.localhost))
-			}
-			s := harness.Start(t, opts...)
-			editor := s.Editor()
-			site := createSite(editor, "coolify.io").Eq("verified", false).Missing("verify_name")
-			siteID, pub := site.Str("id"), site.Str("public_id")
-			domain := listed(t, editor, "/api/domains", "domain", "coolify.io")
-			if harness.At(domain, "verify_name") != "_owlee-verify.coolify.io" || harness.At(domain, "verified") != false {
-				t.Fatalf("domain = %s", harness.Show(domain))
-			}
-			if v, _ := harness.At(domain, "verify_value").(string); !strings.HasPrefix(v, "owlee-verify=") || len(v) <= len("owlee-verify=") {
-				t.Fatalf("verify_value = %q", v)
-			}
-			domainID, _ := harness.At(domain, "id").(string)
-
-			fetchHit(s, "https://coolify.io", payload("pageview", pub, "https://coolify.io/", "", "")).
-				Problem(403, "forbidden").Eq("detail", "Verify this domain before it can collect analytics.")
-			fetchHit(s, "https://evil.test", payload("pageview", pub, "https://evil.test/", "", "")).
-				Problem(403, "forbidden").Eq("detail", "Origin is not allowed for this site.")
-			editor.Post("/api/domains/"+domainID+"/verify", nil).Problem(400, "bad_request")
-
-			// hook: sql the TXT lookup uses the system resolver, which a test cannot answer
-			s.Exec("UPDATE domains SET verified = 1 WHERE id = $1", domainID)
-			wantAccepted(t, fetchHit(s, "https://coolify.io", payload("pageview", pub, "https://coolify.io/", "", "")))
-			local := fetchHit(s, "http://localhost:3000", payload("pageview", pub, "http://localhost:3000/", "", ""))
-			if local.Status != c.want {
-				t.Fatalf("localhost: status %d, want %d\n%s", local.Status, c.want, local.Text())
-			}
-			want := 1
-			if c.want == 202 {
-				want = 2
-			}
-			editor.Get("/api/sites/"+siteID+"/overview").Expect(200).Eq("pageviews", want)
-			editor.Get("/api/sites/"+siteID).Expect(200).Eq("verified", true)
-		})
+	s := harness.Start(t, harness.Production())
+	editor := s.Editor()
+	site := createSite(editor, "coolify.io").Eq("verified", false).Missing("verify_name")
+	siteID, pub := site.Str("id"), site.Str("public_id")
+	domain := listed(t, editor, "/api/domains", "domain", "coolify.io")
+	if harness.At(domain, "verify_name") != "_owlee-verify.coolify.io" || harness.At(domain, "verified") != false {
+		t.Fatalf("domain = %s", harness.Show(domain))
 	}
+	if v, _ := harness.At(domain, "verify_value").(string); !strings.HasPrefix(v, "owlee-verify=") || len(v) <= len("owlee-verify=") {
+		t.Fatalf("verify_value = %q", v)
+	}
+	domainID, _ := harness.At(domain, "id").(string)
+
+	fetchHit(s, "https://coolify.io", payload("pageview", pub, "https://coolify.io/", "", "")).
+		Problem(403, "forbidden").Eq("detail", "Verify this domain before it can collect analytics.")
+	fetchHit(s, "https://evil.test", payload("pageview", pub, "https://evil.test/", "", "")).
+		Problem(403, "forbidden").Eq("detail", "Origin is not allowed for this site.")
+	editor.Post("/api/domains/"+domainID+"/verify", nil).Problem(400, "bad_request")
+
+	// hook: sql the TXT lookup uses the system resolver, which a test cannot answer
+	s.Exec("UPDATE domains SET verified = 1 WHERE id = $1", domainID)
+	wantAccepted(t, fetchHit(s, "https://coolify.io", payload("pageview", pub, "https://coolify.io/", "", "")))
+	local := fetchHit(s, "http://localhost:3000", payload("pageview", pub, "http://localhost:3000/", "", ""))
+	if local.Status != 403 {
+		t.Fatalf("localhost: status %d, want 403\n%s", local.Status, local.Text())
+	}
+	editor.Get("/api/sites/"+siteID+"/overview").Expect(200).Eq("pageviews", 1)
+	editor.Get("/api/sites/"+siteID).Expect(200).Eq("verified", true)
 }

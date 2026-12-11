@@ -189,7 +189,7 @@ func (s *service) admit(ctx context.Context, site *intakeSite, headers http.Head
 		if err != nil {
 			return err
 		}
-		if !originAllowed(origin, referer, allowed, s.a.Config.Ingest.AllowLocalhost) {
+		if !originAllowed(origin, referer, allowed, s.a.Config.Environment == platform.Development) {
 			intake.Dropped(site.id, app.DropOriginNotAllowed)
 			return app.Forbidden("Origin is not allowed for this site.")
 		}
