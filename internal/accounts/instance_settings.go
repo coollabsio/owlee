@@ -13,7 +13,7 @@ import (
 
 // Registration stays closed after setup. Opening it requires a mail server,
 // saved here or set with OWLEE_SMTP_*. Clearing the saved server closes
-// registration. OWLEE_OPEN_SIGNUP is ignored.
+// registration.
 
 var smtpPasswordAAD = []byte("instance_settings.smtp_password")
 

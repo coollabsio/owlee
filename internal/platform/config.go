@@ -206,7 +206,6 @@ type Config struct {
 	DatabasePath string
 	// Empty selects SQLite at DatabasePath.
 	DatabaseURL string
-	OpenSignup  bool
 	SMTP        *SMTPConfig
 	// Nil unless OWLEE_S3_BUCKET is set.
 	S3             *S3Config
@@ -282,7 +281,6 @@ func ConfigFromEnv() (Config, error) {
 	config := DevelopmentConfig()
 	config.Environment = environment
 	if environment == Production {
-		config.OpenSignup = false
 		config.Bind = netip.IPv4Unspecified()
 		config.Ingest.AllowLocalhost = false
 		config.AllowPrivateWebhooks = false
@@ -316,11 +314,6 @@ func ConfigFromEnv() (Config, error) {
 			return Config{}, ErrDatabaseURL
 		}
 		config.DatabaseURL = databaseURL
-	}
-	// Parsed so an existing environment still boots. Registration is the
-	// instance setting in the database, not this flag.
-	if err := envBool("OWLEE_OPEN_SIGNUP", &config.OpenSignup); err != nil {
-		return Config{}, err
 	}
 	if host, set := optional("OWLEE_SMTP_HOST"); set {
 		from, set := optional("OWLEE_SMTP_FROM")
@@ -477,11 +470,7 @@ func (c *Config) String() string {
 	if c.DatabaseURL != "" {
 		database = RedactDatabaseURL(c.DatabaseURL)
 	}
-	signup := "closed"
-	if c.OpenSignup {
-		signup = "open"
-	}
-	return fmt.Sprintf("env=%s listen=%s database=%s signup=%s", c.Environment, c.ListenAddr(), database, signup)
+	return fmt.Sprintf("env=%s listen=%s database=%s", c.Environment, c.ListenAddr(), database)
 }
 
 // DefaultTrustedProxies is loopback and the private networks: Docker,

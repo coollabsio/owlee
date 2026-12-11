@@ -79,18 +79,6 @@ func TestSetupSucceedsOnceAndPublicSignupStaysClosed(t *testing.T) {
 	anon.Get("/api/setup/status").Expect(200).Eq("complete", true)
 }
 
-func TestEnvOpenSignupDoesNotOpenRegistration(t *testing.T) {
-	t.Parallel()
-	// hook: env OWLEE_OPEN_SIGNUP is accepted but must not open registration
-	s := harness.Start(t, harness.Env("OWLEE_OPEN_SIGNUP", "true"))
-	anon := s.Anon()
-	anon.Post("/api/auth/register", map[string]any{"email": "ada@coollabs.io", "password": harness.Password}).
-		Problem(403, "registration_closed")
-	anon.Post("/api/setup/complete", ownerBody(s.SetupToken())).Expect(201)
-	anon.Post("/api/auth/register", registerBody("second@coollabs.io")).Problem(403, "registration_closed")
-	anon.Get("/api/meta").Expect(200).Eq("signup_open", false)
-}
-
 func TestRotateIssuesANewUnusedTokenAndRefusesAfterSetup(t *testing.T) {
 	t.Parallel()
 	s := harness.Start(t)

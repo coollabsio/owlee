@@ -21,10 +21,9 @@ type setupInstall struct {
 	db  *platform.Database
 }
 
-func setupBoot(t *testing.T, openSignup bool) setupInstall {
+func setupBoot(t *testing.T) setupInstall {
 	t.Helper()
 	config := server.TestingConfig(filepath.Join(t.TempDir(), "setup.sqlite"))
-	config.OpenSignup = openSignup
 	a, err := server.Boot(context.Background(), config)
 	if err != nil {
 		t.Fatal(err)
@@ -37,9 +36,9 @@ func setupBoot(t *testing.T, openSignup bool) setupInstall {
 	return setupInstall{url: listener.URL, db: a.DB}
 }
 
-func setupStarted(t *testing.T, openSignup bool) (setupInstall, string) {
+func setupStarted(t *testing.T) (setupInstall, string) {
 	t.Helper()
-	install := setupBoot(t, openSignup)
+	install := setupBoot(t)
 	token, issued, err := accounts.InitializeSetupToken(context.Background(), install.db, platform.Now())
 	if err != nil || !issued {
 		t.Fatalf("fresh database issues one setup token: issued %v, err %v", issued, err)
@@ -119,7 +118,7 @@ func setupStatus(t *testing.T, step string, got, want int, body any) {
 }
 
 func TestSetupSucceedsOnceAndPublicSignupStaysClosed(t *testing.T) {
-	install, token := setupStarted(t, false)
+	install, token := setupStarted(t)
 
 	status, meta, _ := setupCall(t, install, "GET", "/api/meta", nil, "")
 	setupStatus(t, "meta", status, 200, meta)
@@ -177,30 +176,9 @@ func TestSetupSucceedsOnceAndPublicSignupStaysClosed(t *testing.T) {
 	setupExpect(t, "signup still closed", meta["signup_open"], false)
 }
 
-func TestSetupEnvOpenSignupDoesNotOpenRegistration(t *testing.T) {
-	install, token := setupStarted(t, true)
-	status, problem, _ := setupCall(t, install, "POST", "/api/auth/register", map[string]any{
-		"email": "ada@coollabs.io", "password": "correct-horse-battery",
-	}, "")
-	setupStatus(t, "register before setup", status, 403, problem)
-	setupExpect(t, "registration closed before setup", problem["code"], "registration_closed")
-
-	status, body, _ := setupCall(t, install, "POST", "/api/setup/complete", setupOwnerBody(token), "")
-	setupStatus(t, "setup", status, 201, body)
-
-	status, problem, _ = setupCall(t, install, "POST", "/api/auth/register", map[string]any{
-		"email": "second@coollabs.io", "password": "correct-horse-battery", "display_name": "Second",
-	}, "")
-	setupStatus(t, "register after setup", status, 403, problem)
-	setupExpect(t, "registration closed after setup", problem["code"], "registration_closed")
-	status, meta, _ := setupCall(t, install, "GET", "/api/meta", nil, "")
-	setupStatus(t, "meta", status, 200, meta)
-	setupExpect(t, "signup closed", meta["signup_open"], false)
-}
-
 func TestSetupRotateIssuesANewUnusedTokenAndRefusesAfterSetup(t *testing.T) {
 	ctx := context.Background()
-	install := setupBoot(t, false)
+	install := setupBoot(t)
 	now := platform.Now()
 	first, issued, err := accounts.InitializeSetupToken(ctx, install.db, now)
 	if err != nil || !issued {
@@ -237,7 +215,7 @@ func TestSetupRotateIssuesANewUnusedTokenAndRefusesAfterSetup(t *testing.T) {
 }
 
 func TestSetupSessionCookieAuthenticates(t *testing.T) {
-	install, token := setupStarted(t, false)
+	install, token := setupStarted(t)
 	status, body, cookie := setupCall(t, install, "POST", "/api/setup/complete", setupOwnerBody(token), "")
 	setupStatus(t, "setup", status, 201, body)
 	if !strings.HasPrefix(cookie, "owlee_session=") {
