@@ -57,10 +57,12 @@ func Env(name, value string) Option {
 	return func(env map[string]string) { env[name] = value }
 }
 
-// Production runs with OWLEE_ENV=production and a fixed app key.
+// Production runs with OWLEE_ENV=production, a fixed app key, and the
+// default password hash memory, because production refuses less.
 func Production() Option {
 	return func(env map[string]string) {
 		env["OWLEE_ENV"] = "production"
+		delete(env, "OWLEE_ARGON_MEMORY_KIB")
 		env["OWLEE_APP_KEY"] = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="
 	}
 }

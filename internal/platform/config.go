@@ -247,6 +247,10 @@ var (
 
 func invalid(name, value string) error { return fmt.Errorf("%s is invalid: %s", name, value) }
 
+// minArgonMemoryKiB is the default memory of a password hash, 19 MiB, as
+// OWASP recommends for Argon2id with 2 passes. Production refuses less.
+const minArgonMemoryKiB = 19456
+
 func DevelopmentConfig() Config {
 	return Config{
 		Environment:          Development,
@@ -254,7 +258,7 @@ func DevelopmentConfig() Config {
 		Port:                 43123,
 		PublicOrigin:         "http://127.0.0.1:43123",
 		DatabasePath:         "data/owlee.sqlite",
-		ArgonMemoryKiB:       19456,
+		ArgonMemoryKiB:       minArgonMemoryKiB,
 		ConnectivityTargets:  []string{"1.1.1.1:443", "8.8.8.8:443", "9.9.9.9:443"},
 		AllowPrivateWebhooks: true,
 		TrustedProxies:       DefaultTrustedProxies(),
@@ -335,6 +339,9 @@ func ConfigFromEnv() (Config, error) {
 	config.S3 = s3
 	if err := envU32("OWLEE_ARGON_MEMORY_KIB", &config.ArgonMemoryKiB); err != nil {
 		return Config{}, err
+	}
+	if environment == Production && config.ArgonMemoryKiB < minArgonMemoryKiB {
+		return Config{}, fmt.Errorf("OWLEE_ARGON_MEMORY_KIB must be %d or more in production: %d", minArgonMemoryKiB, config.ArgonMemoryKiB)
 	}
 	targets, set, err := ConnectivityTargetsFromEnv()
 	if err != nil {

@@ -87,3 +87,31 @@ func TestS3SettingsNeedABucketEndpointAndKeys(t *testing.T) {
 		}
 	}
 }
+
+func TestProductionRefusesWeakPasswordHashes(t *testing.T) {
+	for _, test := range []struct {
+		env, memory string
+		want        uint32
+		err         bool
+	}{
+		{env: "production", want: 19456},
+		{env: "production", memory: "65536", want: 65536},
+		{env: "production", memory: "19455", err: true},
+		{env: "development", memory: "32", want: 32},
+	} {
+		t.Setenv("OWLEE_ENV", test.env)
+		t.Setenv("OWLEE_PUBLIC_ORIGIN", "https://owlee.example.com")
+		t.Setenv("OWLEE_APP_KEY", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")
+		t.Setenv("OWLEE_ARGON_MEMORY_KIB", test.memory)
+		config, err := ConfigFromEnv()
+		if test.err {
+			if err == nil || !strings.Contains(err.Error(), "OWLEE_ARGON_MEMORY_KIB") {
+				t.Errorf("%s with %q: error %v", test.env, test.memory, err)
+			}
+			continue
+		}
+		if err != nil || config.ArgonMemoryKiB != test.want {
+			t.Errorf("%s with %q: %d, %v, want %d", test.env, test.memory, config.ArgonMemoryKiB, err, test.want)
+		}
+	}
+}
