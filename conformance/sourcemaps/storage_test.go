@@ -116,5 +116,6 @@ func TestSourceMapsMoveToTheBucketAndBack(t *testing.T) {
 	eq(t, r.deleteBundle(r.editor, admin, bundleID), 204, "delete")
 	blobsInS3(true)
 	waitFor("the objects of the deleted bundle go", func() bool { return fake.Get(mapKey) == nil })
-	eq(t, r.count("SELECT CAST(COUNT(*) AS BIGINT) FROM blob_deletions"), 0, "queue drained")
+	// The mover deletes the object before its queue row.
+	waitFor("the queue drained", func() bool { return r.count("SELECT CAST(COUNT(*) AS BIGINT) FROM blob_deletions") == 0 })
 }
