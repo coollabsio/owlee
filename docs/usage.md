@@ -26,7 +26,7 @@ export OWLEE_SMTP_FROM=status@example.com
 
 Webhook channels can set a secret. The body is posted as JSON with `X-Owlee-Signature: sha256=<hmac-sha256>`.
 
-In production, webhook, Slack, and Discord channels refuse loopback, private, link-local, and other non-public addresses. Owlee checks the address that it connects to, after DNS, and does not follow redirects. To send to a receiver on your own network, set `OWLEE_ALLOW_PRIVATE_WEBHOOKS=true`. Development allows private addresses. Monitors have their own setting, `OWLEE_MONITOR_PRIVATE_TARGETS` ([Configuration](configuration.md#configuration)). In production, monitors that the server runs refuse loopback and private addresses. To check a target on a private network, use an [agent](#agents), or set `OWLEE_MONITOR_PRIVATE_TARGETS=true`.
+In production, webhook, Slack, and Discord channels refuse loopback, private, link-local, and other non-public addresses. Owlee checks the address that it connects to, after DNS, and does not follow redirects. To send to a receiver on your own network, set `OWLEE_ALLOW_PRIVATE_WEBHOOKS=true`. Development allows private addresses. In production, monitors that the server runs refuse loopback, private, and other non-public addresses, and no setting changes this. To check `localhost`, a Docker service name, or another target on a private network, use an [agent](#agents). Development allows loopback and private addresses. Monitors always refuse link-local addresses (`169.254.0.0/16`, `fe80::/10`), the cloud metadata addresses `100.100.100.200` and `fd00:ec2::254`, and IPv6 forms of these addresses (IPv4-mapped, NAT64, 6to4). Monitors that the server runs do not use `HTTP_PROXY` or `HTTPS_PROXY`.
 
 ## Agents
 

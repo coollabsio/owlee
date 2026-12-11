@@ -48,8 +48,8 @@ var ErrPrivateAddress = errors.New(PrivateRefused)
 // A check that this server runs may not reach link-local addresses and the
 // other addresses where clouds serve instance metadata and credentials, nor
 // unspecified and multicast addresses, also when an IPv6 address carries the
-// IPv4 address. Loopback and private addresses are allowed only with
-// OWLEE_MONITOR_PRIVATE_TARGETS=true.
+// IPv4 address. Loopback and private addresses are allowed only in
+// development: in production, an agent checks targets in a private network.
 
 // The instance metadata services outside link-local: AWS over IPv6, and Alibaba Cloud.
 var (

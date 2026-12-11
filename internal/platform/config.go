@@ -215,10 +215,6 @@ type Config struct {
 	ConnectivityTargets []string
 	// Lets notification webhooks reach loopback, private, and link-local addresses.
 	AllowPrivateWebhooks bool
-	// Lets the checks this server runs reach loopback and private addresses
-	// (OWLEE_MONITOR_PRIVATE_TARGETS). Link-local and cloud metadata
-	// addresses stay refused. Agents do not use it.
-	MonitorPrivateTargets bool
 	// Trusted reverse proxies in front of Owlee. 0 means the socket address is the client.
 	ProxyHops int
 	// Forwarding headers are used only when the TCP peer is in one of these networks.
@@ -257,19 +253,18 @@ func invalid(name, value string) error { return fmt.Errorf("%s is invalid: %s", 
 
 func DevelopmentConfig() Config {
 	return Config{
-		Environment:           Development,
-		Bind:                  netip.AddrFrom4([4]byte{127, 0, 0, 1}),
-		Port:                  43123,
-		PublicOrigin:          "http://127.0.0.1:43123",
-		DatabasePath:          "data/owlee.sqlite",
-		ArgonMemoryKiB:        19456,
-		ConnectivityTargets:   []string{"1.1.1.1:443", "8.8.8.8:443", "9.9.9.9:443"},
-		AllowPrivateWebhooks:  true,
-		MonitorPrivateTargets: true,
-		TrustedProxies:        DefaultTrustedProxies(),
-		Ingest:                DefaultIngestConfig(),
-		AppKey:                DevelopmentAppKey,
-		UpdateCheck:           true,
+		Environment:          Development,
+		Bind:                 netip.AddrFrom4([4]byte{127, 0, 0, 1}),
+		Port:                 43123,
+		PublicOrigin:         "http://127.0.0.1:43123",
+		DatabasePath:         "data/owlee.sqlite",
+		ArgonMemoryKiB:       19456,
+		ConnectivityTargets:  []string{"1.1.1.1:443", "8.8.8.8:443", "9.9.9.9:443"},
+		AllowPrivateWebhooks: true,
+		TrustedProxies:       DefaultTrustedProxies(),
+		Ingest:               DefaultIngestConfig(),
+		AppKey:               DevelopmentAppKey,
+		UpdateCheck:          true,
 	}
 }
 
@@ -291,7 +286,6 @@ func ConfigFromEnv() (Config, error) {
 		config.Bind = netip.IPv4Unspecified()
 		config.Ingest.AllowLocalhost = false
 		config.AllowPrivateWebhooks = false
-		config.MonitorPrivateTargets = false
 	}
 	if bind, set := optional("OWLEE_BIND"); set {
 		addr, err := parseIP(bind)
@@ -361,9 +355,6 @@ func ConfigFromEnv() (Config, error) {
 		config.ConnectivityTargets = targets
 	}
 	if err := envBool("OWLEE_ALLOW_PRIVATE_WEBHOOKS", &config.AllowPrivateWebhooks); err != nil {
-		return Config{}, err
-	}
-	if err := envBool("OWLEE_MONITOR_PRIVATE_TARGETS", &config.MonitorPrivateTargets); err != nil {
 		return Config{}, err
 	}
 	if err := envBool("OWLEE_UPDATE_CHECK", &config.UpdateCheck); err != nil {

@@ -196,7 +196,7 @@ func New(db *platform.Database, config *platform.Config) (*App, error) {
 		Config:          config,
 		Passwords:       passwords,
 		HTTP:            NewHTTPClients(),
-		MonitorHTTP:     MonitorHTTPClients(config.MonitorPrivateTargets),
+		MonitorHTTP:     MonitorHTTPClients(config.Environment == platform.Development),
 		SchedulerID:     platform.NewID().String(),
 		Inflight:        &Inflight{},
 		Limits:          NewLimits(&config.Ingest),
