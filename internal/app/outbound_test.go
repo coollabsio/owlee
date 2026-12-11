@@ -318,3 +318,31 @@ func TestNewRequestSendsThePathAndQueryAsTheURLStandardWritesThem(t *testing.T) 
 		t.Errorf("http://: %v", err)
 	}
 }
+
+func TestMonitorsNeverReachCloudMetadataAddresses(t *testing.T) {
+	for _, refused := range []string{
+		"169.254.169.254", "169.254.170.2", "100.100.100.200", "fe80::1", "fe80::1%eth0", "fd00:ec2::254",
+		"::ffff:169.254.169.254", "::ffff:100.100.100.200",
+		"64:ff9b::a9fe:a9fe", "64:ff9b::6464:64c8",
+		"2002:a9fe:a9fe::", "2002:6464:64c8::1",
+		"::169.254.169.254", "0.0.0.0", "::", "224.0.0.1", "ff02::1",
+	} {
+		for _, privateTargets := range []bool{true, false} {
+			if app.MonitorAddress(netip.MustParseAddr(refused), privateTargets) == nil {
+				t.Errorf("%s passed with private targets %v", refused, privateTargets)
+			}
+		}
+	}
+	for _, private := range []string{"127.0.0.1", "10.0.0.5", "192.168.1.1", "100.64.0.1", "::1", "fd00::1", "64:ff9b::7f00:1"} {
+		addr := netip.MustParseAddr(private)
+		if err := app.MonitorAddress(addr, true); err != nil {
+			t.Errorf("%s with private targets: %v", private, err)
+		}
+		if app.MonitorAddress(addr, false) == nil {
+			t.Errorf("%s passed without private targets", private)
+		}
+	}
+	if err := app.MonitorAddress(netip.MustParseAddr("8.8.8.8"), false); err != nil {
+		t.Errorf("8.8.8.8: %v", err)
+	}
+}

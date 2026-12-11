@@ -23,7 +23,7 @@ Owlee reads these environment variables. Production is `OWLEE_ENV` unset or `pro
 | `OWLEE_TRAEFIK_CERT_RESOLVER`, `OWLEE_TRAEFIK_HTTP_ENTRYPOINT`, `OWLEE_TRAEFIK_HTTPS_ENTRYPOINT` | `letsencrypt`, `http`, `https` (the Coolify names) | The certificate resolver and entry points of the routers that Owlee gives Traefik |
 | `OWLEE_TRUSTED_PROXIES` | loopback and private networks | Peers whose forwarding headers are read. `none` trusts no peer |
 | `OWLEE_CONNECTIVITY_TARGETS` | `1.1.1.1:443,8.8.8.8:443,9.9.9.9:443` | Hosts that prove the Owlee host has network, or `off` |
-| `OWLEE_MONITOR_PRIVATE_TARGETS` | `true` | Monitors that the server runs may check loopback and private addresses. Link-local and cloud metadata addresses are always refused |
+| `OWLEE_MONITOR_PRIVATE_TARGETS` | `true` in development, `false` in production | Monitors that the server runs may check loopback and private addresses. Agents do not use this setting. Monitors always refuse link-local addresses (`169.254.0.0/16`, `fe80::/10`), the cloud metadata addresses `100.100.100.200` and `fd00:ec2::254`, and IPv6 forms of these addresses (IPv4-mapped, NAT64, 6to4). Monitors that the server runs do not use `HTTP_PROXY` or `HTTPS_PROXY` |
 | `OWLEE_ALLOW_PRIVATE_WEBHOOKS` | `true` in development, `false` in production | Webhook, Slack, and Discord channels may send to private addresses |
 | `OWLEE_UPDATE_CHECK` | `true` | Asks the coolLabs CDN for the latest release ([Upgrading](install.md#upgrading)) |
 | `OWLEE_GEOIP_PATH` | none | City `.mmdb` file for analytics locations |

@@ -26,7 +26,7 @@ export OWLEE_SMTP_FROM=status@example.com
 
 Webhook channels can set a secret. The body is posted as JSON with `X-Owlee-Signature: sha256=<hmac-sha256>`.
 
-In production, webhook, Slack, and Discord channels refuse loopback, private, link-local, and other non-public addresses. Owlee checks the address that it connects to, after DNS, and does not follow redirects. To send to a receiver on your own network, set `OWLEE_ALLOW_PRIVATE_WEBHOOKS=true`. Development allows private addresses. Monitors have their own setting, `OWLEE_MONITOR_PRIVATE_TARGETS` ([Configuration](configuration.md#configuration)).
+In production, webhook, Slack, and Discord channels refuse loopback, private, link-local, and other non-public addresses. Owlee checks the address that it connects to, after DNS, and does not follow redirects. To send to a receiver on your own network, set `OWLEE_ALLOW_PRIVATE_WEBHOOKS=true`. Development allows private addresses. Monitors have their own setting, `OWLEE_MONITOR_PRIVATE_TARGETS` ([Configuration](configuration.md#configuration)). In production, monitors that the server runs refuse loopback and private addresses. To check a target on a private network, use an [agent](#agents), or set `OWLEE_MONITOR_PRIVATE_TARGETS=true`.
 
 ## Agents
 

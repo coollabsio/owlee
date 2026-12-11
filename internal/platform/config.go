@@ -216,7 +216,8 @@ type Config struct {
 	// Lets notification webhooks reach loopback, private, and link-local addresses.
 	AllowPrivateWebhooks bool
 	// Lets the checks this server runs reach loopback and private addresses
-	// (OWLEE_MONITOR_PRIVATE_TARGETS). Link-local addresses stay refused.
+	// (OWLEE_MONITOR_PRIVATE_TARGETS). Link-local and cloud metadata
+	// addresses stay refused. Agents do not use it.
 	MonitorPrivateTargets bool
 	// Trusted reverse proxies in front of Owlee. 0 means the socket address is the client.
 	ProxyHops int
@@ -290,6 +291,7 @@ func ConfigFromEnv() (Config, error) {
 		config.Bind = netip.IPv4Unspecified()
 		config.Ingest.AllowLocalhost = false
 		config.AllowPrivateWebhooks = false
+		config.MonitorPrivateTargets = false
 	}
 	if bind, set := optional("OWLEE_BIND"); set {
 		addr, err := parseIP(bind)

@@ -45,13 +45,17 @@ func CheckWebhookURL(raw string) error {
 // ErrPrivateAddress is the refusal of a webhook to a private or local address.
 var ErrPrivateAddress = errors.New(PrivateRefused)
 
-// A check that this server runs may not reach link-local addresses, where
-// clouds serve instance metadata and credentials, nor unspecified and
-// multicast addresses. Loopback and private addresses are refused only with
-// OWLEE_MONITOR_PRIVATE_TARGETS=false: self-hosted servers check their own network.
+// A check that this server runs may not reach link-local addresses and the
+// other addresses where clouds serve instance metadata and credentials, nor
+// unspecified and multicast addresses, also when an IPv6 address carries the
+// IPv4 address. Loopback and private addresses are allowed only with
+// OWLEE_MONITOR_PRIVATE_TARGETS=true.
 
-// awsMetadataV6 is the IPv6 address of the AWS instance metadata service.
-var awsMetadataV6 = netip.MustParseAddr("fd00:ec2::254")
+// The instance metadata services outside link-local: AWS over IPv6, and Alibaba Cloud.
+var (
+	awsMetadataV6     = netip.MustParseAddr("fd00:ec2::254")
+	alibabaMetadataV4 = netip.MustParseAddr("100.100.100.200")
+)
 
 // RefusedAddressError is the refusal of a check that this server runs to an address.
 type RefusedAddressError struct{ Addr netip.Addr }
@@ -64,7 +68,9 @@ func (e *RefusedAddressError) Error() string {
 // may not connect to addr.
 func MonitorAddress(addr netip.Addr, privateTargets bool) error {
 	addr = addr.Unmap().WithZone("")
-	if addr.IsLinkLocalUnicast() || addr.IsUnspecified() || addr.IsMulticast() || addr == awsMetadataV6 ||
+	target := carriedAddr(addr)
+	if target.IsLinkLocalUnicast() || target.IsUnspecified() || target.IsMulticast() ||
+		target == awsMetadataV6 || target == alibabaMetadataV4 ||
 		!privateTargets && !IsPublic(addr) {
 		return &RefusedAddressError{Addr: addr}
 	}
@@ -188,8 +194,29 @@ func unescape(text string) string {
 	return text
 }
 
-func IsPublic(addr netip.Addr) bool {
+// carriedAddr is the IPv4 address that addr reaches when it carries one:
+// IPv4-mapped (::ffff:0:0/96), NAT64 (64:ff9b::/96), 6to4 (2002::/16), or
+// IPv4-compatible (::/96). Otherwise it is addr, without a zone.
+func carriedAddr(addr netip.Addr) netip.Addr {
 	addr = addr.Unmap().WithZone("")
+	if addr.Is4() {
+		return addr
+	}
+	b := addr.As16()
+	s := func(i int) uint16 { return uint16(b[2*i])<<8 | uint16(b[2*i+1]) }
+	switch {
+	case s(0) == 0x0064 && s(1) == 0xff9b && s(2) == 0 && s(3) == 0 && s(4) == 0 && s(5) == 0:
+		return netip.AddrFrom4([4]byte(b[12:16]))
+	case s(0) == 0x2002:
+		return netip.AddrFrom4([4]byte(b[2:6]))
+	case s(0) == 0 && s(1) == 0 && s(2) == 0 && s(3) == 0 && s(4) == 0 && s(5) == 0:
+		return netip.AddrFrom4([4]byte(b[12:16]))
+	}
+	return addr
+}
+
+func IsPublic(addr netip.Addr) bool {
+	addr = carriedAddr(addr)
 	if addr.Is4() {
 		b := addr.As4()
 		return !(addr.IsUnspecified() || addr.IsLoopback() || addr.IsPrivate() || addr.IsLinkLocalUnicast() ||
@@ -203,16 +230,6 @@ func IsPublic(addr netip.Addr) bool {
 	}
 	b := addr.As16()
 	s := func(i int) uint16 { return uint16(b[2*i])<<8 | uint16(b[2*i+1]) }
-	// An address that carries an IPv4 address reaches that address, through
-	// NAT64 (64:ff9b::/96), 6to4 (2002::/16), or as IPv4-compatible (::/96).
-	switch {
-	case s(0) == 0x0064 && s(1) == 0xff9b && s(2) == 0 && s(3) == 0 && s(4) == 0 && s(5) == 0:
-		return IsPublic(netip.AddrFrom4([4]byte(b[12:16])))
-	case s(0) == 0x2002:
-		return IsPublic(netip.AddrFrom4([4]byte(b[2:6])))
-	case s(0) == 0 && s(1) == 0 && s(2) == 0 && s(3) == 0 && s(4) == 0 && s(5) == 0:
-		return IsPublic(netip.AddrFrom4([4]byte(b[12:16])))
-	}
 	return !(addr.IsUnspecified() || addr.IsLoopback() || addr.IsMulticast() ||
 		s(0)&0xfe00 == 0xfc00 ||
 		s(0)&0xffc0 == 0xfe80 ||
@@ -226,7 +243,8 @@ func IsPublic(addr netip.Addr) bool {
 // HTTPClients are the outbound clients. None of them has a total timeout:
 // callers set one per request with a context.
 type HTTPClients struct {
-	// Follows up to 5 redirects.
+	// Follows up to 5 redirects. Follow and Direct use the proxy of
+	// HTTP_PROXY and HTTPS_PROXY, but not when they refuse addresses.
 	Follow *http.Client
 	// Returns a redirect response as it is.
 	Direct *http.Client
@@ -304,6 +322,8 @@ func newHTTPClients(allowed func(netip.Addr) error) HTTPClients {
 	if allowed != nil {
 		dial = guardedDial(dialer, allowed)
 		base.DialContext = dial
+		// Through a proxy, the guard would check only the proxy's address.
+		base.Proxy = nil
 	}
 	webhook := base.Clone()
 	webhook.Proxy = nil

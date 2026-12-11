@@ -87,3 +87,27 @@ func TestS3SettingsNeedABucketEndpointAndKeys(t *testing.T) {
 		}
 	}
 }
+
+func TestMonitorPrivateTargetsAreOnlyOnInDevelopment(t *testing.T) {
+	for _, test := range []struct {
+		env, override string
+		want          bool
+	}{
+		{env: "development", want: true},
+		{env: "production", want: false},
+		{env: "production", override: "true", want: true},
+		{env: "development", override: "false", want: false},
+	} {
+		t.Setenv("OWLEE_ENV", test.env)
+		t.Setenv("OWLEE_PUBLIC_ORIGIN", "https://owlee.example.com")
+		t.Setenv("OWLEE_APP_KEY", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")
+		t.Setenv("OWLEE_MONITOR_PRIVATE_TARGETS", test.override)
+		config, err := ConfigFromEnv()
+		if err != nil {
+			t.Fatalf("%s: %v", test.env, err)
+		}
+		if config.MonitorPrivateTargets != test.want {
+			t.Errorf("%s with %q: %v, want %v", test.env, test.override, config.MonitorPrivateTargets, test.want)
+		}
+	}
+}
