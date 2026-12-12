@@ -214,11 +214,12 @@ func tokRPC(t *testing.T, env *apptest.Env, token, message string) tokReply {
 	return tokCall(t, env, "POST", "/api/mcp", message, tokBearer(token)...)
 }
 
-func tokTool(t *testing.T, env *apptest.Env, token, name, arguments string) any {
+// tokTool runs an operation with read_operation or write_operation.
+func tokTool(t *testing.T, env *apptest.Env, token, tool, operation, arguments string) any {
 	t.Helper()
-	reply := tokRPC(t, env, token,
-		`{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"`+name+`","arguments":`+arguments+`}}`)
-	tokStatus(t, "tools/call "+name, reply, http.StatusOK)
+	reply := tokRPC(t, env, token, `{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"`+tool+
+		`","arguments":{"operation":"`+operation+`","arguments":`+arguments+`}}}`)
+	tokStatus(t, "tools/call "+tool+" "+operation, reply, http.StatusOK)
 	tokExpect(t, "tools/call id", tokGet(reply.body, "id"), `7`)
 	return tokGet(reply.body, "result")
 }
@@ -393,38 +394,30 @@ func TestTokMCPCallsTheErrorsAPI(t *testing.T) {
 			}
 			return out
 		}
-		schema := func(reply tokReply, name string) any {
-			tools, _ := tokGet(reply.body, "result", "tools").([]any)
-			for _, tool := range tools {
-				if tokGet(tool, "name") == name {
-					return tokGet(tool, "inputSchema")
-				}
-			}
-			t.Fatalf("no tool %s in %s", name, reply.raw)
-			return nil
-		}
 		list := `{"jsonrpc":"2.0","id":4,"method":"tools/list"}`
-		reply = tokRPC(t, env, read, list)
-		tokExpectIDs(t, "read token tools", names(reply),
-			"get_error_app", "get_event", "get_event_neighbors", "get_issue", "get_replay",
-			"list_error_apps", "list_issue_events", "list_issues", "list_replays", "list_sourcemap_bundles")
-		listIssues := schema(reply, "list_issues")
-		tokExpect(t, "list_issues status enum", tokGet(listIssues, "properties", "status", "enum"),
-			`["unresolved","resolved","ignored","all"]`)
-		tokExpect(t, "list_issues limit type", tokGet(listIssues, "properties", "limit", "type"), `"integer"`)
-		reply = tokRPC(t, env, write, list)
-		if got := names(reply); len(got) == 0 || got[len(got)-1] != "update_issue_status" {
-			t.Fatalf("write token tools end with update_issue_status, got %q", got)
+		tokExpectIDs(t, "read token tools", names(tokRPC(t, env, read, list)), "search_operations", "read_operation")
+		tokExpectIDs(t, "write token tools", names(tokRPC(t, env, write, list)), "search_operations", "read_operation", "write_operation")
+
+		search := func(token, query string) any {
+			reply := tokRPC(t, env, token, `{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"search_operations",`+
+				`"arguments":{"query":`+tokEncode(t, query)+`}}}`)
+			tokStatus(t, "search_operations", reply, http.StatusOK)
+			return tokGet(reply.body, "result", "structuredContent", "operations", 0)
 		}
-		update := schema(reply, "update_issue_status")
-		tokExpect(t, "update_issue_status required", tokGet(update, "required"), `["id","status"]`)
-		tokExpect(t, "the body's $ref is inlined", tokGet(update, "properties", "status", "enum"),
+		listIssues := search(read, "list_issues")
+		tokExpect(t, "list_issues status enum", tokGet(listIssues, "inputSchema", "properties", "status", "enum"),
+			`["unresolved","resolved","ignored","all"]`)
+		tokExpect(t, "list_issues limit type", tokGet(listIssues, "inputSchema", "properties", "limit", "type"), `"integer"`)
+		update := search(write, "update_issue_status")
+		tokExpect(t, "update_issue_status kind", tokGet(update, "kind"), `"write"`)
+		tokExpect(t, "update_issue_status required", tokGet(update, "inputSchema", "required"), `["id","status"]`)
+		tokExpect(t, "the body's $ref is inlined", tokGet(update, "inputSchema", "properties", "status", "enum"),
 			`["unresolved","resolved","ignored"]`)
 
 		reply = tokRPC(t, env, read, `{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"drop_tables"}}`)
 		tokExpect(t, "unknown tool", tokGet(reply.body, "error", "code"), `-32602`)
-		reply = tokRPC(t, env, read, `{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"get_issue","arguments":{}}}`)
-		tokExpect(t, "get_issue without id", tokGet(reply.body, "error", "code"), `-32602`)
+		result := tokTool(t, env, read, "read_operation", "get_issue", `{}`)
+		tokExpect(t, "get_issue without id", result, `{"content":[{"type":"text","text":"get_issue needs id."}],"isError":true}`)
 		reply = tokRPC(t, env, read, `{"jsonrpc":"2.0","id":8,"method":"resources/list"}`)
 		tokExpect(t, "unknown method", tokGet(reply.body, "error", "code"), `-32601`)
 		reply = tokRPC(t, env, read, `[{"jsonrpc":"2.0","id":9,"method":"ping"}]`)
@@ -445,31 +438,31 @@ func TestTokMCPCallsTheErrorsAPI(t *testing.T) {
 		_, issue := tokSeedIssue(t, env, editor, editor.ProjectID.String(), "Checkout", tokEventOne)
 		issueID := tokEncode(t, tokGet(issue, "id"))
 
-		result := tokTool(t, env, read, "list_issues", `{"status":"unresolved"}`)
+		result = tokTool(t, env, read, "read_operation", "list_issues", `{"status":"unresolved"}`)
 		tokExpect(t, "list_issues is not an error", tokGet(result, "isError"), `false`)
 		tokExpect(t, "list_issues first issue", tokGet(result, "structuredContent", "issues", 0, "id"), issueID)
 		tokExpect(t, "text mirrors structured content", tokJSON(t, tokString(t, result, "content", 0, "text")),
 			tokEncode(t, tokGet(result, "structuredContent")))
 
 		shortID := tokString(t, issue, "shortId")
-		result = tokTool(t, env, read, "get_issue", `{"id":`+tokEncode(t, shortID)+`}`)
+		result = tokTool(t, env, read, "read_operation", "get_issue", `{"id":`+tokEncode(t, shortID)+`}`)
 		tokExpect(t, "get_issue by short id", tokGet(result, "structuredContent", "id"), issueID)
 
-		result = tokTool(t, env, read, "update_issue_status", `{"id":`+issueID+`,"status":"resolved"}`)
+		result = tokTool(t, env, read, "write_operation", "update_issue_status", `{"id":`+issueID+`,"status":"resolved"}`)
 		tokExpect(t, "read token cannot update", tokGet(result, "isError"), `true`)
 		tokExpect(t, "missing scope problem", tokGet(tokJSON(t, tokString(t, result, "content", 0, "text")), "detail"),
 			`"This token needs the errors:write scope."`)
 		if _, ok := result.(map[string]any)["structuredContent"]; ok {
 			t.Fatalf("an error result has no structured content: %v", result)
 		}
-		result = tokTool(t, env, write, "update_issue_status", `{"id":`+issueID+`,"status":"ignored"}`)
+		result = tokTool(t, env, write, "write_operation", "update_issue_status", `{"id":`+issueID+`,"status":"ignored"}`)
 		tokExpect(t, "write token ignores", tokGet(result, "structuredContent", "status"), `"ignored"`)
-		result = tokTool(t, env, read, "get_issue", `{"id":"../error-apps"}`)
+		result = tokTool(t, env, read, "read_operation", "get_issue", `{"id":"../error-apps"}`)
 		tokExpect(t, "path traversal id", tokGet(result, "isError"), `true`)
 
 		// A number argument reaches the query string with its value.
 		tokSeedIssue(t, env, editor, editor.ProjectID.String(), "Billing", "22222222222222222222222222222222")
-		result = tokTool(t, env, read, "list_issues", `{"limit":1}`)
+		result = tokTool(t, env, read, "read_operation", "list_issues", `{"limit":1}`)
 		tokExpect(t, "list_issues limit is not an error", tokGet(result, "isError"), `false`)
 		if issues, _ := tokGet(result, "structuredContent", "issues").([]any); len(issues) != 1 {
 			t.Fatalf("list_issues limit 1 returned %d issues", len(issues))
@@ -477,15 +470,15 @@ func TestTokMCPCallsTheErrorsAPI(t *testing.T) {
 		if _, ok := tokGet(result, "structuredContent", "nextCursor").(string); !ok {
 			t.Fatalf("list_issues limit 1 has no next cursor: %v", result)
 		}
-		reply = tokRPC(t, env, read, `{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"list_issues","arguments":{"limit":[1]}}}`)
-		tokExpect(t, "array limit", tokGet(reply.body, "error", "code"), `-32602`)
+		result = tokTool(t, env, read, "read_operation", "list_issues", `{"limit":[1]}`)
+		tokExpect(t, "array limit", tokGet(result, "isError"), `true`)
 
 		// A 204 answer is a short text, not an error.
 		projects := tokString(t, tokCreate(t, env, editor, "projects:write", "projects:delete"), "token")
-		created := tokTool(t, env, projects, "create_project", `{"name":"Scratch"}`)
+		created := tokTool(t, env, projects, "write_operation", "create_project", `{"name":"Scratch"}`)
 		tokExpect(t, "create_project is not an error", tokGet(created, "isError"), `false`)
 		id := tokEncode(t, tokGet(created, "structuredContent", "id"))
-		deleted := tokTool(t, env, projects, "delete_project", `{"id":`+id+`}`)
+		deleted := tokTool(t, env, projects, "write_operation", "delete_project", `{"id":`+id+`}`)
 		tokExpect(t, "delete_project", deleted, `{"content":[{"type":"text","text":"Done."}],"isError":false}`)
 	})
 }
@@ -575,9 +568,9 @@ func TestTokResourceLimitsHideOtherResources(t *testing.T) {
 		apps = tokCall(t, env, "GET", "/api/error-apps", "", tokCookie(editor)...)
 		tokExpectIDs(t, "cookie sees every app", tokIDs(t, apps.body), checkout, invoices, storefront)
 
-		result := tokTool(t, env, byAppToken, "list_issues", `{"status":"all"}`)
+		result := tokTool(t, env, byAppToken, "read_operation", "list_issues", `{"status":"all"}`)
 		tokExpectIDs(t, "app token MCP issues", tokIDs(t, tokGet(result, "structuredContent", "issues")), shopIssueID)
-		result = tokTool(t, env, byAppToken, "get_issue", `{"id":"`+billingIssueID+`"}`)
+		result = tokTool(t, env, byAppToken, "read_operation", "get_issue", `{"id":"`+billingIssueID+`"}`)
 		tokExpect(t, "app token MCP foreign issue is an error", tokGet(result, "isError"), `true`)
 		problem := tokJSON(t, tokString(t, result, "content", 0, "text"))
 		tokExpect(t, "app token MCP foreign issue detail", tokGet(problem, "detail"), `"That resource does not exist."`)

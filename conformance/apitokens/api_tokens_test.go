@@ -192,9 +192,9 @@ func TestResourceLimitsHideOtherResources(t *testing.T) {
 	byApp.Get("/api/error-apps/" + storefront).Expect(404)
 	eqStrings(t, "apps by cookie", ids(t, editor.Get("/api/error-apps").Expect(200), ""), checkout, invoices, storefront)
 
-	listed := tool(t, byApp, "list_issues", map[string]any{"status": "all"})
+	listed := tool(t, byApp, "read_operation", "list_issues", map[string]any{"status": "all"})
 	eqStrings(t, "mcp issues by app", ids(t, listed, "result.structuredContent.issues"), shopIssueID)
-	hidden := tool(t, byApp, "get_issue", map[string]any{"id": billingIssueID}).Eq("result.isError", true)
+	hidden := tool(t, byApp, "read_operation", "get_issue", map[string]any{"id": billingIssueID}).Eq("result.isError", true)
 	problem := decodeJSON(t, hidden.Str("result.content.0.text"))
 	if detail := harness.At(problem, "detail"); detail != "That resource does not exist." {
 		t.Fatalf("problem detail = %v\n%s", detail, hidden.Text())

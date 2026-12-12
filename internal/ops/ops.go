@@ -14,7 +14,7 @@ import (
 // Register adds the routes of this package and sets a.Hooks.PruneExpired.
 func Register(r *app.Routes, a *app.App) {
 	r.Cookie("GET /dashboard", showDashboard(a))
-	r.Open("POST /mcp", serveMCP(a, r, documentTools()))
+	r.Open("POST /mcp", serveMCP(a, r, documentOperations()))
 	r.Open("GET /v1/openapi.json", serveOpenAPI(a))
 	r.Open("GET /openapi.json", serveOpenAPI(a))
 	a.Hooks.PruneExpired = func(ctx context.Context) error {

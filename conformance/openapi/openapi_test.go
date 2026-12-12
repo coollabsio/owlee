@@ -331,16 +331,53 @@ func TestMcpToolsAreDocumentedOperations(t *testing.T) {
 	s, editor, _ := start(t)
 	api := editor.WithBearer(token(t, editor, "Contract", grantable))
 	document := servedDocument(t, s)
-	reply := api.Post("/api/mcp", map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/list"}).Expect(200)
-	listed, _ := reply.At("result.tools").([]any)
-	var tools []string
-	annotations := map[string]any{}
-	for _, tool := range listed {
-		name, _ := tool.(map[string]any)["name"].(string)
-		tools = append(tools, name)
-		annotations[name] = tool.(map[string]any)["annotations"]
+	search := func(arguments map[string]any) []any {
+		t.Helper()
+		reply := api.Post("/api/mcp", map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+			"params": map[string]any{"name": "search_operations", "arguments": arguments}}).Expect(200)
+		reply.Eq("result.isError", false)
+		found, _ := reply.At("result.structuredContent.operations").([]any)
+		return found
 	}
-	// Clients call tools by name, so these names never change.
+	tools := api.Post("/api/mcp", map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/list"}).Expect(200)
+	var names []string
+	for i := 0; i < tools.Len("result.tools"); i++ {
+		names = append(names, tools.Str("result.tools."+strconv.Itoa(i)+".name"))
+	}
+	if !slices.Equal(names, []string{"search_operations", "read_operation", "write_operation"}) {
+		t.Fatalf("tools = %v", names)
+	}
+
+	// The server builds every operation, and parses its x-required-scope,
+	// before it answers, so an unknown scope fails the search. A token with
+	// every scope lists each documented operation once, with the kind of its
+	// method.
+	want := map[string]string{}
+	paths := document["paths"].(map[string]any)
+	for _, path := range sortedKeys(paths) {
+		item, _ := paths[path].(map[string]any)
+		for method, value := range item {
+			if id, ok := harness.At(value, "operationId").(string); ok {
+				want[id] = "write"
+				if method == "get" {
+					want[id] = "read"
+				}
+			}
+		}
+	}
+	listed := search(map[string]any{})
+	got := map[string]string{}
+	var ids []string
+	for _, entry := range listed {
+		id, _ := harness.At(entry, "name").(string)
+		kind, _ := harness.At(entry, "kind").(string)
+		got[id] = kind
+		ids = append(ids, id)
+	}
+	if len(ids) != len(want) || !harness.JSONEqual(got, want) || !slices.IsSorted(ids) {
+		t.Fatalf("search_operations lists %v\nwant the operationIds %v, sorted", ids, want)
+	}
+	// Clients call operations by name, so these names never change.
 	for _, name := range []string{
 		"add_incident_update", "create_error_app", "create_incident", "create_link",
 		"create_maintenance", "create_monitor", "create_notification_channel", "create_project",
@@ -357,48 +394,20 @@ func TestMcpToolsAreDocumentedOperations(t *testing.T) {
 		"update_link", "update_monitor", "update_project", "update_site", "update_telemetry_source",
 		"verify_domain",
 	} {
-		if !slices.Contains(tools, name) {
-			t.Fatalf("%s is missing from %v", name, tools)
+		if _, ok := want[name]; !ok {
+			t.Fatalf("%s is missing from %v", name, ids)
 		}
 	}
-	// The server builds every tool, and parses its x-required-scope, before
-	// tools/list answers, so an unknown scope fails the call above. A token
-	// with every scope sees each documented operation as exactly one tool.
-	var ids []string
-	paths := document["paths"].(map[string]any)
-	for _, path := range sortedKeys(paths) {
-		item, _ := paths[path].(map[string]any)
-		for _, value := range item {
-			if id, ok := harness.At(value, "operationId").(string); ok {
-				ids = append(ids, id)
-			}
+	// Each operation name, as the query, finds that operation first, with its input schema.
+	for _, id := range ids {
+		found := search(map[string]any{"query": id})
+		if len(found) == 0 || harness.At(found[0], "name") != id || harness.At(found[0], "inputSchema.type") != "object" {
+			t.Errorf("search_operations %s found %s", id, harness.Show(found))
 		}
 	}
-	sorted := slices.Sorted(slices.Values(tools))
-	slices.Sort(ids)
-	if !slices.Equal(sorted, ids) {
-		t.Fatalf("MCP tools differ from the operationIds:\ntools %v\nops   %v", sorted, ids)
+	if found := search(map[string]any{"query": "delete_monitor"}); harness.At(found[0], "destructive") != true {
+		t.Fatalf("delete_monitor is not destructive: %s", harness.Show(found[0]))
 	}
-
-	check := func(name, path string, want any) {
-		t.Helper()
-		if got := harness.At(annotations[name], path); !harness.JSONEqual(got, want) {
-			t.Fatalf("%s annotations %q = %s, want %s", name, path, harness.Show(got), harness.Show(want))
-		}
-	}
-	check("list_monitors", "", map[string]any{
-		"title":           "List monitors",
-		"readOnlyHint":    true,
-		"destructiveHint": false,
-		"idempotentHint":  true,
-		"openWorldHint":   false,
-	})
-	check("delete_monitor", "readOnlyHint", false)
-	check("delete_monitor", "destructiveHint", true)
-	check("create_monitor", "readOnlyHint", false)
-	check("create_monitor", "destructiveHint", false)
-	check("create_monitor", "idempotentHint", false)
-	check("update_monitor", "idempotentHint", true)
 }
 
 func TestTheDocumentIsPublicAndNamesThisInstance(t *testing.T) {

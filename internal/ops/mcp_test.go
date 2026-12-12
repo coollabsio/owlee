@@ -18,9 +18,12 @@ func rpc(t *testing.T, env *apptest.Env, token, message string) reply {
 }
 
 const instructions = "Owlee: error tracking, uptime monitors and status pages, product analytics, " +
-	"logs and traces, and workspace settings. tools/list holds only the tools the token's scopes " +
-	"allow, so a client with a tool limit takes a token with fewer scopes. " +
-	"Common setups: create_project first, since most things belong to a project. " +
+	"logs and traces, and workspace settings. The tools run the operations of the Owlee API. " +
+	"First call search_operations with words for the task. It gives the matching operations with " +
+	"their input schemas. Then call read_operation for an operation of kind read, or write_operation " +
+	"for an operation of kind write, with the operation name and its arguments. search_operations " +
+	"without a query lists every operation that the token's scopes allow. " +
+	"Common setups, as operation names: create_project first, since most things belong to a project. " +
 	"Error tracking: create_error_app, whose answer holds the DSN for the SDK. " +
 	"Analytics: create_site adds its domain to the workspace unverified; list_domains shows the " +
 	"TXT record (verify_name, verify_value) to publish, then verify_domain checks it. get_site " +
@@ -29,9 +32,8 @@ const instructions = "Owlee: error tracking, uptime monitors and status pages, p
 	"create_notification_channel with the monitor ids, " +
 	"test_notification_channel, then create_status_page with the monitor ids. " +
 	"Logs and traces: create_telemetry_source answers with the ingest token once. " +
-	"Issue ids also accept short ids such as APP-12. The same token works with the REST API, " +
-	"described by the OpenAPI document at /api/v1/openapi.json, where each tool is the operation " +
-	"with the same operationId."
+	"Issue ids also accept short ids such as APP-12. The operation names are the operationIds of " +
+	"the OpenAPI document at /api/v1/openapi.json, and the same token works with that REST API."
 
 // grantable is every scope a token can hold, as app.Products lists them.
 var grantable = []string{
@@ -127,6 +129,36 @@ func listedTool(t *testing.T, body, name string) map[string]any {
 	return nil
 }
 
+// callTool calls a tool and returns its result.
+func callTool(t *testing.T, env *apptest.Env, token, name, arguments string) map[string]any {
+	t.Helper()
+	got := rpc(t, env, token, `{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"`+name+`","arguments":`+arguments+`}}`)
+	body := decode(t, got.body)
+	if got.status != 200 || body["id"] != float64(7) || body["result"] == nil {
+		t.Fatalf("%s %s: %d %s", name, arguments, got.status, got.body)
+	}
+	return body["result"].(map[string]any)
+}
+
+// search calls search_operations and returns the operations it found.
+func search(t *testing.T, env *apptest.Env, token, arguments string) []map[string]any {
+	t.Helper()
+	result := callTool(t, env, token, "search_operations", arguments)
+	operations := []map[string]any{}
+	for _, entry := range result["structuredContent"].(map[string]any)["operations"].([]any) {
+		operations = append(operations, entry.(map[string]any))
+	}
+	return operations
+}
+
+func names(operations []map[string]any) []string {
+	out := []string{}
+	for _, operation := range operations {
+		out = append(out, operation["name"].(string))
+	}
+	return out
+}
+
 func TestMCPProtocol(t *testing.T) {
 	apptest.Each(t, func(t *testing.T, env *apptest.Env) {
 		editor := env.EditorSession(t)
@@ -170,18 +202,6 @@ func TestMCPProtocol(t *testing.T) {
 				`{"error":{"code":-32602,"message":"Unknown tool drop_tables."},"id":5,"jsonrpc":"2.0"}`},
 			{"no tool name", `{"jsonrpc":"2.0","id":5,"method":"tools/call"}`, 200,
 				`{"error":{"code":-32602,"message":"Name the tool to call."},"id":5,"jsonrpc":"2.0"}`},
-			{"missing argument", `{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"get_issue","arguments":{}}}`, 200,
-				`{"error":{"code":-32602,"message":"get_issue needs id."},"id":6,"jsonrpc":"2.0"}`},
-			{"null argument", `{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"get_issue","arguments":{"id":null}}}`, 200,
-				`{"error":{"code":-32602,"message":"get_issue needs id."},"id":6,"jsonrpc":"2.0"}`},
-			{"unknown argument", `{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"list_issues","arguments":{"zeta":"1","alpha":"2"}}}`, 200,
-				`{"error":{"code":-32602,"message":"list_issues has no argument alpha."},"id":6,"jsonrpc":"2.0"}`},
-			{"object argument", `{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"get_issue","arguments":{"id":{"a":1}}}}`, 200,
-				`{"error":{"code":-32602,"message":"id must be a string, number, or boolean."},"id":6,"jsonrpc":"2.0"}`},
-			{"array query argument", `{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"list_issues","arguments":{"limit":[1]}}}`, 200,
-				`{"error":{"code":-32602,"message":"limit must be a string, number, or boolean."},"id":6,"jsonrpc":"2.0"}`},
-			{"arguments not an object", `{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"get_issue","arguments":[]}}`, 200,
-				`{"error":{"code":-32602,"message":"arguments must be an object."},"id":6,"jsonrpc":"2.0"}`},
 			{"batch", `[{"jsonrpc":"2.0","id":9,"method":"ping"}]`, 400,
 				`{"error":{"code":-32600,"message":"Send one JSON-RPC message, not a batch."},"id":null,"jsonrpc":"2.0"}`},
 			{"not JSON", `{"jsonrpc":`, 400,
@@ -204,6 +224,36 @@ func TestMCPProtocol(t *testing.T) {
 				t.Errorf("%s: %d %s", test.name, got.status, got.body)
 			}
 		}
+
+		// A problem with the arguments is a tool result that the model can read.
+		for _, test := range []struct{ name, tool, arguments, want string }{
+			{"missing argument", "read_operation", `{"operation":"get_issue","arguments":{}}`, "get_issue needs id."},
+			{"no arguments", "read_operation", `{"operation":"get_issue"}`, "get_issue needs id."},
+			{"null argument", "read_operation", `{"operation":"get_issue","arguments":{"id":null}}`, "get_issue needs id."},
+			{"unknown argument", "read_operation", `{"operation":"list_issues","arguments":{"zeta":"1","alpha":"2"}}`,
+				"list_issues has no argument alpha."},
+			{"object argument", "read_operation", `{"operation":"get_issue","arguments":{"id":{"a":1}}}`,
+				"id must be a string, number, or boolean."},
+			{"array query argument", "read_operation", `{"operation":"list_issues","arguments":{"limit":[1]}}`,
+				"limit must be a string, number, or boolean."},
+			{"operation arguments not an object", "read_operation", `{"operation":"get_issue","arguments":[]}`, "arguments must be an object."},
+			{"arguments not an object", "read_operation", `[]`, "arguments must be an object."},
+			{"no operation", "write_operation", `{}`, "write_operation needs operation, the operation name."},
+			{"unknown operation", "read_operation", `{"operation":"drop_tables"}`,
+				"Unknown operation drop_tables. Find it with search_operations."},
+			{"arguments next to the operation", "read_operation", `{"operation":"get_issue","id":"APP-1"}`,
+				"read_operation has no argument id. Put the arguments of the operation in arguments."},
+			{"read a write operation", "read_operation", `{"operation":"update_issue_status","arguments":{"id":"x","status":"resolved"}}`,
+				"update_issue_status changes data. Call it with write_operation."},
+			{"write a read operation", "write_operation", `{"operation":"get_issue","arguments":{"id":"x"}}`,
+				"get_issue only reads. Call it with read_operation."},
+			{"search arguments not an object", "search_operations", `"issues"`, "arguments must be an object."},
+		} {
+			want := `{"content":[{"text":"` + test.want + `","type":"text"}],"isError":true}`
+			if got := canonicalValue(t, callTool(t, env, read, test.tool, test.arguments)); got != want {
+				t.Errorf("%s: %s", test.name, got)
+			}
+		}
 	})
 }
 
@@ -212,97 +262,104 @@ func TestMCPToolsFollowTokenScopes(t *testing.T) {
 		editor := env.EditorSession(t)
 		read := createToken(t, env, editor, "errors:read")
 		write := createToken(t, env, editor, "errors:read", "errors:write")
+		deletes := createToken(t, env, editor, "projects:delete")
 		uploads := createToken(t, env, editor, "sourcemaps:write")
 		list := `{"jsonrpc":"2.0","id":4,"method":"tools/list"}`
 
-		got := rpc(t, env, read, list).body
-		if names := fmt.Sprint(toolNames(t, got)); names != "[get_error_app get_event get_event_neighbors get_issue get_replay "+
-			"list_error_apps list_issue_events list_issues list_replays list_sourcemap_bundles]" {
-			t.Fatalf("read tools: %s", names)
+		// read_operation needs a GET operation in the scopes, and write_operation another one.
+		for token, want := range map[string]string{
+			read:    "[search_operations read_operation]",
+			write:   "[search_operations read_operation write_operation]",
+			deletes: "[search_operations write_operation]",
+			// Source map uploads are outside the document.
+			uploads: "[search_operations]",
+		} {
+			if got := fmt.Sprint(toolNames(t, rpc(t, env, token, list).body)); got != want {
+				t.Errorf("tools %s, want %s", got, want)
+			}
 		}
-		// The listings are fixed byte for byte.
-		if apps := canonicalValue(t, listedTool(t, got, "list_error_apps")); apps != `{"annotations":{"destructiveHint":false,"idempotentHint":true,`+
-			`"openWorldHint":false,"readOnlyHint":true,"title":"List error apps"},"description":"List error apps. The error tracking apps in the workspace `+
-			`that the token can see, with issue and event counts.","inputSchema":{"additionalProperties":false,"properties":{"project":`+
-			`{"description":"Only resources of this project. An unknown id is 404.","format":"uuid","type":"string"}},"required":[],"type":"object"},`+
-			`"name":"list_error_apps","title":"List error apps"}` {
-			t.Fatalf("list_error_apps: %s", apps)
+		// The listing is fixed byte for byte.
+		if got := rpc(t, env, write, list).body; got != wantTools {
+			t.Fatalf("tools/list: %s", got)
 		}
 
-		got = rpc(t, env, write, list).body
+		// Without a query, search_operations lists the operations of the scopes, short.
 		var want []string
 		for _, operation := range documented(t) {
-			if operation.scope == "errors:read" || operation.scope == "errors:write" {
+			if operation.scope == "errors:read" {
 				want = append(want, operation.id)
 			}
 		}
 		slices.Sort(want)
-		if names := toolNames(t, got); !slices.Equal(names, want) || names[len(names)-1] != "update_issue_status" {
-			t.Fatalf("write tools: %v, want %v", names, want)
+		listed := search(t, env, read, `{}`)
+		if got := names(listed); !slices.Equal(got, want) {
+			t.Fatalf("read listing: %v, want %v", got, want)
 		}
-		if update := canonicalValue(t, listedTool(t, got, "update_issue_status")); update != `{"annotations":{"destructiveHint":false,`+
-			`"idempotentHint":false,"openWorldHint":false,"readOnlyHint":false,"title":"Set an issue's status"},"description":"Set an issue's status. `+
-			"Resolve, ignore, or reopen an issue. `unresolved` reopens it.\",\"inputSchema\":{\"additionalProperties\":false,\"properties\":{\"id\":"+
-			"{\"description\":\"The issue id, or a short id such as `APP-12`.\",\"type\":\"string\"},\"status\":{\"enum\":[\"unresolved\",\"resolved\","+
-			`"ignored"],"type":"string"}},"required":["id","status"],"type":"object"},"name":"update_issue_status","title":"Set an issue's status"}` {
-			t.Fatalf("update_issue_status: %s", update)
+		if got := canonicalValue(t, listed[0]); got != `{"kind":"read","name":"get_error_app","title":"Get an error app"}` {
+			t.Fatalf("listing entry: %s", got)
+		}
+		if got := names(search(t, env, read, `{"query":"update issue status"}`)); slices.Contains(got, "update_issue_status") {
+			t.Fatalf("a read token found update_issue_status: %v", got)
 		}
 
-		// Source map uploads are outside the document, so the scope lists no tool.
-		if got := rpc(t, env, uploads, list).body; got != `{"id":4,"jsonrpc":"2.0","result":{"tools":[]}}` {
-			t.Fatalf("sourcemaps tools: %s", got)
+		// A query gives the best matches, with their input schemas. For equal scores, the shorter name comes first.
+		if got := names(search(t, env, write, `{"query":"update issue status"}`)); len(got) < 2 ||
+			got[0] != "update_issue_status" || got[1] != "bulk_update_issue_status" {
+			t.Fatalf("update issue status: %v", got)
+		}
+		// The operation name scores 100 more.
+		found := search(t, env, write, `{"query":"update_issue_status"}`)
+		if got := canonicalValue(t, found[0]); got != `{"description":"Set an issue's status. `+
+			"Resolve, ignore, or reopen an issue. `unresolved` reopens it.\",\"inputSchema\":{\"additionalProperties\":false,\"properties\":{\"id\":"+
+			"{\"description\":\"The issue id, or a short id such as `APP-12`.\",\"type\":\"string\"},\"status\":{\"enum\":[\"unresolved\",\"resolved\","+
+			`"ignored"],"type":"string"}},"required":["id","status"],"type":"object"},"kind":"write","name":"update_issue_status","title":"Set an issue's status"}` {
+			t.Fatalf("update_issue_status: %s", got)
+		}
+		result := callTool(t, env, write, "search_operations", `{"query":"zebra"}`)
+		if got := canonicalValue(t, result); got != `{"content":[{"text":"No operation matches the query. `+
+			`Call search_operations without a query to get the list of all operations.","type":"text"}],"isError":false,"structuredContent":{"operations":[]}}` {
+			t.Fatalf("no match: %s", got)
 		}
 	})
 }
 
-func TestMCPToolsAreDocumentedOperations(t *testing.T) {
+// wantTools is the tools/list answer for a token that can read and write.
+const wantTools = `{"id":4,"jsonrpc":"2.0","result":{"tools":[{"annotations":{"destructiveHint":false,"idempotentHint":true,"openWorldHint":false,"readOnlyHint":true,"title":"Search operations"},"description":"Find the Owlee API operations for a task. With query words, it gives the best matches with their input schemas. Without a query, it gives the name, title and kind of every operation that the token can use.","inputSchema":{"additionalProperties":false,"properties":{"query":{"description":"Words for the task, such as \"list issues\" or \"create monitor\", or an operation name.","type":"string"}},"type":"object"},"name":"search_operations","title":"Search operations"}` +
+	`,{"annotations":{"destructiveHint":false,"idempotentHint":true,"openWorldHint":false,"readOnlyHint":true,"title":"Run a read operation"},"description":"Run an Owlee API operation of kind read. It only reads data. Get the operation name and its input schema from search_operations.","inputSchema":{"additionalProperties":false,"properties":{"arguments":{"description":"The arguments of the operation, as the inputSchema of its search_operations entry gives them.","type":"object"},"operation":{"description":"The operation name, as search_operations gives it.","type":"string"}},"required":["operation"],"type":"object"},"name":"read_operation","title":"Run a read operation"}` +
+	`,{"annotations":{"destructiveHint":true,"idempotentHint":false,"openWorldHint":false,"readOnlyHint":false,"title":"Run a write operation"},"description":"Run an Owlee API operation of kind write. It creates, changes or deletes data. Get the operation name and its input schema from search_operations.","inputSchema":{"additionalProperties":false,"properties":{"arguments":{"description":"The arguments of the operation, as the inputSchema of its search_operations entry gives them.","type":"object"},"operation":{"description":"The operation name, as search_operations gives it.","type":"string"}},"required":["operation"],"type":"object"},"name":"write_operation","title":"Run a write operation"}]}}`
+
+func TestMCPSearchesTheDocumentedOperations(t *testing.T) {
 	env := apptest.New(t)
 	editor := env.EditorSession(t)
 	exec(t, env, "UPDATE installation_state SET root_user_id = $1 WHERE id = 1", editor.UserID)
 	token := createToken(t, env, editor, grantable...)
-	got := rpc(t, env, token, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)
-	if got.status != 200 {
-		t.Fatalf("tools/list: %d %s", got.status, got.body)
-	}
-	tools := toolNames(t, got.body)
-	// Clients call tools by name, so these names never change.
-	for _, name := range []string{
-		"add_incident_update", "create_error_app", "create_incident", "create_link", "create_maintenance",
-		"create_monitor", "create_notification_channel", "create_project", "create_site", "create_status_page",
-		"create_telemetry_source", "get_event", "get_event_properties", "get_incident", "get_issue",
-		"get_link_overview", "get_log", "get_log_facets", "get_monitor", "get_service", "get_site",
-		"get_site_breakdown", "get_site_overview", "get_site_realtime", "get_site_vitals", "get_status_page",
-		"get_trace", "get_workspace", "list_audit_events", "list_domains", "list_error_apps", "list_incidents",
-		"list_invitations", "list_issue_events", "list_issues", "list_links", "list_maintenances", "list_members",
-		"list_monitors", "list_projects", "list_replays", "list_services", "list_site_events", "list_sites",
-		"list_status_pages", "list_telemetry_sources", "list_traces", "rename_error_app", "rename_workspace",
-		"run_monitor_check", "search_logs", "set_monitor_active", "test_monitor", "test_notification_channel",
-		"update_issue_status", "update_link", "update_monitor", "update_project", "update_site",
-		"update_telemetry_source", "verify_domain",
-	} {
-		if !slices.Contains(tools, name) {
-			t.Errorf("%s is missing from %v", name, tools)
+	// A token with every scope lists each documented operation once, sorted, with its kind.
+	listed := search(t, env, token, `{}`)
+	want := map[string]string{}
+	for _, operation := range documented(t) {
+		want[operation.id] = "write"
+		if operation.method == "GET" {
+			want[operation.id] = "read"
 		}
 	}
-	// A token with every scope sees each documented operation as exactly one tool.
-	var ids []string
-	for _, operation := range documented(t) {
-		ids = append(ids, operation.id)
+	got := map[string]string{}
+	for _, operation := range listed {
+		got[operation["name"].(string)] = operation["kind"].(string)
 	}
-	slices.Sort(ids)
-	if sorted := slices.Sorted(slices.Values(tools)); !slices.Equal(sorted, ids) || !slices.Equal(tools, sorted) {
-		t.Fatalf("tools %v, want the operations %v, sorted", tools, ids)
+	if !slices.IsSorted(names(listed)) || len(got) != len(listed) || fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("listing %v, want %v", got, want)
 	}
-
-	annotations := func(name string) string { return canonicalValue(t, listedTool(t, got.body, name)["annotations"]) }
-	for name, want := range map[string]string{
-		"list_monitors":  `{"destructiveHint":false,"idempotentHint":true,"openWorldHint":false,"readOnlyHint":true,"title":"List monitors"}`,
-		"delete_monitor": `{"destructiveHint":true,"idempotentHint":true,"openWorldHint":false,"readOnlyHint":false,"title":"Delete a monitor"}`,
-		"create_monitor": `{"destructiveHint":false,"idempotentHint":false,"openWorldHint":false,"readOnlyHint":false,"title":"Create a monitor"}`,
-		"update_monitor": `{"destructiveHint":false,"idempotentHint":true,"openWorldHint":false,"readOnlyHint":false,"title":"Update a monitor"}`,
-	} {
-		if got := annotations(name); got != want {
-			t.Errorf("%s annotations: %s", name, got)
+	// A broad query gives at most 8 operations.
+	if found := search(t, env, token, `{"query":"list"}`); len(found) != 8 {
+		t.Fatalf("list found %d operations", len(found))
+	}
+	// Only DELETE operations are destructive.
+	for _, test := range []struct {
+		query       string
+		destructive any
+	}{{"delete_monitor", true}, {"create_monitor", nil}, {"list_monitors", nil}} {
+		if found := search(t, env, token, `{"query":"`+test.query+`"}`); found[0]["name"] != test.query || found[0]["destructive"] != test.destructive {
+			t.Errorf("%s: %v", test.query, found[0])
 		}
 	}
 }
@@ -350,20 +407,15 @@ func TestMCPCallsTheErrorsAPI(t *testing.T) {
 		appID, issueID, shortID := seedIssue(t, env, editor)
 		read := createToken(t, env, editor, "errors:read")
 		write := createToken(t, env, editor, "errors:read", "errors:write")
-		call := func(token, name, arguments string) map[string]any {
+		call := func(token, tool, operation, arguments string) map[string]any {
 			t.Helper()
-			got := rpc(t, env, token, `{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"`+name+`","arguments":`+arguments+`}}`)
-			body := decode(t, got.body)
-			if got.status != 200 || body["id"] != float64(7) || body["result"] == nil {
-				t.Fatalf("%s: %d %s", name, got.status, got.body)
-			}
-			return body["result"].(map[string]any)
+			return callTool(t, env, token, tool, `{"operation":"`+operation+`","arguments":`+arguments+`}`)
 		}
 		text := func(result map[string]any) string {
 			return result["content"].([]any)[0].(map[string]any)["text"].(string)
 		}
 
-		result := call(read, "list_issues", `{"status":"unresolved","app_id":"`+appID+`"}`)
+		result := call(read, "read_operation", "list_issues", `{"status":"unresolved","app_id":"`+appID+`"}`)
 		structured, _ := result["structuredContent"].(map[string]any)
 		if result["isError"] != false || structured == nil {
 			t.Fatalf("list_issues: %v", result)
@@ -375,24 +427,24 @@ func TestMCPCallsTheErrorsAPI(t *testing.T) {
 			t.Fatalf("the text is not the pretty structured content: %s", text(result))
 		}
 
-		if result := call(read, "get_issue", `{"id":"`+shortID+`"}`); result["structuredContent"].(map[string]any)["id"] != issueID {
+		if result := call(read, "read_operation", "get_issue", `{"id":"`+shortID+`"}`); result["structuredContent"].(map[string]any)["id"] != issueID {
 			t.Fatalf("get_issue by short id: %v", result)
 		}
 		// The route checks the scope, and its problem stays the text.
-		result = call(read, "update_issue_status", `{"id":"`+issueID+`","status":"resolved"}`)
+		result = call(read, "write_operation", "update_issue_status", `{"id":"`+issueID+`","status":"resolved"}`)
 		if result["isError"] != true || result["structuredContent"] != nil || decode(t, text(result))["detail"] != "This token needs the errors:write scope." {
 			t.Fatalf("read token updates: %v", result)
 		}
-		result = call(write, "update_issue_status", `{"id":"`+issueID+`","status":"ignored"}`)
+		result = call(write, "write_operation", "update_issue_status", `{"id":"`+issueID+`","status":"ignored"}`)
 		if result["structuredContent"].(map[string]any)["status"] != "ignored" {
 			t.Fatalf("update: %v", result)
 		}
-		if result := call(read, "get_issue", `{"id":"../error-apps"}`); result["isError"] != true {
+		if result := call(read, "read_operation", "get_issue", `{"id":"../error-apps"}`); result["isError"] != true {
 			t.Fatalf("path traversal reached another route: %v", result)
 		}
 		// A number argument reaches the query string with its value.
 		seedIssue(t, env, editor)
-		result = call(read, "list_issues", `{"limit":1,"status":"all"}`)
+		result = call(read, "read_operation", "list_issues", `{"limit":1,"status":"all"}`)
 		page := result["structuredContent"].(map[string]any)
 		if _, more := page["nextCursor"].(string); len(page["issues"].([]any)) != 1 || !more {
 			t.Fatalf("limit: %v", result)
@@ -400,15 +452,15 @@ func TestMCPCallsTheErrorsAPI(t *testing.T) {
 
 		// A 204 answer is a short text, not an error.
 		projects := createToken(t, env, editor, "projects:write", "projects:delete")
-		created := call(projects, "create_project", `{"name":"Scratch"}`)
+		created := call(projects, "write_operation", "create_project", `{"name":"Scratch"}`)
 		id, _ := created["structuredContent"].(map[string]any)["id"].(string)
-		if got := canonicalValue(t, call(projects, "delete_project", `{"id":"`+id+`"}`)); got != `{"content":[{"text":"Done.","type":"text"}],"isError":false}` {
+		if got := canonicalValue(t, call(projects, "write_operation", "delete_project", `{"id":"`+id+`"}`)); got != `{"content":[{"text":"Done.","type":"text"}],"isError":false}` {
 			t.Fatalf("delete_project: %s", got)
 		}
 
 		outsider := env.EditorSession(t)
 		foreign := createToken(t, env, outsider, "errors:read")
-		if result := call(foreign, "get_issue", `{"id":"`+issueID+`"}`); result["isError"] != true {
+		if result := call(foreign, "read_operation", "get_issue", `{"id":"`+issueID+`"}`); result["isError"] != true {
 			t.Fatalf("another workspace read the issue: %v", result)
 		}
 	})

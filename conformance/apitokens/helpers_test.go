@@ -89,11 +89,12 @@ func rpc(c *harness.Client, message any) *harness.Response {
 	return c.Post("/api/mcp", message)
 }
 
-func tool(t *testing.T, c *harness.Client, name string, arguments any) *harness.Response {
+// tool runs an operation with read_operation or write_operation.
+func tool(t *testing.T, c *harness.Client, name, operation string, arguments any) *harness.Response {
 	t.Helper()
 	reply := rpc(c, map[string]any{
 		"jsonrpc": "2.0", "id": 7, "method": "tools/call",
-		"params": map[string]any{"name": name, "arguments": arguments},
+		"params": map[string]any{"name": name, "arguments": map[string]any{"operation": operation, "arguments": arguments}},
 	}).Expect(200).Eq("id", 7)
 	return reply
 }

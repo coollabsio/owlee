@@ -2,7 +2,9 @@ package ops
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -10,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/coollabsio/owlee/internal/app"
@@ -18,17 +21,22 @@ import (
 )
 
 // MCP is a remote MCP server over Streamable HTTP. Every reply is one JSON
-// body, with no sessions and no SSE. A tool call is a request to a product
+// body, with no sessions and no SSE. It lists three tools over the operations
+// of the OpenAPI document: search_operations finds operations, and
+// read_operation and write_operation run one. A run is a request to a product
 // route with the caller's token, so MCP can never do more than the REST API
-// allows. Each operation of the OpenAPI document is a tool.
+// allows.
 
 // Newest first. An unknown requested version gets the newest.
 var protocolVersions = []string{"2025-11-25", "2025-06-18", "2025-03-26"}
 
 const mcpInstructions = "Owlee: error tracking, uptime monitors and status pages, product analytics, " +
-	"logs and traces, and workspace settings. tools/list holds only the tools the token's scopes " +
-	"allow, so a client with a tool limit takes a token with fewer scopes. " +
-	"Common setups: create_project first, since most things belong to a project. " +
+	"logs and traces, and workspace settings. The tools run the operations of the Owlee API. " +
+	"First call search_operations with words for the task. It gives the matching operations with " +
+	"their input schemas. Then call read_operation for an operation of kind read, or write_operation " +
+	"for an operation of kind write, with the operation name and its arguments. search_operations " +
+	"without a query lists every operation that the token's scopes allow. " +
+	"Common setups, as operation names: create_project first, since most things belong to a project. " +
 	"Error tracking: create_error_app, whose answer holds the DSN for the SDK. " +
 	"Analytics: create_site adds its domain to the workspace unverified; list_domains shows the " +
 	"TXT record (verify_name, verify_value) to publish, then verify_domain checks it. get_site " +
@@ -37,9 +45,8 @@ const mcpInstructions = "Owlee: error tracking, uptime monitors and status pages
 	"create_notification_channel with the monitor ids, " +
 	"test_notification_channel, then create_status_page with the monitor ids. " +
 	"Logs and traces: create_telemetry_source answers with the ingest token once. " +
-	"Issue ids also accept short ids such as APP-12. The same token works with the REST API, " +
-	"described by the OpenAPI document at /api/v1/openapi.json, where each tool is the operation " +
-	"with the same operationId."
+	"Issue ids also accept short ids such as APP-12. The operation names are the operationIds of " +
+	"the OpenAPI document at /api/v1/openapi.json, and the same token works with that REST API."
 
 const (
 	rpcParseError     = -32700
@@ -60,43 +67,47 @@ const (
 	inBody
 )
 
-type toolArgument struct {
+type operationArgument struct {
 	name string
 	at   argumentIn
 }
 
-type tool struct {
+// operation is one operation of the OpenAPI document, which read_operation
+// or write_operation runs.
+type operation struct {
 	name   string
 	method string
 	// `{name}` segments take the path arguments.
 	path  string
 	scope app.Scope
-	// Every argument the tool takes, and where the request carries it.
-	arguments    []toolArgument
+	// Every argument the operation takes, and where the request carries it.
+	arguments    []operationArgument
 	required     []string
 	bodyRequired bool
-	// The tool's entry in `tools/list`.
-	listing map[string]any
+	// The operation's entry in a search_operations answer.
+	entry map[string]any
+	// The lowercase text that a search query matches.
+	haystack string
 }
 
-// documentTools is every operation of the embedded document as a tool.
-func documentTools() []tool {
+// documentOperations is every operation of the embedded document.
+func documentOperations() []operation {
 	document, err := decodeValue(openapi.V1)
 	if err != nil {
 		panic("openapi/v1.json is not valid JSON")
 	}
-	return buildTools(document)
+	return buildOperations(document)
 }
 
-// buildTools makes a tool of every operation of the document, sorted by
-// name. A document that does not make valid tools is a build bug, so it
-// panics.
-func buildTools(document any) []tool {
+// buildOperations makes an operation of every operation of the document,
+// sorted by name. A document that does not make valid operations is a build
+// bug, so it panics.
+func buildOperations(document any) []operation {
 	paths, ok := field(document, "paths").(map[string]any)
 	if !ok {
 		panic("the document has no paths")
 	}
-	var tools []tool
+	var operations []operation
 	for _, path := range sortedKeys(paths) {
 		item, ok := paths[path].(map[string]any)
 		if !ok {
@@ -105,33 +116,33 @@ func buildTools(document any) []tool {
 		for _, method := range sortedKeys(item) {
 			switch method {
 			case "get", "put", "post", "patch", "delete":
-				tools = append(tools, buildTool(document, path, item, method, item[method]))
+				operations = append(operations, buildOperation(document, path, item, method, item[method]))
 			}
 		}
 	}
-	slices.SortStableFunc(tools, func(a, b tool) int { return strings.Compare(a.name, b.name) })
-	return tools
+	slices.SortStableFunc(operations, func(a, b operation) int { return strings.Compare(a.name, b.name) })
+	return operations
 }
 
-// buildTool gives the input schema one property per path and query
+// buildOperation gives the input schema one property per path and query
 // parameter, plus one per property of the JSON body. The body must be an
 // object whose property names differ from the parameters'. Every `$ref` is
 // inlined, so the schema stands alone for MCP clients.
-func buildTool(document any, path string, item map[string]any, method string, operation any) tool {
-	name, ok := field(operation, "operationId").(string)
+func buildOperation(document any, path string, item map[string]any, method string, spec any) operation {
+	name, ok := field(spec, "operationId").(string)
 	if !ok {
 		panic(fmt.Sprintf("%s %s has no operationId", method, path))
 	}
-	scopeText, _ := field(operation, "x-required-scope").(string)
+	scopeText, _ := field(spec, "x-required-scope").(string)
 	scope, ok := app.ParseScope(scopeText)
 	if !ok {
 		panic(name + " has no valid x-required-scope")
 	}
-	t := tool{name: name, method: strings.ToUpper(method), path: path, scope: scope, required: []string{}}
+	op := operation{name: name, method: strings.ToUpper(method), path: path, scope: scope, required: []string{}}
 
 	properties := map[string]any{}
 	// Path item parameters first, so an operation parameter of the same name replaces them.
-	for _, list := range []any{item["parameters"], field(operation, "parameters")} {
+	for _, list := range []any{item["parameters"], field(spec, "parameters")} {
 		parameters, _ := list.([]any)
 		for _, raw := range parameters {
 			parameter := inline(document, raw, nil)
@@ -162,17 +173,17 @@ func buildTool(document any, path string, item map[string]any, method string, op
 					panic(fmt.Sprintf("%s: the schema of parameter %s is not an object", name, key))
 				}
 			}
-			t.arguments = slices.DeleteFunc(t.arguments, func(a toolArgument) bool { return a.name == key })
-			t.required = slices.DeleteFunc(t.required, func(r string) bool { return r == key })
+			op.arguments = slices.DeleteFunc(op.arguments, func(a operationArgument) bool { return a.name == key })
+			op.required = slices.DeleteFunc(op.required, func(r string) bool { return r == key })
 			if field(parameter, "required") == true {
-				t.required = append(t.required, key)
+				op.required = append(op.required, key)
 			}
 			properties[key] = schema
-			t.arguments = append(t.arguments, toolArgument{key, at})
+			op.arguments = append(op.arguments, operationArgument{key, at})
 		}
 	}
 
-	if raw, present := lookup(operation, "requestBody"); present {
+	if raw, present := lookup(spec, "requestBody"); present {
 		body := inline(document, raw, nil)
 		schema := field(field(field(body, "content"), "application/json"), "schema")
 		fields, ok := field(schema, "properties").(map[string]any)
@@ -184,52 +195,47 @@ func buildTool(document any, path string, item map[string]any, method string, op
 				panic(fmt.Sprintf("%s: body property %s has the name of a parameter", name, key))
 			}
 			properties[key] = fields[key]
-			t.arguments = append(t.arguments, toolArgument{key, inBody})
+			op.arguments = append(op.arguments, operationArgument{key, inBody})
 		}
-		t.bodyRequired = field(body, "required") == true
-		if t.bodyRequired {
+		op.bodyRequired = field(body, "required") == true
+		if op.bodyRequired {
 			names, _ := field(schema, "required").([]any)
 			for _, required := range names {
 				if required, ok := required.(string); ok {
-					t.required = append(t.required, required)
+					op.required = append(op.required, required)
 				}
 			}
 		}
 	}
 
-	summary, _ := field(operation, "summary").(string)
+	summary, _ := field(spec, "summary").(string)
 	description := summary
-	if text, ok := field(operation, "description").(string); ok {
+	if text, ok := field(spec, "description").(string); ok {
 		description = summary + ". " + text
 	}
-	t.listing = map[string]any{
+	kind := "write"
+	if op.method == http.MethodGet {
+		kind = "read"
+	}
+	op.entry = map[string]any{
 		"name":        name,
 		"title":       summary,
 		"description": description,
+		"kind":        kind,
 		"inputSchema": map[string]any{
 			"type":                 "object",
 			"properties":           properties,
-			"required":             t.required,
+			"required":             op.required,
 			"additionalProperties": false,
 		},
-		"annotations": annotations(t.method, summary),
 	}
-	return t
-}
-
-// annotations follow the HTTP method: GET reads, PUT and DELETE give the same
-// state when repeated, and only DELETE destroys. The tools act on the
-// workspace, not on an open world.
-func annotations(method, title string) map[string]any {
-	readOnly := method == http.MethodGet
-	destructive := method == http.MethodDelete
-	return map[string]any{
-		"title":           title,
-		"readOnlyHint":    readOnly,
-		"destructiveHint": destructive,
-		"idempotentHint":  readOnly || method == http.MethodPut || destructive,
-		"openWorldHint":   false,
+	if op.method == http.MethodDelete {
+		op.entry["destructive"] = true
 	}
+	op.haystack = strings.ToLower(strings.Join([]string{
+		strings.ReplaceAll(name, "_", " "), summary, description, op.method, path,
+	}, " "))
+	return op
 }
 
 // inline is value with every `$ref` replaced by its target. Keys next to a
@@ -313,7 +319,7 @@ type rpcError struct {
 // object is a JSON object. app.MarshalJSON prints its keys sorted.
 type object = map[string]any
 
-func serveMCP(a *app.App, routes *app.Routes, tools []tool) app.Handler {
+func serveMCP(a *app.App, routes *app.Routes, operations []operation) app.Handler {
 	return func(w http.ResponseWriter, r *http.Request) error {
 		body, err := app.ReadBody(r)
 		if err != nil {
@@ -358,15 +364,9 @@ func serveMCP(a *app.App, routes *app.Routes, tools []tool) app.Handler {
 		case "server/discover":
 			result = discover()
 		case "tools/list":
-			listed := []any{}
-			for index := range tools {
-				if slices.Contains(scopes, tools[index].scope) {
-					listed = append(listed, tools[index].listing)
-				}
-			}
-			result = object{"tools": listed}
+			result = object{"tools": listTools(operations, scopes)}
 		case "tools/call":
-			result, failure = callTool(r, routes, tools, params)
+			result, failure = callTool(r, routes, operations, scopes, params)
 		default:
 			failure = &rpcError{rpcMethodNotFound, fmt.Sprintf("Unknown method %s.", method)}
 		}
@@ -419,26 +419,217 @@ func discover() object {
 	}
 }
 
-func callTool(r *http.Request, routes *app.Routes, tools []tool, params any) (any, *rpcError) {
+const (
+	searchTool = "search_operations"
+	readTool   = "read_operation"
+	writeTool  = "write_operation"
+)
+
+// maxFound is the most operations that a search_operations query gives.
+const maxFound = 8
+
+// listTools is the tools/list answer. search_operations is always there,
+// read_operation only when the token's scopes allow an operation of kind
+// read, and write_operation only when they allow one of kind write.
+func listTools(operations []operation, scopes []app.Scope) []any {
+	reads, writes := false, false
+	for index := range operations {
+		if slices.Contains(scopes, operations[index].scope) {
+			if operations[index].method == http.MethodGet {
+				reads = true
+			} else {
+				writes = true
+			}
+		}
+	}
+	runInput := object{
+		"type": "object",
+		"properties": object{
+			"operation": object{"type": "string", "description": "The operation name, as search_operations gives it."},
+			"arguments": object{"type": "object",
+				"description": "The arguments of the operation, as the inputSchema of its search_operations entry gives them."},
+		},
+		"required":             []any{"operation"},
+		"additionalProperties": false,
+	}
+	tools := []any{toolListing(searchTool, "Search operations",
+		"Find the Owlee API operations for a task. With query words, it gives the best matches with their "+
+			"input schemas. Without a query, it gives the name, title and kind of every operation that the token can use.",
+		object{
+			"type": "object",
+			"properties": object{"query": object{"type": "string",
+				"description": "Words for the task, such as \"list issues\" or \"create monitor\", or an operation name."}},
+			"additionalProperties": false,
+		}, true)}
+	if reads {
+		tools = append(tools, toolListing(readTool, "Run a read operation",
+			"Run an Owlee API operation of kind read. It only reads data. Get the operation name and its "+
+				"input schema from search_operations.", runInput, true))
+	}
+	if writes {
+		tools = append(tools, toolListing(writeTool, "Run a write operation",
+			"Run an Owlee API operation of kind write. It creates, changes or deletes data. Get the operation "+
+				"name and its input schema from search_operations.", runInput, false))
+	}
+	return tools
+}
+
+// toolListing is the tools/list entry of a tool. A tool that only reads is
+// idempotent, and a tool that writes can destroy data. The tools act on the
+// workspace, not on an open world.
+func toolListing(name, title, description string, input object, readOnly bool) object {
+	return object{
+		"name":        name,
+		"title":       title,
+		"description": description,
+		"inputSchema": input,
+		"annotations": object{
+			"title":           title,
+			"readOnlyHint":    readOnly,
+			"destructiveHint": !readOnly,
+			"idempotentHint":  readOnly,
+			"openWorldHint":   false,
+		},
+	}
+}
+
+// callTool answers tools/call. An unknown tool is a JSON-RPC error. A
+// problem with the arguments is a tool result with isError, which the model
+// can read and correct.
+func callTool(r *http.Request, routes *app.Routes, operations []operation, scopes []app.Scope, params any) (any, *rpcError) {
 	name, ok := field(params, "name").(string)
 	if !ok {
 		return nil, &rpcError{rpcInvalidParams, "Name the tool to call."}
 	}
-	index := slices.IndexFunc(tools, func(t tool) bool { return t.name == name })
-	if index < 0 {
+	if name != searchTool && name != readTool && name != writeTool {
 		return nil, &rpcError{rpcInvalidParams, fmt.Sprintf("Unknown tool %s.", name)}
 	}
-	arguments := map[string]any{}
-	switch given := field(params, "arguments").(type) {
+	arguments, isObject := field(params, "arguments").(map[string]any)
+	if !isObject && field(params, "arguments") != nil {
+		return errorResult("arguments must be an object."), nil
+	}
+	if name == searchTool {
+		return searchOperations(operations, scopes, arguments), nil
+	}
+	return runOperation(r, routes, operations, name, arguments), nil
+}
+
+// searchOperations gives only the operations that the token's scopes allow.
+// Without a query it lists all of them, short. With a query, an operation
+// scores two for each query word in its name, one for each word only in its
+// other text, and 100 more when the query is its name. The best maxFound
+// operations come with their input schemas.
+func searchOperations(operations []operation, scopes []app.Scope, arguments map[string]any) object {
+	if message := unknownArgument(searchTool, arguments, "query"); message != "" {
+		return errorResult(message)
+	}
+	query, ok := arguments["query"].(string)
+	if !ok && arguments["query"] != nil {
+		return errorResult("query must be a string.")
+	}
+	query = strings.ToLower(strings.TrimSpace(query))
+	found := []any{}
+	if query == "" {
+		for index := range operations {
+			if op := &operations[index]; slices.Contains(scopes, op.scope) {
+				found = append(found, object{"name": op.name, "title": op.entry["title"], "kind": op.entry["kind"]})
+			}
+		}
+		return foundResult(found)
+	}
+	words := strings.FieldsFunc(query, func(c rune) bool { return !unicode.IsLetter(c) && !unicode.IsDigit(c) })
+	slices.Sort(words)
+	words = slices.Compact(words)
+	type match struct {
+		score int
+		op    *operation
+	}
+	var matches []match
+	for index := range operations {
+		op := &operations[index]
+		if !slices.Contains(scopes, op.scope) {
+			continue
+		}
+		score := 0
+		nameText := strings.ReplaceAll(op.name, "_", " ")
+		for _, word := range words {
+			stem, plural := strings.CutSuffix(word, "s")
+			contains := func(text string) bool {
+				return strings.Contains(text, word) || (plural && len(word) > 3 && strings.Contains(text, stem))
+			}
+			switch {
+			case contains(nameText):
+				score += 2
+			case contains(op.haystack):
+				score++
+			}
+		}
+		if query == op.name {
+			score += 100
+		}
+		if score > 0 {
+			matches = append(matches, match{score, op})
+		}
+	}
+	// For equal scores, the shorter name is the closer match. The operations are
+	// sorted by name, so a stable sort keeps that order after it.
+	slices.SortStableFunc(matches, func(a, b match) int {
+		return cmp.Or(cmp.Compare(b.score, a.score), cmp.Compare(len(a.op.name), len(b.op.name)))
+	})
+	for _, m := range matches[:min(len(matches), maxFound)] {
+		found = append(found, m.op.entry)
+	}
+	if len(found) == 0 {
+		return object{
+			"content": []any{object{"type": "text", "text": "No operation matches the query. " +
+				"Call search_operations without a query to get the list of all operations."}},
+			"isError":           false,
+			"structuredContent": object{"operations": found},
+		}
+	}
+	return foundResult(found)
+}
+
+func foundResult(found []any) object {
+	structured := object{"operations": found}
+	return object{
+		"content":           []any{object{"type": "text", "text": marshalPretty(structured)}},
+		"isError":           false,
+		"structuredContent": structured,
+	}
+}
+
+// runOperation runs one operation for read_operation or write_operation. Each
+// tool refuses the operations of the other kind.
+func runOperation(r *http.Request, routes *app.Routes, operations []operation, tool string, arguments map[string]any) object {
+	if message := unknownArgument(tool, arguments, "operation", "arguments"); message != "" {
+		return errorResult(message + " Put the arguments of the operation in arguments.")
+	}
+	name, ok := arguments["operation"].(string)
+	if !ok {
+		return errorResult(tool + " needs operation, the operation name.")
+	}
+	index := slices.IndexFunc(operations, func(op operation) bool { return op.name == name })
+	if index < 0 {
+		return errorResult(fmt.Sprintf("Unknown operation %s. Find it with search_operations.", name))
+	}
+	op := &operations[index]
+	if reads := op.method == http.MethodGet; tool == readTool && !reads {
+		return errorResult(fmt.Sprintf("%s changes data. Call it with write_operation.", name))
+	} else if tool == writeTool && reads {
+		return errorResult(fmt.Sprintf("%s only reads. Call it with read_operation.", name))
+	}
+	given := map[string]any{}
+	switch value := arguments["arguments"].(type) {
 	case nil:
 	case map[string]any:
-		arguments = given
+		given = value
 	default:
-		return nil, &rpcError{rpcInvalidParams, "arguments must be an object."}
+		return errorResult("arguments must be an object.")
 	}
-	request, failure := buildRequest(r, &tools[index], arguments)
-	if failure != nil {
-		return nil, failure
+	request, err := buildRequest(r, op, given)
+	if err != nil {
+		return errorResult(err.Error())
 	}
 	// The route runs its own token, scope, and limit checks, as for a REST call.
 	recorder := httptest.NewRecorder()
@@ -447,7 +638,22 @@ func callTool(r *http.Request, routes *app.Routes, tools []tool, params any) (an
 	}
 	response := recorder.Result()
 	body, _ := io.ReadAll(response.Body)
-	return toolResult(response, body), nil
+	return toolResult(response, body)
+}
+
+// unknownArgument names the first argument, in sorted order, that the tool
+// does not take, or is empty.
+func unknownArgument(tool string, arguments map[string]any, known ...string) string {
+	for _, key := range sortedKeys(arguments) {
+		if !slices.Contains(known, key) {
+			return fmt.Sprintf("%s has no argument %s.", tool, key)
+		}
+	}
+	return ""
+}
+
+func errorResult(text string) object {
+	return object{"content": []any{object{"type": "text", "text": text}}, "isError": true}
 }
 
 // toolResult shows a JSON answer as pretty text, and an object also as
@@ -499,24 +705,24 @@ func toolResult(response *http.Response, raw []byte) object {
 // buildRequest puts path and query arguments in the URL as percent-encoded
 // text, and leaves a null one out. Body arguments keep their JSON types, null
 // included, since a body null can mean "use the default".
-func buildRequest(r *http.Request, t *tool, arguments map[string]any) (*http.Request, *rpcError) {
+func buildRequest(r *http.Request, op *operation, arguments map[string]any) (*http.Request, error) {
 	for _, key := range sortedKeys(arguments) {
-		if !slices.ContainsFunc(t.arguments, func(a toolArgument) bool { return a.name == key }) {
-			return nil, &rpcError{rpcInvalidParams, fmt.Sprintf("%s has no argument %s.", t.name, key)}
+		if !slices.ContainsFunc(op.arguments, func(a operationArgument) bool { return a.name == key }) {
+			return nil, fmt.Errorf("%s has no argument %s.", op.name, key)
 		}
 	}
 	// A required body property may be null, such as a quota that inherits
 	// the instance cap.
-	for _, argument := range t.arguments {
+	for _, argument := range op.arguments {
 		value, present := arguments[argument.name]
-		if slices.Contains(t.required, argument.name) && (!present || (value == nil && argument.at != inBody)) {
-			return nil, &rpcError{rpcInvalidParams, fmt.Sprintf("%s needs %s.", t.name, argument.name)}
+		if slices.Contains(op.required, argument.name) && (!present || (value == nil && argument.at != inBody)) {
+			return nil, fmt.Errorf("%s needs %s.", op.name, argument.name)
 		}
 	}
-	path := "/api" + t.path
+	path := "/api" + op.path
 	var query []string
 	body := map[string]any{}
-	for _, argument := range t.arguments {
+	for _, argument := range op.arguments {
 		value, present := arguments[argument.name]
 		switch {
 		case !present:
@@ -524,9 +730,9 @@ func buildRequest(r *http.Request, t *tool, arguments map[string]any) (*http.Req
 			body[argument.name] = value
 		case value == nil:
 		default:
-			encoded, failure := encodeArgument(argument.name, value)
-			if failure != nil {
-				return nil, failure
+			encoded, err := encodeArgument(argument.name, value)
+			if err != nil {
+				return nil, err
 			}
 			if argument.at == inPath {
 				path = strings.ReplaceAll(path, "{"+argument.name+"}", encoded)
@@ -539,17 +745,17 @@ func buildRequest(r *http.Request, t *tool, arguments map[string]any) (*http.Req
 		path += "?" + strings.Join(query, "&")
 	}
 	var payload io.Reader = http.NoBody
-	sendBody := len(body) > 0 || t.bodyRequired
+	sendBody := len(body) > 0 || op.bodyRequired
 	if sendBody {
 		encoded, err := app.MarshalJSON(body)
 		if err != nil {
-			return nil, &rpcError{rpcInvalidParams, "The arguments do not form a valid request."}
+			return nil, errors.New("The arguments do not form a valid request.")
 		}
 		payload = bytes.NewReader(encoded)
 	}
-	request, err := http.NewRequestWithContext(r.Context(), t.method, path, payload)
+	request, err := http.NewRequestWithContext(r.Context(), op.method, path, payload)
 	if err != nil {
-		return nil, &rpcError{rpcInvalidParams, "The arguments do not form a valid request."}
+		return nil, errors.New("The arguments do not form a valid request.")
 	}
 	if authorization := r.Header.Values("Authorization"); len(authorization) > 0 {
 		request.Header.Set("Authorization", authorization[0])
@@ -560,7 +766,7 @@ func buildRequest(r *http.Request, t *tool, arguments map[string]any) (*http.Req
 	return request, nil
 }
 
-func encodeArgument(name string, value any) (string, *rpcError) {
+func encodeArgument(name string, value any) (string, error) {
 	switch value := value.(type) {
 	case string:
 		return percentEncode(value), nil
@@ -569,7 +775,7 @@ func encodeArgument(name string, value any) (string, *rpcError) {
 	case bool:
 		return strconv.FormatBool(value), nil
 	}
-	return "", &rpcError{rpcInvalidParams, fmt.Sprintf("%s must be a string, number, or boolean.", name)}
+	return "", fmt.Errorf("%s must be a string, number, or boolean.", name)
 }
 
 // sortedKeys is the sorted key order that the error for several unknown

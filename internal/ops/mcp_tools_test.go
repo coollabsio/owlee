@@ -47,39 +47,104 @@ const things = `{"paths":{"/things/{id}":{
 			"quota":{"type":["integer","null"]}}},
 		"Name":{"type":"string","description":"From the target.","minLength":1}}}}`
 
-func TestToolsAreTheDocumentOperations(t *testing.T) {
-	tools := buildTools(document(t, things))
+func TestOperationsAreTheDocumentOperations(t *testing.T) {
+	operations := buildOperations(document(t, things))
 	var names []string
-	for _, tool := range tools {
-		names = append(names, tool.name)
+	for _, op := range operations {
+		names = append(names, op.name)
 	}
 	if strings.Join(names, " ") != "delete_thing get_thing put_thing" {
-		t.Fatalf("tools %v", names)
+		t.Fatalf("operations %v", names)
 	}
 	for _, test := range []struct {
 		index int
 		want  string
 	}{
-		{1, `{"annotations":{"destructiveHint":false,"idempotentHint":true,"openWorldHint":false,"readOnlyHint":true,"title":"Get a thing"},` +
-			`"description":"Get a thing","inputSchema":{"additionalProperties":false,"properties":{"id":{"description":"The id.","type":"string"},` +
-			`"q":{"type":"string"}},"required":["id","q"],"type":"object"},"name":"get_thing","title":"Get a thing"}`},
+		{1, `{"description":"Get a thing","inputSchema":{"additionalProperties":false,"properties":{"id":{"description":"The id.","type":"string"},` +
+			`"q":{"type":"string"}},"required":["id","q"],"type":"object"},"kind":"read","name":"get_thing","title":"Get a thing"}`},
 		// The operation's q replaces the path item's, which was required. The
 		// body's $ref is inlined, and the key next to a $ref wins.
-		{2, `{"annotations":{"destructiveHint":false,"idempotentHint":true,"openWorldHint":false,"readOnlyHint":false,"title":"Put a thing"},` +
-			`"description":"Put a thing. Replaces it.","inputSchema":{"additionalProperties":false,"properties":{"id":{"description":"The id.","type":"string"},` +
+		{2, `{"description":"Put a thing. Replaces it.","inputSchema":{"additionalProperties":false,"properties":{"id":{"description":"The id.","type":"string"},` +
 			`"name":{"description":"The sibling wins.","minLength":1,"type":"string"},"q":{"description":"Overrides.","type":"integer"},` +
-			`"quota":{"type":["integer","null"]}},"required":["id","name","quota"],"type":"object"},"name":"put_thing","title":"Put a thing"}`},
+			`"quota":{"type":["integer","null"]}},"required":["id","name","quota"],"type":"object"},"kind":"write","name":"put_thing","title":"Put a thing"}`},
 		// An optional body adds no required properties.
-		{0, `{"annotations":{"destructiveHint":true,"idempotentHint":true,"openWorldHint":false,"readOnlyHint":false,"title":"Delete a thing"},` +
-			`"description":"Delete a thing","inputSchema":{"additionalProperties":false,"properties":{"id":{"description":"The id.","type":"string"},` +
-			`"q":{"type":"string"},"why":{"type":"string"}},"required":["id","q"],"type":"object"},"name":"delete_thing","title":"Delete a thing"}`},
+		{0, `{"description":"Delete a thing","destructive":true,"inputSchema":{"additionalProperties":false,"properties":{"id":{"description":"The id.","type":"string"},` +
+			`"q":{"type":"string"},"why":{"type":"string"}},"required":["id","q"],"type":"object"},"kind":"write","name":"delete_thing","title":"Delete a thing"}`},
 	} {
-		if got := printed(t, tools[test.index].listing); got != test.want {
-			t.Errorf("%s:\n%s\nwant\n%s", tools[test.index].name, got, test.want)
+		if got := printed(t, operations[test.index].entry); got != test.want {
+			t.Errorf("%s:\n%s\nwant\n%s", operations[test.index].name, got, test.want)
 		}
 	}
-	if got := tools[2].scope.String(); got != "projects:write" {
+	if got := operations[2].scope.String(); got != "projects:write" {
 		t.Errorf("put_thing scope %s", got)
+	}
+}
+
+func TestSearchOperations(t *testing.T) {
+	operations := buildOperations(document(t, things))
+	every := []app.Scope{}
+	for _, text := range []string{"projects:read", "projects:write", "projects:delete"} {
+		scope, _ := app.ParseScope(text)
+		every = append(every, scope)
+	}
+	search := func(scopes []app.Scope, arguments string) object {
+		t.Helper()
+		return searchOperations(operations, scopes, document(t, arguments).(map[string]any))
+	}
+	found := func(result object) string {
+		t.Helper()
+		var names []string
+		for _, entry := range result["structuredContent"].(object)["operations"].([]any) {
+			names = append(names, entry.(map[string]any)["name"].(string))
+		}
+		return strings.Join(names, " ")
+	}
+
+	// Without a query, every allowed operation, short and sorted by name.
+	listing := search(every, `{"query":"  "}`)
+	if got := printed(t, listing["structuredContent"]); got != `{"operations":[{"kind":"write","name":"delete_thing","title":"Delete a thing"},`+
+		`{"kind":"read","name":"get_thing","title":"Get a thing"},{"kind":"write","name":"put_thing","title":"Put a thing"}]}` || listing["isError"] != false {
+		t.Fatalf("listing: %s", printed(t, listing))
+	}
+	if got := found(search(every[:1], `{}`)); got != "get_thing" {
+		t.Errorf("listing for projects:read: %s", got)
+	}
+
+	for _, test := range []struct {
+		scopes      []app.Scope
+		query, want string
+	}{
+		// "things" also matches without the s. For equal scores, the shorter name comes first, then the name order.
+		{every, "things", "get_thing put_thing delete_thing"},
+		// The name scores 100 more. Underscores split words.
+		{every, "put_thing", "put_thing get_thing delete_thing"},
+		{every, "DELETE", "delete_thing"},
+		// The description and the path are in the text.
+		{every, "replaces", "put_thing"},
+		{every, "{id}", "get_thing put_thing delete_thing"},
+		// Each word scores once, and a word in the name scores more.
+		{every, "get get thing", "get_thing put_thing delete_thing"},
+		// Only the operations of the token's scopes.
+		{every[1:], "get", ""},
+	} {
+		if got := found(search(test.scopes, printed(t, object{"query": test.query}))); got != test.want {
+			t.Errorf("%q: %s, want %s", test.query, got, test.want)
+		}
+	}
+	// The matches carry their input schemas.
+	if entry := search(every, `{"query":"get_thing"}`)["structuredContent"].(object)["operations"].([]any)[0]; printed(t, entry) != printed(t, operations[1].entry) {
+		t.Errorf("entry %s", printed(t, entry))
+	}
+
+	for arguments, want := range map[string]string{
+		`{"query":"zebra"}`: `{"content":[{"text":"No operation matches the query. Call search_operations without a query to get the list of all operations.",` +
+			`"type":"text"}],"isError":false,"structuredContent":{"operations":[]}}`,
+		`{"query":1}`:    `{"content":[{"text":"query must be a string.","type":"text"}],"isError":true}`,
+		`{"search":"x"}`: `{"content":[{"text":"search_operations has no argument search.","type":"text"}],"isError":true}`,
+	} {
+		if got := printed(t, search(every, arguments)); got != want {
+			t.Errorf("%s: %s", arguments, got)
+		}
 	}
 }
 
@@ -110,22 +175,22 @@ func TestInvalidDocumentsPanic(t *testing.T) {
 					t.Fatal("no panic")
 				}
 			}()
-			buildTools(document(t, text))
+			buildOperations(document(t, text))
 		})
 	}
 }
 
-func TestToolCallsBecomeRequests(t *testing.T) {
-	tools := buildTools(document(t, things))
-	put, del := &tools[2], &tools[0]
+func TestOperationRunsBecomeRequests(t *testing.T) {
+	operations := buildOperations(document(t, things))
+	put, del := &operations[2], &operations[0]
 	outer, _ := http.NewRequest("POST", "/api/mcp", nil)
 	outer.Header.Set("Authorization", "Bearer owl_secret")
 	outer.Header.Set("Cookie", "owlee_session=x")
-	request := func(t *testing.T, tool *tool, arguments string) (*http.Request, string) {
+	request := func(t *testing.T, op *operation, arguments string) (*http.Request, string) {
 		t.Helper()
-		built, failure := buildRequest(outer, tool, document(t, arguments).(map[string]any))
-		if failure != nil {
-			t.Fatalf("%s: %s", arguments, failure.message)
+		built, err := buildRequest(outer, op, document(t, arguments).(map[string]any))
+		if err != nil {
+			t.Fatalf("%s: %s", arguments, err)
 		}
 		body, _ := io.ReadAll(built.Body)
 		return built, string(body)
@@ -148,7 +213,7 @@ func TestToolCallsBecomeRequests(t *testing.T) {
 	if built.URL.String() != "/api/things/7?q=z" || body != "" || built.Header.Get("Content-Type") != "" {
 		t.Fatalf("delete: %s %q %v", built.URL, body, built.Header)
 	}
-	if _, failure := buildRequest(outer, del, document(t, `{"id":"7","q":null}`).(map[string]any)); failure == nil || failure.message != "delete_thing needs q." {
+	if _, failure := buildRequest(outer, del, document(t, `{"id":"7","q":null}`).(map[string]any)); failure == nil || failure.Error() != "delete_thing needs q." {
 		t.Errorf("null required query argument: %v", failure)
 	}
 	built, body = request(t, del, `{"id":true,"q":false,"why":{"b":[1e2]}}`)
@@ -162,13 +227,13 @@ func TestToolCallsBecomeRequests(t *testing.T) {
 		`{"id":"a","q":[],"name":"N","quota":1}`:   "q must be a string, number, or boolean.",
 		`{"zz":1,"id":"a","yy":2}`:                 "put_thing has no argument yy.",
 	} {
-		if _, failure := buildRequest(outer, put, document(t, arguments).(map[string]any)); failure == nil || failure.message != want {
+		if _, failure := buildRequest(outer, put, document(t, arguments).(map[string]any)); failure == nil || failure.Error() != want {
 			t.Errorf("%s: %v, want %s", arguments, failure, want)
 		}
 	}
 	// A missing name is refused, a null one is sent.
 	if _, failure := buildRequest(outer, put, document(t, `{"id":"a","name":null,"quota":1}`).(map[string]any)); failure != nil {
-		t.Errorf("null body property: %s", failure.message)
+		t.Errorf("null body property: %s", failure)
 	}
 }
 
