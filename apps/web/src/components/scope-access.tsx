@@ -5,14 +5,15 @@ import { type ApiScope, type ErrorApp, type Project, SCOPE_ACCESSES, type ScopeA
 
 export type AccessLevel = "none" | ScopeAccess;
 
-const LEVEL_LABELS: Record<AccessLevel, string> = { none: "No access", read: "Read", write: "Write", delete: "Delete" };
+const LEVEL_LABELS: Record<AccessLevel, string> = { none: "No access", read: "Read", write: "Write", delete: "Delete", admin: "Admin" };
 
 /** Names only the accesses the row grants, so a write-only row such as source maps does not say "read". */
 function levelSummary(row: AccessRow, level: AccessLevel): string {
   if (level === "none") return "No access.";
   const granted = row.accesses.filter((access) => SCOPE_ACCESSES.indexOf(access) <= SCOPE_ACCESSES.indexOf(level));
-  if (granted.length === SCOPE_ACCESSES.length) return "Full access: can read, write, and delete.";
-  return `Can ${granted.join(" and ")}.`;
+  const verbs = granted.map((access) => (access === "admin" ? "administer" : access));
+  const list = verbs.length < 3 ? verbs.join(" and ") : `${verbs.slice(0, -1).join(", ")}, and ${verbs.at(-1)}`;
+  return verbs.length > 1 && granted.length === row.accesses.length ? `Full access: can ${list}.` : `Can ${list}.`;
 }
 
 /** The highest access the scopes grant on a product. Levels are hierarchical, so this is the whole picture. */
@@ -55,7 +56,7 @@ export type AccessHolder = { member: boolean; owner: boolean; limited: boolean }
 /** Why the holder cannot choose this access, or `undefined` when it can. The server rejects the same choices. */
 export function lockedReason(row: AccessRow, access: ScopeAccess, holder: AccessHolder): string | undefined {
   if (holder.member && row.editorOnly) return "Only workspace owners and admins can see this.";
-  if (holder.member && access !== "read") return "Only workspace owners and admins can grant write or delete.";
+  if (holder.member && access !== "read") return "Only workspace owners and admins can grant write, delete, or admin.";
   if (!holder.owner && row.ownerOnly?.includes(access)) return "Only the workspace owner can grant this.";
   if (holder.limited && row.workspaceWide?.includes(access)) return "This covers the whole workspace. Choose all projects and apps to grant it.";
   return undefined;
@@ -70,7 +71,7 @@ export function usableScopes(scopes: readonly ApiScope[], rows: readonly AccessR
   });
 }
 
-/** One row per product with a No access / Read / Write / Delete choice, under a heading per group. Accesses the holder cannot use are disabled. */
+/** One row per product with a No access / Read / Write / Delete / Admin choice, under a heading per group. Accesses the holder cannot use are disabled. */
 export function AccessPicker({ rows, scopes, onChange, holder }: { rows: AccessRow[]; scopes: ApiScope[]; onChange: (scopes: ApiScope[]) => void; holder: AccessHolder }) {
   const groups = [...new Set(rows.map((row) => row.group))];
   return (

@@ -323,10 +323,13 @@ export type ScopeProduct =
   | "audit"
   | "privacy"
   | "admin";
-export type ScopeAccess = "read" | "write" | "delete";
+export type ScopeAccess = "read" | "write" | "delete" | "admin";
 export type ApiScope = `${ScopeProduct}:${ScopeAccess}`;
 
-export const SCOPE_ACCESSES: ScopeAccess[] = ["read", "write", "delete"];
+/** Every access, from lowest to highest. A level in the token form grants the row's accesses up to it. */
+export const SCOPE_ACCESSES: ScopeAccess[] = ["read", "write", "delete", "admin"];
+
+const READ_WRITE_DELETE: ScopeAccess[] = ["read", "write", "delete"];
 
 export type ScopeGroup = "Errors" | "Monitoring" | "Analytics" | "Logs and traces" | "Workspace" | "Instance";
 
@@ -350,7 +353,7 @@ export const API_PRODUCTS: {
     product: "errors",
     group: "Errors",
     label: "Errors",
-    hint: "Read lists apps, issues, and events. Write also changes issue status and edits apps. Delete also deletes apps and issues.",
+    hint: "Read lists apps, issues, and events. Write also changes issue status and edits apps. Delete also deletes apps and issues. Admin also rotates DSN keys and changes allowed domains and inbound filters.",
     accesses: SCOPE_ACCESSES,
   },
   {
@@ -381,13 +384,13 @@ export const API_PRODUCTS: {
     group: "Monitoring",
     label: "Status",
     hint: "Monitors, status pages, incidents, and maintenances. Write creates and edits them and runs and tests checks. Delete also deletes them.",
-    accesses: SCOPE_ACCESSES,
+    accesses: READ_WRITE_DELETE,
   },
   {
     product: "agents",
     group: "Monitoring",
     label: "Agents",
-    hint: "Private monitoring agents. Write creates and renames them and rotates their tokens, and shows the new token. Delete also deletes them.",
+    hint: "Private monitoring agents. Write creates and renames them, and shows the token of a new agent. Delete also deletes them. Admin also rotates their tokens.",
     accesses: SCOPE_ACCESSES,
   },
   {
@@ -395,15 +398,15 @@ export const API_PRODUCTS: {
     group: "Monitoring",
     label: "Notifications",
     hint: "Notification channels. Write creates, edits, and tests them. Delete also deletes them.",
-    accesses: SCOPE_ACCESSES,
+    accesses: READ_WRITE_DELETE,
     editorOnly: true,
-    workspaceWide: SCOPE_ACCESSES,
+    workspaceWide: READ_WRITE_DELETE,
   },
   {
     product: "insights",
     group: "Analytics",
     label: "Insights",
-    hint: "Web analytics sites and their stats. Write creates sites and changes their settings. Delete also deletes them and resets their stats.",
+    hint: "Web analytics sites, short links, and their stats. Write creates them and changes their settings. Delete also deletes them. Admin also makes stats public, changes which events a site accepts, and resets the stats of a site.",
     accesses: SCOPE_ACCESSES,
   },
   {
@@ -411,15 +414,15 @@ export const API_PRODUCTS: {
     group: "Analytics",
     label: "Feature flags",
     hint: "Feature flags of sites, and their definitions for local evaluation in PostHog server SDKs. Write creates and edits them. Delete also deletes them.",
-    accesses: SCOPE_ACCESSES,
+    accesses: READ_WRITE_DELETE,
   },
   {
     product: "domains",
     group: "Analytics",
     label: "Domains",
     hint: "Verified domains of the workspace. Write adds and verifies them. Delete also removes them.",
-    accesses: SCOPE_ACCESSES,
-    workspaceWide: SCOPE_ACCESSES,
+    accesses: READ_WRITE_DELETE,
+    workspaceWide: READ_WRITE_DELETE,
   },
   {
     product: "telemetry",
@@ -432,7 +435,7 @@ export const API_PRODUCTS: {
     product: "sources",
     group: "Logs and traces",
     label: "Sources",
-    hint: "OTLP ingest sources. Write creates and edits them and rotates their ingest keys. Delete also deletes them.",
+    hint: "OTLP ingest sources. Write creates and edits them. Delete also deletes them. Admin also rotates their ingest tokens.",
     accesses: SCOPE_ACCESSES,
   },
   {
@@ -440,14 +443,14 @@ export const API_PRODUCTS: {
     group: "Workspace",
     label: "Projects",
     hint: "Read lists projects. Write creates and edits them. Delete also deletes them.",
-    accesses: SCOPE_ACCESSES,
+    accesses: READ_WRITE_DELETE,
   },
   {
     product: "workspace",
     group: "Workspace",
     label: "Workspace",
     hint: "Read shows the workspace. Write also renames it. Delete also deletes it, for the owner only.",
-    accesses: SCOPE_ACCESSES,
+    accesses: READ_WRITE_DELETE,
     workspaceWide: ["write", "delete"],
     ownerOnly: ["delete"],
   },
@@ -456,8 +459,8 @@ export const API_PRODUCTS: {
     group: "Workspace",
     label: "Members",
     hint: "Read lists members and pending invitations. Write also invites people and changes roles. Delete also removes members and revokes invitations.",
-    accesses: SCOPE_ACCESSES,
-    workspaceWide: SCOPE_ACCESSES,
+    accesses: READ_WRITE_DELETE,
+    workspaceWide: READ_WRITE_DELETE,
   },
   {
     product: "audit",
@@ -473,8 +476,8 @@ export const API_PRODUCTS: {
     group: "Instance",
     label: "Instance admin",
     hint: "Instance settings, accounts, and blob storage, with your own installation admin standing. Write changes them. Delete also deletes accounts and removes settings.",
-    accesses: SCOPE_ACCESSES,
-    workspaceWide: SCOPE_ACCESSES,
+    accesses: READ_WRITE_DELETE,
+    workspaceWide: READ_WRITE_DELETE,
     installationAdminOnly: true,
   },
 ];

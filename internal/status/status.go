@@ -55,7 +55,7 @@ func Register(r *app.Routes, a *app.App) {
 	agents("POST /agents", h.createAgent)
 	agents("PUT /agents/{id}", h.renameAgent)
 	agents("DELETE /agents/{id}", h.deleteAgent)
-	agents("POST /agents/{id}/token", h.rotateAgentToken)
+	r.ProductAdminAccess(app.ProductAgents, "POST /agents/{id}/token", h.rotateAgentToken)
 
 	notifications := func(pattern string, handler app.Handler) { r.Product(app.ProductNotifications, pattern, handler) }
 	notifications("GET /notifications", h.listChannels)

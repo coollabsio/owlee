@@ -19,7 +19,7 @@ var statusScopes = []string{
 	"notifications:read", "notifications:write", "notifications:delete",
 }
 
-var agentScopes = []string{"agents:read", "agents:write", "agents:delete"}
+var agentScopes = []string{"agents:read", "agents:write", "agents:delete", "agents:admin"}
 
 func newToken(t *testing.T, env *apptest.Env, who *apptest.Session, scopes []string, resources any) string {
 	t.Helper()
@@ -255,7 +255,11 @@ func TestTokensAgentTokensCreateAgents(t *testing.T) {
 			t.Fatalf("no agent token: %s", show(agent))
 		}
 		id := str(agent, "id")
-		code, rotated := bearer(t, env, token, "POST", "/api/agents/"+id+"/token", nil)
+		code, problem = bearer(t, env, token, "POST", "/api/agents/"+id+"/token", nil)
+		wantCode(t, code, 403, problem, "rotate with agents:write")
+		is(t, at(problem, "detail"), "This token needs the agents:admin scope.", "problem detail")
+		admin := newToken(t, env, &editor, []string{"agents:admin"}, limitTo(billing))
+		code, rotated := bearer(t, env, admin, "POST", "/api/agents/"+id+"/token", nil)
 		wantCode(t, code, 200, rotated, "rotate")
 		isnt(t, at(rotated, "token"), secret, "the rotated token")
 		code, agents := bearer(t, env, token, "GET", "/api/agents", nil)

@@ -143,7 +143,7 @@ func TestResourceLimitsHideOtherResources(t *testing.T) {
 	billingEvent := editor.Get("/api/error-issues/" + billingIssueID).Expect(200).Str("latestEventId")
 	shopEvent := editor.Get("/api/error-issues/" + shopIssueID).Expect(200).Str("latestEventId")
 
-	created := createLimited(editor, []string{"errors:read", "errors:write", "errors:delete"},
+	created := createLimited(editor, []string{"errors:read", "errors:write", "errors:delete", "errors:admin"},
 		map[string]any{"projects": []string{shop, shop}, "error_apps": []string{}}).Expect(201)
 	created.Eq("resources", map[string]any{"projects": []string{shop}, "error_apps": []string{}})
 	byProject := s.Anon().WithBearer(created.Str("token"))

@@ -2,9 +2,9 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Owlee API",
-    "version": "1.6.0",
+    "version": "1.7.0",
     "license": { "name": "Apache-2.0", "identifier": "Apache-2.0" },
-    "description": "The Owlee API for error tracking, uptime monitors and status pages, web analytics and short links, OpenTelemetry data, and the workspace itself. Scripts, code generators, and AI tools call it with a personal API token.\n\n## Authentication\n\nSend an API token in the `Authorization` header: `Authorization: Bearer owl_...`. Create a token in **Settings > API & MCP**. Owlee shows a token once. A token belongs to one user in one workspace, and its workspace comes from the token. If the request has an `X-Owlee-Workspace` header that names another workspace, the result is 404. A token can never do more than its owner's current role allows. A missing, unknown, expired, or paused token gets 401.\n\n## Scopes\n\nA token has scopes of the form `<product>:<access>`. This version has `errors:read`, `errors:write`, `errors:delete`, `replays:read`, `projects:read`, `projects:write`, `projects:delete`, `status:read`, `status:write`, `status:delete`, `agents:read`, `agents:write`, `agents:delete`, `notifications:read`, `notifications:write`, `notifications:delete`, `insights:read`, `insights:write`, `insights:delete`, `flags:read`, `flags:write`, `flags:delete`, `domains:read`, `domains:write`, `domains:delete`, `telemetry:read`, `sources:read`, `sources:write`, `sources:delete`, `workspace:read`, `workspace:write`, `workspace:delete`, `members:read`, `members:write`, `members:delete`, `audit:read`, `privacy:read`, `privacy:delete`, `admin:read`, `admin:write`, and `admin:delete`. `replays:read` reaches replay recordings, and `errors:read` reaches the replay list and metadata. The scope `sourcemaps:write` is for source map and ProGuard mapping uploads with sentry-cli and the Sentry bundler and Gradle plugins, and reaches no route in this document. The request method gives the scope a route needs: `GET` and `HEAD` need `read`, `DELETE` needs `delete`, and the other methods need `write`. Each operation names its scope in `x-required-scope`. A token without that scope gets 403 with the code `missing_scope`. A member of the workspace (not an owner or admin) gets 403 `forbidden` on routes that change data. Only an installation admin can create a token with `admin` scopes, and only the workspace owner one with `workspace:delete`.\n\n## Resource limits\n\nA token can be limited to some projects and error apps. A resource outside the limit is hidden: a list leaves it out, and a lookup by id returns 404, the same as a resource in another workspace. A limited token that creates an app outside its listed projects gets 403 `resource_not_allowed`. Routes about the whole workspace (members, invitations, the audit log, privacy requests, notification channels, domains, inviting members and changing their roles, creating a project, renaming and deleting the workspace, and the `admin` routes) need a token without a resource limit, and a limited token gets 403 `resource_not_allowed`.\n\n## Errors\n\nAn error response is a JSON problem document (RFC 9457 shape) with the fields `type` (a URI), `title`, `status` (the HTTP status), `code` (a stable machine-readable code such as `not_found`, `missing_scope`, `resource_not_allowed`, `validation_failed`, or `bad_request`), `detail` (a sentence for a person), and, on 422 only, `fields` (an object that maps each invalid field to a message). Branch on `code`, not on `title` or `detail`.\n\n## Paging\n\nList routes that page return `nextCursor`. Send it back as the `cursor` query parameter to get the next page. `nextCursor` is `null` on the last page. A cursor is opaque.\n\n## Versioning\n\nThis document is v1 of the API, at `/api/v1/openapi.json`. `/api/openapi.json` always serves the newest version. A new field or route raises the minor version of `info.version`. A removed or changed field or route makes a new major version with a new URL, and v1 stays while its routes exist.\n\n## MCP\n\nThe same token works with the remote MCP server at `/api/mcp` (Streamable HTTP, JSON responses). Its tools have the same names as the `operationId` of the matching operations here, such as `list_issues` and `update_issue_status`."
+    "description": "The Owlee API for error tracking, uptime monitors and status pages, web analytics and short links, OpenTelemetry data, and the workspace itself. Scripts, code generators, and AI tools call it with a personal API token.\n\n## Authentication\n\nSend an API token in the `Authorization` header: `Authorization: Bearer owl_...`. Create a token in **Settings > API & MCP**. Owlee shows a token once. A token belongs to one user in one workspace, and its workspace comes from the token. If the request has an `X-Owlee-Workspace` header that names another workspace, the result is 404. A token can never do more than its owner's current role allows. A missing, unknown, expired, or paused token gets 401.\n\n## Scopes\n\nA token has scopes of the form `<product>:<access>`. This version has `errors:read`, `errors:write`, `errors:delete`, `errors:admin`, `replays:read`, `projects:read`, `projects:write`, `projects:delete`, `status:read`, `status:write`, `status:delete`, `agents:read`, `agents:write`, `agents:delete`, `agents:admin`, `notifications:read`, `notifications:write`, `notifications:delete`, `insights:read`, `insights:write`, `insights:delete`, `insights:admin`, `flags:read`, `flags:write`, `flags:delete`, `domains:read`, `domains:write`, `domains:delete`, `telemetry:read`, `sources:read`, `sources:write`, `sources:delete`, `sources:admin`, `workspace:read`, `workspace:write`, `workspace:delete`, `members:read`, `members:write`, `members:delete`, `audit:read`, `privacy:read`, `privacy:delete`, `admin:read`, `admin:write`, and `admin:delete`. `replays:read` reaches replay recordings, and `errors:read` reaches the replay list and metadata. The scope `sourcemaps:write` is for source map and ProGuard mapping uploads with sentry-cli and the Sentry bundler and Gradle plugins, and reaches no route in this document. The request method gives the scope a route needs: `GET` and `HEAD` need `read`, `DELETE` needs `delete`, and the other methods need `write`. A few routes need `admin` whatever their method: they rotate a secret, change who can send data, make data public, or delete all the data of a site. Each operation names its scope in `x-required-scope`. A token without that scope gets 403 with the code `missing_scope`. A member of the workspace (not an owner or admin) gets 403 `forbidden` on routes that change data. Only an installation admin can create a token with `admin` scopes, and only the workspace owner one with `workspace:delete`.\n\n## Resource limits\n\nA token can be limited to some projects and error apps. A resource outside the limit is hidden: a list leaves it out, and a lookup by id returns 404, the same as a resource in another workspace. A limited token that creates an app outside its listed projects gets 403 `resource_not_allowed`. Routes about the whole workspace (members, invitations, the audit log, privacy requests, notification channels, domains, inviting members and changing their roles, creating a project, renaming and deleting the workspace, and the `admin` routes) need a token without a resource limit, and a limited token gets 403 `resource_not_allowed`.\n\n## Errors\n\nAn error response is a JSON problem document (RFC 9457 shape) with the fields `type` (a URI), `title`, `status` (the HTTP status), `code` (a stable machine-readable code such as `not_found`, `missing_scope`, `resource_not_allowed`, `validation_failed`, or `bad_request`), `detail` (a sentence for a person), and, on 422 only, `fields` (an object that maps each invalid field to a message). Branch on `code`, not on `title` or `detail`.\n\n## Paging\n\nList routes that page return `nextCursor`. Send it back as the `cursor` query parameter to get the next page. `nextCursor` is `null` on the last page. A cursor is opaque.\n\n## Versioning\n\nThis document is v1 of the API, at `/api/v1/openapi.json`. `/api/openapi.json` always serves the newest version. A new field or route raises the minor version of `info.version`. A removed or changed field or route makes a new major version with a new URL, and v1 stays while its routes exist.\n\n## MCP\n\nThe same token works with the remote MCP server at `/api/mcp` (Streamable HTTP, JSON responses). Its tools have the same names as the `operationId` of the matching operations here, such as `list_issues` and `update_issue_status`."
   },
   "servers": [{ "url": "/api" }],
   "security": [{ "bearerAuth": [] }],
@@ -171,7 +171,7 @@
         "summary": "Set an app's ingest protection",
         "description": "Replaces the allowed domains, the inbound filters, and the spike protection switch.",
         "tags": ["Apps"],
-        "x-required-scope": "errors:write",
+        "x-required-scope": "errors:admin",
         "requestBody": {
           "required": true,
           "content": {
@@ -346,7 +346,7 @@
         "summary": "Rotate an app's DSN key",
         "description": "Gives the app a new DSN key. Events sent with the old DSN are rejected from the next request on. Update every SDK to the new `dsn`. Admins only.",
         "tags": ["Apps"],
-        "x-required-scope": "errors:write",
+        "x-required-scope": "errors:admin",
         "responses": {
           "200": {
             "description": "The app with its new `publicKey` and `dsn`.",
@@ -1054,7 +1054,7 @@
         "summary": "Rotate an agent's token",
         "description": "Returns the new token once. The old token stops working at once. The token owner must be an editor. A resource outside the token's project limit is 404.",
         "tags": ["Agents"],
-        "x-required-scope": "agents:write",
+        "x-required-scope": "agents:admin",
         "parameters": [
           {
             "name": "id",
@@ -1843,7 +1843,7 @@
         "operationId": "set_site_origin",
         "summary": "Accept events without an Origin",
         "tags": ["Sites"],
-        "x-required-scope": "insights:write",
+        "x-required-scope": "insights:admin",
         "description": "Whether the site accepts events that carry no `Origin` header, such as events from a server or the PostHog SDK.",
         "requestBody": {
           "required": true,
@@ -2000,7 +2000,7 @@
         "operationId": "update_site_public",
         "summary": "Share a site's stats page",
         "tags": ["Sites"],
-        "x-required-scope": "insights:write",
+        "x-required-scope": "insights:admin",
         "description": "Turns the public stats page on or off and sets its slug, threshold, and sections.",
         "requestBody": {
           "required": true,
@@ -2236,7 +2236,7 @@
         "summary": "Reset a site's analytics",
         "description": "Deletes the site's events, visits, and stats and keeps the site. This cannot be undone. The token owner must be an editor. A site outside the token's project limit is 404.",
         "tags": ["Sites"],
-        "x-required-scope": "insights:delete",
+        "x-required-scope": "insights:admin",
         "responses": {
           "204": { "description": "The stats are deleted." },
           "401": { "$ref": "#/components/responses/Unauthorized" },
@@ -2441,7 +2441,7 @@
         "operationId": "update_link_public",
         "summary": "Share a short link's stats page",
         "tags": ["Short links"],
-        "x-required-scope": "insights:write",
+        "x-required-scope": "insights:admin",
         "requestBody": {
           "required": true,
           "content": {
@@ -3030,7 +3030,7 @@
         "summary": "Rotate an ingest token",
         "description": "Replaces the source's ingest token. The old token stops working at once.",
         "tags": ["Telemetry sources"],
-        "x-required-scope": "sources:write",
+        "x-required-scope": "sources:admin",
         "parameters": [
           {
             "name": "id",

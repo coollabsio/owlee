@@ -99,6 +99,9 @@ An API token lets a script or an AI tool (Claude Code, Cursor) read and triage e
 | `errors:read` | `GET` on the error apps, issues, and events |
 | `errors:write` | changing them, for example an issue status |
 | `errors:delete` | `DELETE`, for example an error app |
+| `errors:admin` | rotating the DSN key and changing the allowed domains and inbound filters of an app |
+
+The `agents`, `insights`, and `sources` scopes also have `admin`. It is the only access that rotates an agent token or a telemetry source token, makes site or link stats public, changes whether a site accepts events without an `Origin` header, and resets the stats of a site. `write` and `delete` do not include it.
 
 A workspace member can create read tokens only. A token never does more than your current role allows. When you leave the workspace or your account is disabled, your tokens stop working. A token works only on the error routes above. Every other route, including `/api/privacy/errors` and `/api/api-tokens`, answers `403` with the code `token_not_allowed`, so a token cannot create other tokens. A missing scope answers `403 missing_scope`. An unknown, revoked, paused, or expired token answers `401`.
 

@@ -1398,7 +1398,7 @@ func TestInsightsTokensNeedTheScope(t *testing.T) {
 		equal(t, refused.object(t)["code"], "missing_scope")
 		for _, check := range [][3]string{
 			{"GET", "/api/domains", "domains:read"},
-			{"DELETE", "/api/sites/" + siteID + "/analytics", "insights:delete"},
+			{"DELETE", "/api/sites/" + siteID + "/analytics", "insights:admin"},
 		} {
 			refused := expect(t, withToken(t, env, read, check[0], check[1], nil), 403)
 			equal(t, refused.object(t)["detail"], "This token needs the "+check[2]+" scope.")
@@ -1442,7 +1442,7 @@ func TestALimitedTokenResetsOnlyTheAnalyticsOfSitesItSees(t *testing.T) {
 		base := unique("reset") + ".test"
 		shopSite := createSite(t, env, &editor, base)
 		blogSite := expect(t, call(t, env, &editor, "POST", "/api/sites", m{"project_id": blog, "name": "Blog", "domain": "blog." + base}), 201).object(t)
-		token := apiToken(t, env, &editor, `["insights:delete"]`, limitedTo(editor.ProjectID))
+		token := apiToken(t, env, &editor, `["insights:admin"]`, limitedTo(editor.ProjectID))
 
 		expect(t, withToken(t, env, token, "DELETE", "/api/sites/"+blogSite["id"].(string)+"/analytics", nil), 404)
 		expect(t, withToken(t, env, token, "DELETE", "/api/sites/"+shopSite["id"].(string)+"/analytics", nil), 204)

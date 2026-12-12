@@ -12,11 +12,11 @@ import (
 // The scope names are stored in api_tokens.scopes_json, so stored tokens need
 // them unchanged. The test also pins their canonical order.
 func TestGrantableScopesKeepTheirStoredNames(t *testing.T) {
-	want := "errors:read errors:write errors:delete replays:read sourcemaps:write " +
+	want := "errors:read errors:write errors:delete errors:admin replays:read sourcemaps:write " +
 		"projects:read projects:write projects:delete status:read status:write status:delete " +
-		"agents:read agents:write agents:delete notifications:read notifications:write notifications:delete " +
-		"insights:read insights:write insights:delete flags:read flags:write flags:delete domains:read domains:write domains:delete " +
-		"telemetry:read sources:read sources:write sources:delete workspace:read workspace:write workspace:delete " +
+		"agents:read agents:write agents:delete agents:admin notifications:read notifications:write notifications:delete " +
+		"insights:read insights:write insights:delete insights:admin flags:read flags:write flags:delete domains:read domains:write domains:delete " +
+		"telemetry:read sources:read sources:write sources:delete sources:admin workspace:read workspace:write workspace:delete " +
 		"members:read members:write members:delete audit:read privacy:read privacy:delete " +
 		"admin:read admin:write admin:delete"
 	var got []string
@@ -26,7 +26,7 @@ func TestGrantableScopesKeepTheirStoredNames(t *testing.T) {
 	if strings.Join(got, " ") != want {
 		t.Fatalf("scopes:\n%s", strings.Join(got, " "))
 	}
-	for _, text := range []string{"replays:write", "telemetry:write", "audit:delete", "privacy:write", "sourcemaps:read", "Errors:read", ""} {
+	for _, text := range []string{"replays:write", "status:admin", "admin:admin", "telemetry:write", "audit:delete", "privacy:write", "sourcemaps:read", "Errors:read", ""} {
 		if _, ok := ParseScope(text); ok {
 			t.Errorf("%q parsed", text)
 		}

@@ -28,7 +28,7 @@ func TestATokenRenamesAnAppAndRotatesItsDSNKey(t *testing.T) {
 	shop := createApp(t, editor, "Shop")
 	hidden := createApp(t, editor, "Hidden")
 	created := editor.Post("/api/api-tokens", map[string]any{
-		"name": "CI", "scopes": []string{"errors:read", "errors:write"}, "expires_in_days": nil,
+		"name": "CI", "scopes": []string{"errors:read", "errors:write", "errors:admin"}, "expires_in_days": nil,
 		"resources": map[string]any{"projects": []string{}, "error_apps": []string{shop.ID}},
 	}).Expect(201)
 	token := s.Anon().WithBearer(created.Str("token"))

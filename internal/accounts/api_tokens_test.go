@@ -508,7 +508,7 @@ func TestTokResourceLimitsHideOtherResources(t *testing.T) {
 		detail = tokCall(t, env, "GET", "/api/error-issues/"+shopIssueID, "", tokCookie(editor)...)
 		shopEvent := tokString(t, detail.body, "latestEventId")
 
-		reply = tokCreateLimited(t, env, editor, []string{"errors:read", "errors:write", "errors:delete"},
+		reply = tokCreateLimited(t, env, editor, []string{"errors:read", "errors:write", "errors:delete", "errors:admin"},
 			`{"projects":["`+shop+`","`+shop+`"],"error_apps":[]}`)
 		tokStatus(t, "create project-limited token", reply, http.StatusCreated)
 		tokExpect(t, "deduplicated project limit", tokGet(reply.body, "resources"), `{"projects":["`+shop+`"],"error_apps":[]}`)

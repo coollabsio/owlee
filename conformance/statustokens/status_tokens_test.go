@@ -18,7 +18,7 @@ var statusScopes = []string{
 	"notifications:read", "notifications:write", "notifications:delete",
 }
 
-var agentScopes = []string{"agents:read", "agents:write", "agents:delete"}
+var agentScopes = []string{"agents:read", "agents:write", "agents:delete", "agents:admin"}
 
 const (
 	windowStart = "2030-01-01T00:00:00.000Z"
@@ -230,7 +230,7 @@ func TestAgentTokensCreateAgents(t *testing.T) {
 	statusToken.Post("/api/agents", body(shop)).Problem(403, "missing_scope").
 		Eq("detail", "This token needs the agents:write scope.")
 
-	auth := editor.WithBearer(token(t, editor, []string{"agents:read", "agents:write"}, limitTo(billing)))
+	auth := editor.WithBearer(token(t, editor, []string{"agents:read", "agents:write", "agents:admin"}, limitTo(billing)))
 	auth.Post("/api/agents", body(shop)).Problem(403, "resource_not_allowed")
 	agent := auth.Post("/api/agents", body(billing)).Expect(201)
 	secret := agent.Str("token")

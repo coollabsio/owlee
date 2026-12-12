@@ -34,9 +34,11 @@ const (
 // through the request context.
 type route struct {
 	// The path as registered, such as "/api/monitors/{id}".
-	path      string
-	group     group
-	product   APIProduct
+	path    string
+	group   group
+	product APIProduct
+	// Set for a route that needs this access whatever its method.
+	access    Access
 	bodyLimit int64
 	handler   Handler
 }
@@ -84,6 +86,17 @@ func (rs *Routes) Cookie(pattern string, handler Handler) {
 // product can call, next to the session cookie. Authorize with RequireMember.
 func (rs *Routes) Product(product APIProduct, pattern string, handler Handler) {
 	rs.add("/api", pattern, &route{group: groupProduct, product: product, bodyLimit: JSONBodyLimit, handler: handler})
+}
+
+// ProductAdminAccess registers a Product route that a token can call only
+// with the `<product>:admin` scope, whatever the method. Use it for a route
+// that rotates a secret, changes who can send data, makes data public, or
+// deletes all the data of a resource.
+func (rs *Routes) ProductAdminAccess(product APIProduct, pattern string, handler Handler) {
+	if !slices.Contains(product.def().Accesses, AccessAdmin) {
+		panic(fmt.Sprintf("app: %q: product %s grants no admin access", pattern, product))
+	}
+	rs.add("/api", pattern, &route{group: groupProduct, product: product, access: AccessAdmin, bodyLimit: JSONBodyLimit, handler: handler})
 }
 
 // Open registers a route under /api that other origins call on purpose with

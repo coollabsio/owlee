@@ -92,7 +92,7 @@ func TestInvalidDocumentsPanic(t *testing.T) {
 	for name, text := range map[string]string{
 		"no operationId":       `{"paths":{"/x":{"get":{"x-required-scope":"errors:read"}}}}`,
 		"no scope":             operation(`"summary":"X"`),
-		"unknown scope":        operation(`"x-required-scope":"errors:admin"`),
+		"unknown scope":        operation(`"x-required-scope":"errors:manage"`),
 		"scope no token holds": operation(`"x-required-scope":"sourcemaps:read"`),
 		"header parameter":     operation(`"x-required-scope":"errors:write","parameters":[{"name":"h","in":"header"}]`),
 		"unnamed parameter":    operation(`"x-required-scope":"errors:write","parameters":[{"in":"query"}]`),

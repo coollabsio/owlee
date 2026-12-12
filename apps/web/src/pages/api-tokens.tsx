@@ -175,7 +175,7 @@ function CreateTokenDialog({
         <div>
           <div className="field-label">
             <span>Access</span>
-            {canGrantAll ? null : <span className="ml-auto text-[0.6875rem] font-normal">Only workspace owners and admins can grant write or delete.</span>}
+            {canGrantAll ? null : <span className="ml-auto text-[0.6875rem] font-normal">Only workspace owners and admins can grant write, delete, or admin.</span>}
           </div>
           <AccessPicker holder={holder} scopes={scopes} onChange={setScopes} rows={rows} />
           {fields.scopes ? <p className="field-error">{fields.scopes}</p> : scopes.length === 0 ? <p className="field-error">Choose access for at least one product.</p> : null}

@@ -325,6 +325,10 @@ const (
 	AccessRead   Access = "read"
 	AccessWrite  Access = "write"
 	AccessDelete Access = "delete"
+	// Rotates a secret, changes who can send data, makes data public, or
+	// deletes all the data of a resource. A route asks for it with
+	// Routes.ProductAdminAccess, whatever its method.
+	AccessAdmin Access = "admin"
 )
 
 func AccessForMethod(method string) Access {
@@ -358,23 +362,25 @@ var (
 	accessD   = []Access{AccessDelete}
 	accessWD  = []Access{AccessWrite, AccessDelete}
 	accessRWD = []Access{AccessRead, AccessWrite, AccessDelete}
+	// Products with routes that rotate secrets or expose data.
+	accessRWDA = []Access{AccessRead, AccessWrite, AccessDelete, AccessAdmin}
 )
 
 // Products is the one source of scope names and of the scopes a token can
 // hold, in canonical order.
 var Products = []ProductDef{
-	{Product: ProductErrors, Accesses: accessRWD},
+	{Product: ProductErrors, Accesses: accessRWDA},
 	{Product: ProductReplays, Accesses: accessR},
 	{Product: ProductSourcemaps, Accesses: accessW},
 	{Product: ProductProjects, Accesses: accessRWD},
 	{Product: ProductStatus, Accesses: accessRWD},
-	{Product: ProductAgents, Accesses: accessRWD},
+	{Product: ProductAgents, Accesses: accessRWDA},
 	{Product: ProductNotifications, Accesses: accessRWD, EditorOnly: true, WorkspaceWide: accessRWD},
-	{Product: ProductInsights, Accesses: accessRWD},
+	{Product: ProductInsights, Accesses: accessRWDA},
 	{Product: ProductFlags, Accesses: accessRWD},
 	{Product: ProductDomains, Accesses: accessRWD, WorkspaceWide: accessRWD},
 	{Product: ProductTelemetry, Accesses: accessR},
-	{Product: ProductSources, Accesses: accessRWD},
+	{Product: ProductSources, Accesses: accessRWDA},
 	{Product: ProductWorkspace, Accesses: accessRWD, WorkspaceWide: accessWD, OwnerOnly: accessD},
 	{Product: ProductMembers, Accesses: accessRWD, WorkspaceWide: accessRWD},
 	{Product: ProductAudit, Accesses: accessR, EditorOnly: true, WorkspaceWide: accessR},
@@ -545,8 +551,8 @@ func (a *App) memberFromToken(r *http.Request, token string) (*Member, error) {
 }
 
 // authorize is AuthenticateToken, then 403 unless the route is a product
-// route and the token holds the scope its product and the request method
-// name.
+// route and the token holds the scope of its product and access. The access
+// is the route's own, else the one the request method names.
 func (a *App) authorize(r *http.Request, token string) (*Member, error) {
 	owner, scopes, err := a.AuthenticateToken(r.Context(), token, platform.Now())
 	if err != nil {
@@ -556,7 +562,10 @@ func (a *App) authorize(r *http.Request, token string) (*Member, error) {
 	if route == nil || route.product == "" {
 		return nil, TokenNotAllowed()
 	}
-	needed := Scope{Product: route.product, Access: AccessForMethod(r.Method)}
+	needed := Scope{Product: route.product, Access: route.access}
+	if needed.Access == "" {
+		needed.Access = AccessForMethod(r.Method)
+	}
 	if !slices.Contains(scopes, needed) {
 		return nil, MissingScope(needed)
 	}

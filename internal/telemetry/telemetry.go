@@ -13,7 +13,7 @@ func Register(r *app.Routes, a *app.App) {
 	r.Product(app.ProductSources, "POST /telemetry-sources", createSource(a))
 	r.Product(app.ProductSources, "PATCH /telemetry-sources/{id}", updateSource(a))
 	r.Product(app.ProductSources, "DELETE /telemetry-sources/{id}", deleteSource(a))
-	r.Product(app.ProductSources, "POST /telemetry-sources/{id}/rotate", rotateToken(a))
+	r.ProductAdminAccess(app.ProductSources, "POST /telemetry-sources/{id}/rotate", rotateToken(a))
 	r.Product(app.ProductTelemetry, "GET /logs", searchLogs(a))
 	r.Product(app.ProductTelemetry, "GET /logs/facets", logFacets(a))
 	r.Product(app.ProductTelemetry, "GET /logs/{id}", logDetail(a))

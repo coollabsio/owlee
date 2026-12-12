@@ -594,7 +594,7 @@ func TestTokenResourceLimitHidesOtherApps(t *testing.T) {
 		hiddenEvent := store(t, env, hidden, sample(map[string]any{"event_id": hexID()}))
 		openIssue := text(firstIssue(t, env, &session, open.id), "id")
 		hiddenIssue := text(firstIssue(t, env, &session, hidden.id), "id")
-		secret := token(t, env, &session, `["errors:read","errors:write","errors:delete"]`, `{"projects":[],"error_apps":["`+open.id+`"]}`)
+		secret := token(t, env, &session, `["errors:read","errors:write","errors:delete","errors:admin"]`, `{"projects":[],"error_apps":["`+open.id+`"]}`)
 		call := func(method, path, body string) reply {
 			return send(t, env, nil, method, path, []byte(body), "Authorization", "Bearer "+secret, "Content-Type", "application/json")
 		}
@@ -736,7 +736,7 @@ func TestATokenRenamesAnAppAndRotatesItsDSNKey(t *testing.T) {
 		session := env.EditorSession(t)
 		shop := createApp(t, env, &session, "Shop")
 		hidden := createApp(t, env, &session, "Hidden")
-		secret := token(t, env, &session, `["errors:read","errors:write"]`, `{"projects":[],"error_apps":["`+shop.id+`"]}`)
+		secret := token(t, env, &session, `["errors:read","errors:write","errors:admin"]`, `{"projects":[],"error_apps":["`+shop.id+`"]}`)
 		call := func(method, path, body string) reply {
 			return send(t, env, nil, method, path, []byte(body), "Authorization", "Bearer "+secret, "Content-Type", "application/json")
 		}

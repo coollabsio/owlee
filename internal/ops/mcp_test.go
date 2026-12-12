@@ -35,11 +35,11 @@ const instructions = "Owlee: error tracking, uptime monitors and status pages, p
 
 // grantable is every scope a token can hold, as app.Products lists them.
 var grantable = []string{
-	"errors:read", "errors:write", "errors:delete", "replays:read", "sourcemaps:write",
+	"errors:read", "errors:write", "errors:delete", "errors:admin", "replays:read", "sourcemaps:write",
 	"projects:read", "projects:write", "projects:delete", "status:read", "status:write", "status:delete",
-	"agents:read", "agents:write", "agents:delete", "notifications:read", "notifications:write", "notifications:delete",
-	"insights:read", "insights:write", "insights:delete", "flags:read", "flags:write", "flags:delete", "domains:read", "domains:write", "domains:delete",
-	"telemetry:read", "sources:read", "sources:write", "sources:delete",
+	"agents:read", "agents:write", "agents:delete", "agents:admin", "notifications:read", "notifications:write", "notifications:delete",
+	"insights:read", "insights:write", "insights:delete", "insights:admin", "flags:read", "flags:write", "flags:delete", "domains:read", "domains:write", "domains:delete",
+	"telemetry:read", "sources:read", "sources:write", "sources:delete", "sources:admin",
 	"workspace:read", "workspace:write", "workspace:delete", "members:read", "members:write", "members:delete",
 	"audit:read", "privacy:read", "privacy:delete", "admin:read", "admin:write", "admin:delete",
 }

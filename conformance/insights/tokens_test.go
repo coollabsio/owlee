@@ -80,7 +80,7 @@ func TestInsightsTokensNeedTheScope(t *testing.T) {
 	read.Put("/api/sites/"+site, map[string]any{"name": "Docs", "domain": "coolify.io"}).Problem(403, "missing_scope")
 	for _, check := range [][3]string{
 		{"GET", "/api/domains", "domains:read"},
-		{"DELETE", "/api/sites/" + site + "/analytics", "insights:delete"},
+		{"DELETE", "/api/sites/" + site + "/analytics", "insights:admin"},
 	} {
 		read.Do(check[0], check[1], nil).Expect(403).Eq("detail", "This token needs the "+check[2]+" scope.")
 	}
@@ -97,7 +97,7 @@ func TestALimitedTokenResetsOnlyTheAnalyticsOfSitesItSees(t *testing.T) {
 	blog := editor.Post("/api/projects", map[string]any{"name": "Blog"}).Expect(201).Str("id")
 	shopSite := createSite(editor, "coolify.io").Str("id")
 	blogSite := editor.Post("/api/sites", map[string]any{"project_id": blog, "name": "Blog", "domain": "blog.example"}).Expect(201).Str("id")
-	limited := token(editor, []string{"insights:delete"}, only(editor.Project))
+	limited := token(editor, []string{"insights:admin"}, only(editor.Project))
 
 	limited.Delete("/api/sites/" + blogSite + "/analytics").Expect(404)
 	limited.Delete("/api/sites/" + shopSite + "/analytics").Expect(204)

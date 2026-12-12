@@ -17,18 +17,18 @@ import (
 
 // grantable is every scope a token can hold. The table is private to the server, so a new scope must be added here too.
 var grantable = []string{
-	"errors:read", "errors:write", "errors:delete",
+	"errors:read", "errors:write", "errors:delete", "errors:admin",
 	"replays:read",
 	"sourcemaps:write",
 	"projects:read", "projects:write", "projects:delete",
 	"status:read", "status:write", "status:delete",
-	"agents:read", "agents:write", "agents:delete",
+	"agents:read", "agents:write", "agents:delete", "agents:admin",
 	"notifications:read", "notifications:write", "notifications:delete",
-	"insights:read", "insights:write", "insights:delete",
+	"insights:read", "insights:write", "insights:delete", "insights:admin",
 	"flags:read", "flags:write", "flags:delete",
 	"domains:read", "domains:write", "domains:delete",
 	"telemetry:read",
-	"sources:read", "sources:write", "sources:delete",
+	"sources:read", "sources:write", "sources:delete", "sources:admin",
 	"workspace:read", "workspace:write", "workspace:delete",
 	"members:read", "members:write", "members:delete",
 	"audit:read",
@@ -409,7 +409,7 @@ func TestTheDocumentIsPublicAndNamesThisInstance(t *testing.T) {
 		for _, caller := range []*harness.Client{s.Anon(), editor.WithBearer(tok)} {
 			r := caller.Get(uri).Expect(200)
 			r.Eq("openapi", "3.1.0").
-				Eq("info.version", "1.6.0").
+				Eq("info.version", "1.7.0").
 				// The instance's public origin, which the harness serves on.
 				Eq("servers", []any{map[string]any{"url": s.URL + "/api"}})
 			for name, want := range map[string]string{
