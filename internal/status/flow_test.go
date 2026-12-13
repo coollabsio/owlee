@@ -459,6 +459,39 @@ func TestFlowWebhooksRefusePrivateAddressesUnlessAllowed(t *testing.T) {
 	})
 }
 
+func TestFlowPrivateWebhooksStillRefuseMetadataAddresses(t *testing.T) {
+	apptest.Each(t, func(t *testing.T, env *apptest.Env) {
+		env.App.Config.AllowPrivateWebhooks = true
+		ada := env.EditorSession(t)
+
+		for _, target := range []string{
+			"http://169.254.169.254/latest/meta-data",
+			"http://[fd00:ec2::254]/latest/meta-data",
+			"http://100.100.100.200/latest/meta-data",
+			"http://[::ffff:169.254.169.254]/latest/meta-data",
+		} {
+			id := create(t, env, &ada, "/api/notifications", obj{
+				"name": "Metadata", "provider": "webhook", "monitor_ids": []string{},
+				"config": obj{"url": target},
+			})
+			code, tested := call(t, env, &ada, "POST", "/api/notifications/"+id+"/test", nil)
+			wantCode(t, code, 200, tested, "test "+target)
+			is(t, at(tested, "deliveries", 0, "status"), "failed", target+" delivery")
+			contains(t, str(tested, "deliveries", 0, "error"), "is not allowed for webhooks", target+" refused")
+		}
+
+		hookURL, calls := hookServer(t, "/hook")
+		id := create(t, env, &ada, "/api/notifications", obj{
+			"name": "Loopback", "provider": "webhook", "monitor_ids": []string{},
+			"config": obj{"url": hookURL + "/hook"},
+		})
+		code, tested := call(t, env, &ada, "POST", "/api/notifications/"+id+"/test", nil)
+		wantCode(t, code, 200, tested, "test loopback")
+		receive(t, calls, "loopback delivery")
+		is(t, at(tested, "deliveries", 0, "status"), "sent", "loopback delivery")
+	})
+}
+
 func TestFlowTestThenCreateRunsTheFirstCheckAndListsConnections(t *testing.T) {
 	apptest.Each(t, func(t *testing.T, env *apptest.Env) {
 		ada := env.EditorSession(t)

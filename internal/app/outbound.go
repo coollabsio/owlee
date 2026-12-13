@@ -24,6 +24,8 @@ import (
 // POST. IP literals are refused when the URL is saved, by CheckWebhookURL.
 // The Webhook client dials only public addresses, whatever the host was, so
 // the address that is checked is the address that is dialed.
+// With OWLEE_ALLOW_PRIVATE_WEBHOOKS, the PrivateWebhook client dials private
+// addresses, but still none that [MonitorAddress] refuses for monitors.
 // Monitors are not covered: checking internal targets is their job. They have
 // their own, narrower refusal in [MonitorAddress].
 
@@ -44,6 +46,14 @@ func CheckWebhookURL(raw string) error {
 
 // ErrPrivateAddress is the refusal of a webhook to a private or local address.
 var ErrPrivateAddress = errors.New(PrivateRefused)
+
+// RefusedWebhookAddressError is the refusal of a webhook to an address that
+// no setting allows, such as a cloud metadata address.
+type RefusedWebhookAddressError struct{ Addr netip.Addr }
+
+func (e *RefusedWebhookAddressError) Error() string {
+	return "the address " + e.Addr.String() + " is not allowed for webhooks"
+}
 
 // A check that this server runs may not reach link-local addresses and the
 // other addresses where clouds serve instance metadata and credentials, nor
@@ -250,6 +260,9 @@ type HTTPClients struct {
 	Direct *http.Client
 	// No redirects, no proxy, and host names resolve to public addresses only.
 	Webhook *http.Client
+	// As Webhook, but private addresses are allowed: all but the addresses
+	// that [MonitorAddress] refuses with private targets.
+	PrivateWebhook *http.Client
 	// The dial of Follow and Direct, for TCP checks.
 	Dial func(ctx context.Context, network, address string) (net.Conn, error)
 }
@@ -333,6 +346,13 @@ func newHTTPClients(allowed func(netip.Addr) error) HTTPClients {
 		}
 		return nil
 	})
+	privateWebhook := webhook.Clone()
+	privateWebhook.DialContext = guardedDial(dialer, func(addr netip.Addr) error {
+		if MonitorAddress(addr, true) != nil {
+			return &RefusedWebhookAddressError{Addr: addr.Unmap().WithZone("")}
+		}
+		return nil
+	})
 	return HTTPClients{
 		Follow: &http.Client{Transport: userAgentTransport{base}, CheckRedirect: func(next *http.Request, via []*http.Request) error {
 			if len(via) > 5 {
@@ -341,9 +361,10 @@ func newHTTPClients(allowed func(netip.Addr) error) HTTPClients {
 			dropCredentialsAcrossOrigins(next, via)
 			return nil
 		}},
-		Direct:  &http.Client{Transport: userAgentTransport{base}, CheckRedirect: noRedirect},
-		Webhook: &http.Client{Transport: userAgentTransport{webhook}, CheckRedirect: noRedirect},
-		Dial:    dial,
+		Direct:         &http.Client{Transport: userAgentTransport{base}, CheckRedirect: noRedirect},
+		Webhook:        &http.Client{Transport: userAgentTransport{webhook}, CheckRedirect: noRedirect},
+		PrivateWebhook: &http.Client{Transport: userAgentTransport{privateWebhook}, CheckRedirect: noRedirect},
+		Dial:           dial,
 	}
 }
 

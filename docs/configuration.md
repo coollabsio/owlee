@@ -22,7 +22,7 @@ Owlee reads these environment variables. Production is `OWLEE_ENV` unset or `pro
 | `OWLEE_TRAEFIK_CERT_RESOLVER`, `OWLEE_TRAEFIK_HTTP_ENTRYPOINT`, `OWLEE_TRAEFIK_HTTPS_ENTRYPOINT` | `letsencrypt`, `http`, `https` (the Coolify names) | The certificate resolver and entry points of the routers that Owlee gives Traefik |
 | `OWLEE_TRUSTED_PROXIES` | loopback and private networks | Peers whose forwarding headers are read. `none` trusts no peer |
 | `OWLEE_CONNECTIVITY_TARGETS` | `1.1.1.1:443,8.8.8.8:443,9.9.9.9:443` | Hosts that prove the Owlee host has network, or `off` |
-| `OWLEE_ALLOW_PRIVATE_WEBHOOKS` | `true` in development, `false` in production | Webhook, Slack, and Discord channels may send to private addresses |
+| `OWLEE_ALLOW_PRIVATE_WEBHOOKS` | `true` in development, `false` in production | Webhook, Slack, and Discord channels may send to private addresses, but never to link-local or cloud metadata addresses |
 | `OWLEE_UPDATE_CHECK` | `true` | Asks the coolLabs CDN for the latest release ([Upgrading](install.md#upgrading)) |
 | `OWLEE_GEOIP_PATH` | none | City `.mmdb` file for analytics locations |
 | `OWLEE_ANALYTICS_GEO` | `city` | Finest location stored: `city`, `region`, `country`, or `off` |

@@ -275,11 +275,12 @@ func post(ctx context.Context, a *app.App, target string, header http.Header, bo
 	for name, values := range header {
 		request.Header[name] = values
 	}
-	// A member chose this URL. With private targets refused, host names
-	// resolve through the client that dials public addresses only.
+	// A member chose this URL. Host names resolve through a client that dials
+	// public addresses only, or with private webhooks allowed, no link-local or
+	// cloud metadata address.
 	client := a.HTTP.Webhook
 	if a.Config.AllowPrivateWebhooks {
-		client = a.HTTP.Direct
+		client = a.HTTP.PrivateWebhook
 	}
 	response, err := client.Do(request)
 	if err != nil {

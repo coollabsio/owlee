@@ -13,11 +13,11 @@ func TestMonitorClientsUseNoProxy(t *testing.T) {
 	}
 	for _, privateTargets := range []bool{true, false} {
 		clients := MonitorHTTPClients(privateTargets)
-		if proxy(clients.Follow) || proxy(clients.Direct) || proxy(clients.Webhook) {
+		if proxy(clients.Follow) || proxy(clients.Direct) || proxy(clients.Webhook) || proxy(clients.PrivateWebhook) {
 			t.Errorf("a monitor client with private targets %v uses a proxy", privateTargets)
 		}
 	}
-	if clients := NewHTTPClients(); !proxy(clients.Follow) || !proxy(clients.Direct) || proxy(clients.Webhook) {
+	if clients := NewHTTPClients(); !proxy(clients.Follow) || !proxy(clients.Direct) || proxy(clients.Webhook) || proxy(clients.PrivateWebhook) {
 		t.Error("the unguarded clients do not use the proxy of the environment")
 	}
 }

@@ -76,6 +76,45 @@ func TestTheWebhookClientDialsNoPrivateAddress(t *testing.T) {
 	}
 }
 
+func TestThePrivateWebhookClientDialsNoMetadataAddress(t *testing.T) {
+	var hits atomic.Int64
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits.Add(1) }))
+	defer server.Close()
+	port := server.URL[strings.LastIndexByte(server.URL, ':'):]
+	client := app.NewHTTPClients().PrivateWebhook
+	post := func(host string) (*http.Response, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		request, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+host+port+"/hook", strings.NewReader("{}"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return client.Do(request)
+	}
+	for _, host := range []string{"169.254.169.254", "[fd00:ec2::254]", "100.100.100.200", "[::ffff:169.254.169.254]", "[64:ff9b::a9fe:a9fe]", "[fe80::1]", "0.0.0.0"} {
+		response, err := post(host)
+		if err == nil {
+			response.Body.Close()
+			t.Errorf("%s: the request went out", host)
+			continue
+		}
+		if !strings.Contains(err.Error(), "is not allowed for webhooks") {
+			t.Errorf("%s: %v", host, err)
+		}
+	}
+	for _, host := range []string{"127.0.0.1", "localhost"} {
+		response, err := post(host)
+		if err != nil {
+			t.Errorf("%s: %v", host, err)
+			continue
+		}
+		response.Body.Close()
+	}
+	if hits.Load() != 2 {
+		t.Fatalf("%d requests reached loopback, want 2", hits.Load())
+	}
+}
+
 func TestAddressesThatCarryAnIPv4AddressAreAsPublicAsThatAddress(t *testing.T) {
 	for _, private := range []string{
 		"64:ff9b::7f00:1", "64:ff9b::a9fe:a9fe", "64:ff9b:1::1",
