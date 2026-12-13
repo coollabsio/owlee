@@ -6,7 +6,7 @@ library and runtime are in the binary too, and of the npm packages bundled into 
 scripts/third-party-licenses.sh writes it. Do not edit it by hand.
 
 ================================================================================
-Go 1.27.4 (BSD-3-Clause)
+Go 1.27.5 (BSD-3-Clause)
 ================================================================================
 
 Copyright 2009 The Go Authors.
