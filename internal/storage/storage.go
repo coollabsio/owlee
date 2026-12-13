@@ -175,7 +175,10 @@ type state struct {
 	client    *Client
 	moveError *string
 
-	moving      atomic.Bool
+	moving atomic.Bool
+	// again asks the running pass for one more pass, which reads the settings
+	// of a change that came while it ran.
+	again       atomic.Bool
 	lastMoveMs  atomic.Int64
 	lastSweepMs atomic.Int64
 }
@@ -380,23 +383,61 @@ func Tick(ctx context.Context, a *app.App, now int64) {
 // so a change takes effect at once.
 func StartPass(ctx context.Context, a *app.App) {
 	s := stateOf(a)
+	s.again.Store(true)
 	if s.moving.Swap(true) {
 		return
 	}
 	app.Go("S3 mover", func() {
-		defer s.moving.Store(false)
 		detached, cancel := app.Detached(ctx, backgroundLimit)
 		defer cancel()
-		if _, err := RunPass(detached, a); err != nil {
-			slog.Error("moving blobs failed", "error", Summary(err))
+		for {
+			for s.again.Swap(false) {
+				passWhenFree(detached, a)
+			}
+			s.moving.Store(false)
+			// A call that came after the last check and saw moving still true.
+			if !s.again.Load() || s.moving.Swap(true) {
+				return
+			}
 		}
 	})
 }
+
+// passWhenFree runs a pass, and while a sweep or another server's pass holds
+// the lease, asks again rather than waiting for the next tick.
+func passWhenFree(ctx context.Context, a *app.App) {
+	for {
+		_, err := runPass(ctx, a)
+		if !errors.Is(err, errMoverBusy) {
+			if err != nil {
+				slog.Error("moving blobs failed", "error", Summary(err))
+			}
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(passRetryEvery):
+		}
+	}
+}
+
+// passRetryEvery is how often a started pass asks again for a busy lease.
+const passRetryEvery = time.Second
 
 // RunPass moves every blob to where the settings want it, and returns the
 // number of rows moved. The page shows the error until a later pass succeeds.
 // It moves nothing while a pass or a sweep runs on any server.
 func RunPass(ctx context.Context, a *app.App) (int64, error) {
+	moved, err := runPass(ctx, a)
+	if errors.Is(err, errMoverBusy) {
+		return 0, nil
+	}
+	return moved, err
+}
+
+// runPass is RunPass, but errMoverBusy when another run holds the lease.
+func runPass(ctx context.Context, a *app.App) (int64, error) {
 	s := stateOf(a)
 	settings, err := settingsOf(ctx, a)
 	if err != nil {
@@ -433,7 +474,7 @@ func RunPass(ctx context.Context, a *app.App) (int64, error) {
 	})
 	switch {
 	case errors.Is(err, errMoverBusy):
-		return 0, nil
+		return 0, err
 	case errors.Is(err, errLeaseLost):
 		slog.Warn("a pass of the S3 mover stopped", "error", err)
 		return moved, nil

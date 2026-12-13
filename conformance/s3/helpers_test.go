@@ -130,8 +130,9 @@ func (r *rig) waitLocations(replayID, want string) {
 func (r *rig) sweep(done func() bool) {
 	r.t.Helper()
 	r.s.Stop()
-	// hook: sql free the dead process's scheduler lease so the new one sweeps at once
+	// hook: sql free the dead process's scheduler and mover leases so the new one sweeps at once
 	r.s.Exec("UPDATE scheduler_lock SET expires_at = 0")
+	r.s.Exec("UPDATE mover_lock SET expires_at = 0")
 	r.s.Restart()
 	r.waitFor("the sweep", done)
 }

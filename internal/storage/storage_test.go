@@ -381,3 +381,30 @@ func TestBootRecordsAnotherEnvironmentBucketWhenNoBlobsAreInTheBucket(t *testing
 		})
 	}
 }
+
+// A settings change starts a pass at once. While a sweep or a pass of another
+// server holds the lease, the pass waits for it instead of for the next tick.
+func TestAStartedPassRunsWhenTheLeaseIsFree(t *testing.T) {
+	for name, db := range moverDBs(t) {
+		t.Run(name, func(t *testing.T) {
+			config, _ := startFake(t)
+			insertSegment(t, db, 1, "db")
+			ctx := context.Background()
+			if held, err := takeLease(ctx, db, "another server"); err != nil || !held {
+				t.Fatalf("take the lease: %v, %v", held, err)
+			}
+			StartPass(ctx, moverApp(db, config, true))
+			time.Sleep(300 * time.Millisecond)
+			if _, err := db.ExecContext(ctx, "DELETE FROM mover_lock"); err != nil {
+				t.Fatal(err)
+			}
+			deadline := time.Now().Add(5 * time.Second)
+			for segmentLocation(t, db, "a", "r", 1) != "s3" {
+				if time.Now().After(deadline) {
+					t.Fatal("the pass did not run after the lease was free")
+				}
+				time.Sleep(50 * time.Millisecond)
+			}
+		})
+	}
+}
