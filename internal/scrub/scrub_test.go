@@ -109,6 +109,20 @@ func TestIsSensitiveMatchesKeysInAnyCaseAndWithDashes(t *testing.T) {
 		if key == "auth" || slices.Contains(addressHeaders, key) {
 			return true
 		}
+		if slices.Contains(notSecretKeys, key) {
+			return false
+		}
+		parts := strings.Split(key, "_")
+		for i, part := range parts {
+			dotted := strings.Split(part, ".")
+			for j, piece := range dotted {
+				if slices.Contains(countParts, piece) {
+					dotted[j] = ""
+				}
+			}
+			parts[i] = strings.Join(dotted, ".")
+		}
+		key = strings.Join(parts, "_")
 		if slices.ContainsFunc(strings.FieldsFunc(key, func(r rune) bool { return r == '_' || r == '.' }), func(part string) bool {
 			return slices.Contains(sensitiveParts, part)
 		}) {
@@ -116,7 +130,7 @@ func TestIsSensitiveMatchesKeysInAnyCaseAndWithDashes(t *testing.T) {
 		}
 		return slices.ContainsFunc(sensitive, func(word string) bool { return strings.Contains(key, word) })
 	}
-	parts := []string{"x", "X", "-", "_", ".", "é", "É", "auth", "Auth", "AUTH", "author", "user", "id", " ", "pass", "PWD", "sig", "bypass", "signal"}
+	parts := []string{"x", "X", "-", "_", ".", "é", "É", "auth", "Auth", "AUTH", "author", "user", "id", " ", "pass", "PWD", "sig", "bypass", "signal", "tokens", "tokenizer", "session.id"}
 	for _, word := range append(append([]string{}, sensitive...), addressHeaders...) {
 		parts = append(parts, word, strings.ToUpper(word), strings.ReplaceAll(word, "_", "-"), strings.ToUpper(word[:1])+word[1:], word[:len(word)-1])
 	}
@@ -203,6 +217,20 @@ func TestIsSensitiveMatchesShortWordsOnlyAsWholeParts(t *testing.T) {
 		"sig": true, "x.sig": true, "signature": true, "X-Amz-Signature": true, "credentials": true, "aws.credential": true,
 		"bypass": false, "passenger": false, "compass": false, "pwds_dir": false, "signal": false, "process.signal": false,
 		"design": false, "sigma": false, "url.full": false, "user.id": false,
+	} {
+		if got := IsSensitive(key); got != want {
+			t.Errorf("IsSensitive(%q) = %v, want %v", key, got, want)
+		}
+	}
+}
+
+func TestIsSensitiveKeepsTokenCountsAndSessionIds(t *testing.T) {
+	for key, want := range map[string]bool{
+		"gen_ai.usage.input_tokens": false, "gen_ai.usage.output_tokens": false, "gen_ai.request.max_tokens": false,
+		"llm.usage.total_tokens": false, "tokens": false, "tokenizer": false, "llm.tokenizer": false,
+		"session.id": false, "session.previous_id": false, "Session.Id": false,
+		"token": true, "access_token": true, "x_tokens_secret": true, "tokens_password": true, "session": true,
+		"session_id": true, "session.token": true, "sessionid": true, "http.request.header.cookie": true, "tokenx": true,
 	} {
 		if got := IsSensitive(key); got != want {
 			t.Errorf("IsSensitive(%q) = %v, want %v", key, got, want)

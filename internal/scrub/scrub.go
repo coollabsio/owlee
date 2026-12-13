@@ -44,6 +44,34 @@ var sensitive = []string{
 // match a whole part of the key between `_`, `-` and `.`, as in `db_pass`.
 var sensitiveParts = []string{"pass", "pwd", "sig"}
 
+// Parts of a key that hold a sensitive word but no secret, such as
+// `gen_ai.usage.input_tokens`. They match only as a whole part.
+var countParts = []string{"tokens", "tokenizer"}
+
+// OpenTelemetry keys of a session id, which groups the telemetry of a user
+// session and grants nothing. Matched exactly.
+var notSecretKeys = []string{"session.id", "session.previous_id"}
+
+// withoutCountParts is the key with each part in countParts left empty, so
+// the parts between `_` and `.` around it stay apart.
+func withoutCountParts(key string) string {
+	if !strings.Contains(key, "token") {
+		return key
+	}
+	out := key
+	for end := len(key); end >= 0; end-- {
+		if end != len(key) && key[end] != '_' && key[end] != '.' {
+			continue
+		}
+		start := strings.LastIndexAny(key[:end], "_.") + 1
+		if slices.Contains(countParts, key[start:end]) {
+			out = out[:start] + out[end:]
+		}
+		end = start
+	}
+	return out
+}
+
 // Request headers that carry the client address. Matched exactly.
 var addressHeaders = []string{
 	"x_forwarded_for",
@@ -85,6 +113,17 @@ func IsSensitive(key string) bool {
 	if key == "auth" || slices.Contains(addressHeaders, key) {
 		return true
 	}
+	if !matches(key) || slices.Contains(notSecretKeys, key) {
+		return false
+	}
+	if kept := withoutCountParts(key); kept != key {
+		return matches(kept)
+	}
+	return true
+}
+
+// matches reports whether a normal key holds a sensitive word or part.
+func matches(key string) bool {
 	for i := 0; i < len(key); i++ {
 		for _, word := range sensitiveFrom[key[i]] {
 			if strings.HasPrefix(key[i:], word) {
