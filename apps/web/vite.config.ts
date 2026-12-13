@@ -60,7 +60,8 @@ export default defineConfig({
     proxy: {
       "/api": process.env.VITE_API_PROXY ?? "http://127.0.0.1:43124",
       "/data.js": process.env.VITE_API_PROXY ?? "http://127.0.0.1:43124",
-      "/go": process.env.VITE_API_PROXY ?? "http://127.0.0.1:43124",
+      // Short links answer only on the host of OWLEE_PUBLIC_ORIGIN, so this proxy keeps the browser's Host.
+      "/go": { target: process.env.VITE_API_PROXY ?? "http://127.0.0.1:43124", changeOrigin: false },
       "/otlp": process.env.VITE_API_PROXY ?? "http://127.0.0.1:43124",
     },
   },
