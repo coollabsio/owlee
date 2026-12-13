@@ -230,6 +230,17 @@ func (s *service) updateSite(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	// The domain is the origin allow-list of the site, so a new one changes
+	// who can send data.
+	var current string
+	if err := s.a.DB.QueryRowContext(ctx, "SELECT domain FROM insight_sites WHERE id = $1", id).Scan(&current); err != nil {
+		return err
+	}
+	if domain != current {
+		if err := member.RequireAccess(app.ProductInsights, app.AccessAdmin); err != nil {
+			return err
+		}
+	}
 	result, err := s.a.DB.ExecContext(ctx,
 		"UPDATE insight_sites SET name = $1, domain = $2, color = $3 WHERE id = $4",
 		name, domain, color, id)

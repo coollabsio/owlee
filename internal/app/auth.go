@@ -479,6 +479,19 @@ type Member struct {
 	// The caller sent a personal API token. Token callers never see secrets
 	// a cookie session of the same role sees, such as monitor URL query strings.
 	ViaToken bool
+	// The scopes of the token. nil for a cookie session.
+	Scopes []Scope
+}
+
+// RequireAccess is 403 missing_scope for a token without the scope. Use it
+// when one field of a route needs more access than the route: a cookie
+// session has every access its role allows.
+func (m *Member) RequireAccess(product APIProduct, access Access) error {
+	needed := Scope{Product: product, Access: access}
+	if m.ViaToken && !slices.Contains(m.Scopes, needed) {
+		return MissingScope(needed)
+	}
+	return nil
 }
 
 // IsEditor is true for owners and admins. Members only read.
@@ -569,6 +582,7 @@ func (a *App) authorize(r *http.Request, token string) (*Member, error) {
 	if !slices.Contains(scopes, needed) {
 		return nil, MissingScope(needed)
 	}
+	owner.Scopes = scopes
 	return owner, nil
 }
 

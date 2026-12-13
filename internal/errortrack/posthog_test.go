@@ -157,7 +157,7 @@ func TestASiteCannotNameAnErrorAppItsCallerCannotSee(t *testing.T) {
 		hidden := sendJSON(t, env, &session, "POST", "/api/error-apps",
 			fmt.Sprintf(`{"name":"Hidden","platform":"php","project_id":%q}`, second))
 		equal(t, hidden.status, 200)
-		secret := token(t, env, &session, `["insights:write"]`, fmt.Sprintf(`{"projects":[%q],"error_apps":[]}`, session.ProjectID))
+		secret := token(t, env, &session, `["insights:admin"]`, fmt.Sprintf(`{"projects":[%q],"error_apps":[]}`, session.ProjectID))
 		withToken := func(appID string) reply {
 			return send(t, env, nil, "PUT", "/api/sites/"+siteID+"/posthog-errors", []byte(fmt.Sprintf(`{"posthog_error_app_id":%q}`, appID)),
 				"Content-Type", "application/json", "Authorization", "Bearer "+secret)

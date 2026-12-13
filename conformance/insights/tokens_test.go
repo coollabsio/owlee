@@ -90,6 +90,33 @@ func TestInsightsTokensNeedTheScope(t *testing.T) {
 	read.Get("/api/public/sites/open-stats/overview").Expect(200)
 }
 
+// The domain of a site is its origin allow-list, and the PostHog links let
+// the site's public token send into an error app or a log source, so they
+// change who can send data and need admin access.
+func TestChangingWhoCanSendToASiteNeedsAdminAccess(t *testing.T) {
+	t.Parallel()
+	s := harness.Start(t)
+	editor := s.Editor()
+	site := createSite(editor, "coolify.io").Str("id")
+	write := token(editor, []string{"insights:read", "insights:write"}, nil)
+	admin := token(editor, []string{"insights:read", "insights:write", "insights:admin"}, nil)
+	needsAdmin := "This token needs the insights:admin scope."
+
+	write.Put("/api/sites/"+site, map[string]any{"name": "Docs", "domain": "coolify.io"}).Expect(200)
+	write.Put("/api/sites/"+site, map[string]any{"name": "Docs", "domain": "attacker.example"}).
+		Expect(403).Eq("code", "missing_scope").Eq("detail", needsAdmin)
+	for _, path := range []string{"/posthog-errors", "/posthog-logs"} {
+		body := map[string]any{"posthog_error_app_id": nil}
+		if path == "/posthog-logs" {
+			body = map[string]any{"posthog_log_source_id": nil}
+		}
+		write.Put("/api/sites/"+site+path, body).Expect(403).Eq("code", "missing_scope").Eq("detail", needsAdmin)
+		admin.Put("/api/sites/"+site+path, body).Expect(200)
+	}
+	admin.Put("/api/sites/"+site, map[string]any{"name": "Docs", "domain": "docs.coolify.io"}).Expect(200)
+	editor.Put("/api/sites/"+site, map[string]any{"name": "Docs", "domain": "coolify.io"}).Expect(200)
+}
+
 func TestALimitedTokenResetsOnlyTheAnalyticsOfSitesItSees(t *testing.T) {
 	t.Parallel()
 	s := harness.Start(t)

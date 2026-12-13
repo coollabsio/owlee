@@ -1780,7 +1780,7 @@
         "summary": "Update an analytics site",
         "tags": ["Sites"],
         "x-required-scope": "insights:write",
-        "description": "Sets the name, domain, and color. A color left out resets to the default.",        "requestBody": {
+        "description": "Sets the name, domain, and color. A color left out resets to the default. The domain is the list of origins that may send events, so a token needs `insights:admin` to change it, and gets 403 `missing_scope` without it.",        "requestBody": {
           "required": true,
           "content": {
             "application/json": { "schema": { "$ref": "#/components/schemas/SiteInput" } }
@@ -1869,7 +1869,7 @@
         "operationId": "set_site_posthog_errors",
         "summary": "Send errors from PostHog SDKs to an error app",
         "tags": ["Sites"],
-        "x-required-scope": "insights:write",
+        "x-required-scope": "insights:admin",
         "description": "The error app that takes the `$exception` events and the posthog-js session recordings of the site, or `null` to drop them. The app's own rules apply to them, and recordings need the app's replays on. The app must be in the same workspace, and a token with a resource limit must reach it.",
         "requestBody": {
           "required": true,
@@ -1895,7 +1895,7 @@
         "operationId": "set_site_posthog_logs",
         "summary": "Store logs from PostHog SDKs",
         "tags": ["Sites"],
-        "x-required-scope": "insights:write",
+        "x-required-scope": "insights:admin",
         "description": "The telemetry source that stores the logs PostHog SDKs send to `/api/posthog/i/v1/logs` with the site's public id, or null to refuse them. The public id is public, so anyone who has it can then write logs to the source. The source must be in the site's workspace.",
         "requestBody": {
           "required": true,
