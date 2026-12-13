@@ -109,9 +109,14 @@ func TestIsSensitiveMatchesKeysInAnyCaseAndWithDashes(t *testing.T) {
 		if key == "auth" || slices.Contains(addressHeaders, key) {
 			return true
 		}
+		if slices.ContainsFunc(strings.FieldsFunc(key, func(r rune) bool { return r == '_' || r == '.' }), func(part string) bool {
+			return slices.Contains(sensitiveParts, part)
+		}) {
+			return true
+		}
 		return slices.ContainsFunc(sensitive, func(word string) bool { return strings.Contains(key, word) })
 	}
-	parts := []string{"x", "X", "-", "_", "é", "É", "auth", "Auth", "AUTH", "author", "user", "id", " "}
+	parts := []string{"x", "X", "-", "_", ".", "é", "É", "auth", "Auth", "AUTH", "author", "user", "id", " ", "pass", "PWD", "sig", "bypass", "signal"}
 	for _, word := range append(append([]string{}, sensitive...), addressHeaders...) {
 		parts = append(parts, word, strings.ToUpper(word), strings.ReplaceAll(word, "_", "-"), strings.ToUpper(word[:1])+word[1:], word[:len(word)-1])
 	}
@@ -140,9 +145,67 @@ func TestIsSensitiveMatchesKeysInAnyCaseAndWithDashes(t *testing.T) {
 	if sensitiveKeys < 5000 || sensitiveKeys > 45_000 {
 		t.Fatalf("%d of 50000 keys were sensitive", sensitiveKeys)
 	}
-	for key, want := range map[string]bool{"auth": true, "AUTH": true, "author": false, "X-Forwarded-For": true, "x_real_ip": true, "My-Api-Key": true, "PassWord": true, "pass": false, "": false} {
+	for key, want := range map[string]bool{"auth": true, "AUTH": true, "author": false, "X-Forwarded-For": true, "x_real_ip": true, "My-Api-Key": true, "PassWord": true, "pass": true, "": false} {
 		if IsSensitive(key) != want {
 			t.Errorf("IsSensitive(%q) = %v, want %v", key, !want, want)
+		}
+	}
+}
+
+func TestTextFiltersValuesOfSensitiveKeysUserinfoAndPrefixedTokens(t *testing.T) {
+	for _, tc := range []struct{ text, want string }{
+		// The reviewer's log body.
+		{"GET /cb?access_token=abcDEF123456&password=hunter2 db=postgres://admin:S3cretPassw0rd@db:5432/app",
+			"GET /cb?access_token=[Filtered]&password=[Filtered] db=postgres://admin:[Filtered]@db:5432/app"},
+		{"https://app.example/pay?id=4&access_token=abc", "https://app.example/pay?id=4&access_token=[Filtered]"},
+		{"login failed password=hunter2, retrying", "login failed password=[Filtered], retrying"},
+		{"X-Amz-Signature=0a1b2c3d&X-Amz-Credential=AKID/20261213", "X-Amz-Signature=[Filtered]&X-Amz-Credential=[Filtered]"},
+		{"blob?sv=2024&sig=abc%2Fdef", "blob?sv=2024&sig=[Filtered]"},
+		{"db_pass=hunter2 pwd='p w'", "db_pass=[Filtered] pwd='[Filtered]'"},
+		{`{"password":"hunter2","user":"ada"}`, `{"password":"[Filtered]","user":"ada"}`},
+		{`{\"api_key\":\"k-123\"}`, `{\"api_key\":\"[Filtered]\"}`},
+		{"secret: s3cr3t-value", "secret: [Filtered]"},
+		{"Authorization: Bearer abc.DEF-123456", "Authorization: Bearer [Filtered]"},
+		{"redis://:hunter2@cache:6379", "redis://:[Filtered]@cache:6379"},
+		{"push with ghp_16C7e42F292c6912E7710c838347Ae178B4a done", "push with [Filtered] done"},
+		{"github_pat_11ABCDEFG0123456789_abcdefghijklmnop", "[Filtered]"},
+		{"stripe sk_live_51H8abcdefGHIJKL and rk_live_51H8abcdefGHIJKL", "stripe [Filtered] and [Filtered]"},
+		{"slack xoxb-123456789012-abcdefghijkl xoxp-123-456-789-abcdef", "slack [Filtered] [Filtered]"},
+		{"password=[Filtered]", "password=[Filtered]"},
+		{"Authorization: Token abc123def", "Authorization: Token [Filtered]"},
+		{"Proxy-Authorization: ApiKey k-123456, next", "Proxy-Authorization: ApiKey [Filtered], next"},
+		{"authorization=abc123", "authorization=[Filtered]"},
+		{"refresh_token=r1 id_token=i1 client_secret=c1 session_token=s1", "refresh_token=[Filtered] id_token=[Filtered] client_secret=[Filtered] session_token=[Filtered]"},
+		// Kept: no sensitive key, no password in the URL, prose, ids.
+		{"usage input_tokens=123 output_tokens=45", "usage input_tokens=123 output_tokens=45"},
+		{"max_tokens: 4096 tokenizer=cl100k session=expired key=users:42", "max_tokens: 4096 tokenizer=cl100k session=expired key=users:42"},
+		{"https://admin@example.com/path?q=owl&page=2", "https://admin@example.com/path?q=owl&page=2"},
+		{"postgres://db:5432/app", "postgres://db:5432/app"},
+		{"bypass=1 passenger=ada signal=TERM design=flat compass=n", "bypass=1 passenger=ada signal=TERM design=flat compass=n"},
+		{"Invalid token: expected 3 parts", "Invalid token: expected 3 parts"},
+		{"if token == nil || token != other", "if token == nil || token != other"},
+		{"trace 4bf92f3577b34da6a3ce929d0e0e4736 span 00f067aa0ba902b7 id 123e4567-e89b-12d3-a456-426614174000",
+			"trace 4bf92f3577b34da6a3ce929d0e0e4736 span 00f067aa0ba902b7 id 123e4567-e89b-12d3-a456-426614174000"},
+		{"ghp_short sk_live_x xoxb-1 skeleton xoxo", "ghp_short sk_live_x xoxb-1 skeleton xoxo"},
+	} {
+		if got := Text(tc.text); got != tc.want {
+			t.Errorf("Text(%q)\n got %q\nwant %q", tc.text, got, tc.want)
+		}
+		if got := Text(tc.want); got != tc.want {
+			t.Errorf("Text is not idempotent on %q: %q", tc.want, got)
+		}
+	}
+}
+
+func TestIsSensitiveMatchesShortWordsOnlyAsWholeParts(t *testing.T) {
+	for key, want := range map[string]bool{
+		"pass": true, "db_pass": true, "DB-PASS": true, "db.pass.file": true, "pwd": true, "mysql_pwd": true,
+		"sig": true, "x.sig": true, "signature": true, "X-Amz-Signature": true, "credentials": true, "aws.credential": true,
+		"bypass": false, "passenger": false, "compass": false, "pwds_dir": false, "signal": false, "process.signal": false,
+		"design": false, "sigma": false, "url.full": false, "user.id": false,
+	} {
+		if got := IsSensitive(key); got != want {
+			t.Errorf("IsSensitive(%q) = %v, want %v", key, got, want)
 		}
 	}
 }

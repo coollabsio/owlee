@@ -16,11 +16,15 @@ func quadraticText(text string) string {
 	copied := 0
 	for i := 0; i < len(data); {
 		start, end, found := i, 0, false
-		if end, found = quadraticPrivateKey(data, i); !found && (i == 0 || !alphanumeric(data[i-1])) {
+		if end, found = quadraticPrivateKey(data, i); !found && i > 0 && (data[i] == '=' || data[i] == ':') {
+			start, end, found = keyValue(data, i, copied)
+		} else if !found && (i == 0 || !alphanumeric(data[i-1])) {
 			if end, found = quadraticJWT(data, i); !found {
 				if end, found = awsKey(data, i); !found {
 					if end, found = card(data, i); !found {
-						start, end, found = authScheme(data, i)
+						if end, found = prefixedToken(data, i); !found {
+							start, end, found = authScheme(data, i)
+						}
 					}
 				}
 			}
@@ -98,6 +102,9 @@ var secretPieces = []string{
 	// The first two bytes of each shape, alone and in the other case.
 	"BEARER ", "Basic ", "bE", "Ba", "b", "e", "ey", "A", "AK", "AKIA", "ASIAIOSFODNN7EXAMPLE", "baſic ", "K",
 	"4", "5 ", "6-", "2", "7", "5500 0000 0000 0004", "30569309025904", "4242 4242 4242 424",
+	// Keys, values, URLs, and token prefixes.
+	"password", "Token", "pass", "bypass", "=", ":", ": ", "://", "@", "&", "\"", "'", "\\", "\\\"", "?", "hunter2", "word",
+	"Authorization", "Token ", "_tokens", "max_tokens", "session", "_key", "ghp_", "github_pat_", "sk_live_", "xoxb-", "gh", "sk", "xo", "0123456789", "[Filtered]",
 }
 
 func TestTextGivesTheOutputOfTheQuadraticAlgorithm(t *testing.T) {
@@ -145,6 +152,11 @@ func TestTextTakesOnePassOverUnfinishedSecrets(t *testing.T) {
 		"-----BEGIN PRIVATE KEY-----",
 		"-eyJ",
 		"-eyJabcd.",
+		"password=",
+		"password='",
+		"x://a:",
+		"\\\"token\\\":",
+		"ghp_",
 	} {
 		text := strings.Repeat(unit, size/len(unit))
 		for _, tail := range []string{"", "-----END ", "-----END " + strings.Repeat("x", size/4)} {

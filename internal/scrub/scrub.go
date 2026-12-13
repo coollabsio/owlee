@@ -36,7 +36,13 @@ var sensitive = []string{
 	"card_number",
 	"private_key",
 	"access_key",
+	"credential",
+	"signature",
 }
+
+// Words too short to match inside a key, as `pass` would match `bypass`. They
+// match a whole part of the key between `_`, `-` and `.`, as in `db_pass`.
+var sensitiveParts = []string{"pass", "pwd", "sig"}
 
 // Request headers that carry the client address. Matched exactly.
 var addressHeaders = []string{
@@ -84,6 +90,15 @@ func IsSensitive(key string) bool {
 			if strings.HasPrefix(key[i:], word) {
 				return true
 			}
+		}
+	}
+	start := 0
+	for end := 0; end <= len(key); end++ {
+		if end == len(key) || key[end] == '_' || key[end] == '.' {
+			if slices.Contains(sensitiveParts, key[start:end]) {
+				return true
+			}
+			start = end + 1
 		}
 	}
 	return false
@@ -165,7 +180,9 @@ func Query(query string) string {
 	return strings.Join(pairs, "&")
 }
 
-// Text replaces secrets found by their shape, for example `Bearer [Filtered]`.
+// Text replaces secrets found by their shape, for example `Bearer [Filtered]`,
+// the values of sensitive keys, as in `password=[Filtered]`, and the password
+// of a URL, as in `postgres://admin:[Filtered]@db`.
 func Text(text string) string {
 	i := nextStart(text, 0)
 	if i < 0 {
@@ -186,6 +203,10 @@ func Text(text string) string {
 			end, found = awsKey(data, i)
 		case 'b', 'B':
 			start, end, found = authScheme(data, i)
+		case 'g', 'r', 's', 'x':
+			end, found = prefixedToken(data, i)
+		case '=', ':':
+			start, end, found = keyValue(data, i, copied)
 		default:
 			end, found = card(data, i)
 		}
@@ -207,49 +228,58 @@ func Text(text string) string {
 
 // nextStart is the first index at or after from where a secret can start, or
 // -1. Each shape has its own first byte: `-` a private key, `e` a JWT, `A` an
-// AWS key id, `b` or `B` an auth scheme, and a digit from 2 to 6 a card
-// number. All but the private key start a word, and the byte after the first
-// rules out most of the rest, so text without a secret costs one pass and no
-// copy.
+// AWS key id, `b` or `B` an auth scheme, `g`, `r`, `s` or `x` a token with a
+// known prefix, `=` or `:` the value of a key or the password of a URL, and a
+// digit from 2 to 6 a card number. All but the private key and the value
+// start a word, and the byte after the first rules out most of the rest, so
+// text without a secret costs one pass and no copy.
 func nextStart(text string, from int) int {
 	for i := from; i+1 < len(text); i++ {
 		first, second := text[i], text[i+1]
-		if !startByte[first] {
-			continue
-		}
-		if first == '-' {
-			if second == '-' {
-				return i
-			}
-			continue
-		}
-		if i > 0 && alphanumeric(text[i-1]) {
+		if startPairs[first][second>>6]&(1<<(second&63)) == 0 {
 			continue
 		}
 		switch first {
-		case 'e':
-			if second == 'y' {
+		case '-':
+			return i
+		case '=', ':':
+			if i > 0 && (keyByte(text[i-1]) || text[i-1] == '"' || text[i-1] == '\'') {
 				return i
 			}
-		case 'A':
-			if second == 'K' || second == 'S' {
-				return i
-			}
-		case 'b', 'B':
-			// The `e` of bearer or the `a` of basic, in either case.
-			if lower := second | 0x20; lower == 'e' || lower == 'a' {
-				return i
-			}
-		default:
-			if digit(second) || second == ' ' || second == '-' {
-				return i
-			}
+			continue
+		}
+		if i == 0 || !alphanumeric(text[i-1]) {
+			return i
 		}
 	}
 	return -1
 }
 
-var startByte = [256]bool{'-': true, 'e': true, 'A': true, 'b': true, 'B': true, '2': true, '3': true, '4': true, '5': true, '6': true}
+// startPairs holds, for each first byte of a secret, the bytes that can
+// follow it, as a set of 256 bits. Bytes that start no secret have none.
+var startPairs = func() (pairs [256][4]uint64) {
+	add := func(first byte, seconds string) {
+		for _, second := range []byte(seconds) {
+			pairs[first][second>>6] |= 1 << (second & 63)
+		}
+	}
+	add('-', "-")
+	add('e', "y")
+	add('A', "KS")
+	// The `e` of bearer or the `a` of basic, in either case.
+	add('b', "eEaA")
+	add('B', "eEaA")
+	add('g', "hi")
+	add('r', "k")
+	add('s', "k")
+	add('x', "o")
+	for _, first := range []byte("23456") {
+		add(first, "0123456789 -")
+	}
+	pairs['='] = [4]uint64{^uint64(0), ^uint64(0), ^uint64(0), ^uint64(0)}
+	pairs[':'] = pairs['=']
+	return pairs
+}()
 
 func alphanumeric(b byte) bool {
 	return '0' <= b && b <= '9' || 'a' <= b && b <= 'z' || 'A' <= b && b <= 'Z'
@@ -428,4 +458,138 @@ func authScheme(data []byte, at int) (start, end int, found bool) {
 		return start, end, len(token) >= 8 && !allLower
 	}
 	return 0, 0, false
+}
+
+var tokenPrefixes = []string{
+	"ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_",
+	"sk_live_", "rk_live_", "sk_test_", "rk_test_",
+	"xoxb-", "xoxp-", "xoxa-", "xoxr-", "xoxs-", "xoxe-",
+}
+
+// A GitHub, Stripe or Slack token, known by its prefix and at least 10 more
+// bytes, so that the prefix alone in prose stays.
+func prefixedToken(data []byte, at int) (int, bool) {
+	for _, prefix := range tokenPrefixes {
+		if bytes.HasPrefix(data[at:], []byte(prefix)) {
+			end := run(data, at+len(prefix), func(b byte) bool { return alphanumeric(b) || b == '_' || b == '-' })
+			return end, end-at-len(prefix) >= 10
+		}
+	}
+	return 0, false
+}
+
+func keyByte(b byte) bool { return alphanumeric(b) || b == '_' || b == '-' || b == '.' }
+
+// The password in `scheme://user:password@host` when at is the `:` of `://`,
+// or else the value after the `=` or `:` at at when the key right before it is
+// sensitive: `password=hunter2`, `token: abc123`, `"secret": "x"`. The key is
+// not read before floor, the end of what Text already replaced.
+//
+// After `key:` without quotes a value of only lowercase letters is prose and
+// stays, as in "invalid token: expected 3 parts". So does `Bearer` or `Basic`,
+// whose credentials authScheme filters.
+func keyValue(data []byte, at, floor int) (start, end int, found bool) {
+	if bytes.HasPrefix(data[at:], []byte("://")) {
+		return userinfo(data, at+3)
+	}
+	keyEnd := at
+	quoted := keyEnd > floor && (data[keyEnd-1] == '"' || data[keyEnd-1] == '\'')
+	if quoted {
+		keyEnd--
+		// The closing quote of a key in JSON inside a string, as in `{\"password\":`.
+		if keyEnd > floor && data[keyEnd-1] == '\\' {
+			keyEnd--
+		}
+	}
+	keyStart := keyEnd
+	for keyStart > floor && keyByte(data[keyStart-1]) {
+		keyStart--
+	}
+	if keyStart == keyEnd {
+		return 0, 0, false
+	}
+	sensitive, authorization := textKey(string(data[keyStart:keyEnd]))
+	if !sensitive {
+		return 0, 0, false
+	}
+	start = at + 1
+	if data[at] == ':' {
+		start = run(data, start, func(b byte) bool { return b == ' ' || b == '\t' })
+	}
+	if start+1 < len(data) && data[start] == '\\' && data[start+1] == '"' {
+		start++
+	}
+	if start < len(data) && (data[start] == '"' || data[start] == '\'') {
+		quote := data[start]
+		start++
+		end = run(data, start, func(b byte) bool { return b != quote && b != '\n' })
+		if end > start && end < len(data) && data[end-1] == '\\' {
+			end--
+		}
+		return start, end, end > start && string(data[start:end]) != filtered
+	}
+	end = run(data, start, valueByte)
+	value := data[start:end]
+	if len(value) == 0 || string(value) == filtered {
+		return 0, 0, false
+	}
+	if authorization {
+		// `Authorization: Token abc`: the scheme stays and its credential goes.
+		if end < len(data) && data[end] == ' ' && bytes.HasPrefix(data[end+1:], []byte(filtered)) {
+			return 0, 0, false
+		}
+		if credential := run(data, end+1, valueByte); end < len(data) && data[end] == ' ' && credential > end+1 &&
+			!bytes.ContainsFunc(value, func(r rune) bool { return !('a' <= r|0x20 && r|0x20 <= 'z') }) {
+			start, end = end+1, credential
+			return start, end, string(data[start:end]) != filtered
+		}
+	}
+	if data[at] == ':' && !quoted {
+		if end < len(data) && data[end] == ' ' && (strings.EqualFold(string(value), "bearer") || strings.EqualFold(string(value), "basic")) {
+			return 0, 0, false
+		}
+		if !bytes.ContainsFunc(value, func(r rune) bool { return r < 'a' || r > 'z' }) {
+			return 0, 0, false
+		}
+	}
+	return start, end, true
+}
+
+func valueByte(b byte) bool { return b > ' ' && strings.IndexByte("&;,\"'\\`|()[]{}<>", b) < 0 }
+
+// Last parts of a key in text that name a secret, as in `access_token` or
+// `db_pass`. Narrower than IsSensitive, because a key in text is often prose
+// or a count: `input_tokens=123`, `session=expired`, `tokenizer=cl100k`.
+var textKeyEnds = []string{
+	"token", "secret", "password", "passwd", "pass", "pwd", "key", "sig", "signature", "credential", "credentials",
+}
+
+// textKey reports whether a key in text names a secret, and whether it is an
+// Authorization header, whose scheme stays.
+func textKey(key string) (sensitive, authorization bool) {
+	key = normalKey(key)
+	if key == "authorization" || key == "proxy_authorization" {
+		return true, true
+	}
+	if key == "apikey" || key == "auth" {
+		return true, false
+	}
+	last := key[strings.LastIndexAny(key, "_.")+1:]
+	// `key` alone is a cache or map key, as in `key=users:42`.
+	return slices.Contains(textKeyEnds, last) && (last != "key" || last != key), false
+}
+
+// The password between the first `:` and the `@` of the userinfo that starts
+// at from.
+func userinfo(data []byte, from int) (start, end int, found bool) {
+	end = run(data, from, func(b byte) bool { return b > ' ' && strings.IndexByte("/?#@\"'<>\\", b) < 0 })
+	if end >= len(data) || data[end] != '@' {
+		return 0, 0, false
+	}
+	colon := bytes.IndexByte(data[from:end], ':')
+	if colon < 0 {
+		return 0, 0, false
+	}
+	start = from + colon + 1
+	return start, end, end > start && string(data[start:end]) != filtered
 }
