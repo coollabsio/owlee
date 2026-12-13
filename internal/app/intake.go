@@ -17,7 +17,7 @@ import (
 // ErrBodyUnreadable is a body that could not be read or decoded.
 var ErrBodyUnreadable = errors.New("body could not be read or decompressed")
 
-// ReadIngestBody reads at most max bytes, before and after a gzip or deflate
+// ReadIngestBody reads at most max bytes, before and after a gzip, deflate or brotli
 // Content-Encoding is undone. A gzip body without the header is found by its
 // magic bytes, as posthog-js sends it. It fails with ErrBodyTooLarge or
 // ErrBodyUnreadable.

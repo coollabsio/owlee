@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"io"
 	"strings"
+
+	"github.com/andybalholm/brotli"
 )
 
 // ErrBodyTooLarge is a body that is, or inflates to, more than the limit.
@@ -27,7 +29,8 @@ func (e *BodyDecompressError) Error() string { return "failed to decompress body
 // DecodeBody decodes an ingest body to at most max bytes. A body that
 // inflates past max is refused without being buffered. Without an encoding, a
 // body that starts with the gzip magic is gunzipped. `deflate` is zlib, or raw
-// deflate when the zlib header is missing.
+// deflate when the zlib header is missing. `br` is brotli, which sentry-python
+// sends when the brotli module is installed.
 func DecodeBody(contentEncoding string, body []byte, max int) ([]byte, error) {
 	first, _, _ := strings.Cut(contentEncoding, ",")
 	encoding := strings.ToLower(strings.TrimSpace(first))
@@ -52,6 +55,8 @@ func DecodeBody(contentEncoding string, body []byte, max int) ([]byte, error) {
 			}
 		}
 		return readLimited(flate.NewReader(bytes.NewReader(body)), max)
+	case "br":
+		return readLimited(brotli.NewReader(bytes.NewReader(body)), max)
 	}
 	return nil, &BodyEncodingError{Encoding: encoding}
 }

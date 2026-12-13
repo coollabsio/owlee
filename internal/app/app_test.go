@@ -10,6 +10,8 @@ import (
 	"net/url"
 	"testing"
 
+	"github.com/andybalholm/brotli"
+
 	"github.com/coollabsio/owlee/internal/app"
 	"github.com/coollabsio/owlee/internal/platform"
 )
@@ -22,6 +24,10 @@ func TestDecodeBody(t *testing.T) {
 	zl := zlib.NewWriter(&zlibbed)
 	zl.Write([]byte("hello envelope"))
 	zl.Close()
+	var brotlied bytes.Buffer
+	br := brotli.NewWriter(&brotlied)
+	br.Write([]byte("hello envelope"))
+	br.Close()
 	rawDeflate := zlibbed.Bytes()[2 : zlibbed.Len()-4]
 	for name, c := range map[string]struct {
 		encoding string
@@ -29,6 +35,7 @@ func TestDecodeBody(t *testing.T) {
 	}{
 		"gzip": {"gzip", gzipped.Bytes()}, "sniffed gzip": {"", gzipped.Bytes()}, "x-gzip list": {"X-GZIP, identity", gzipped.Bytes()},
 		"zlib": {"deflate", zlibbed.Bytes()}, "raw deflate": {"deflate", rawDeflate}, "plain": {"", []byte("hello envelope")},
+		"brotli": {"br", brotlied.Bytes()},
 	} {
 		got, err := app.DecodeBody(c.encoding, c.body, 1024)
 		if err != nil || string(got) != "hello envelope" {
@@ -45,12 +52,22 @@ func TestDecodeBody(t *testing.T) {
 	if _, err := app.DecodeBody("", make([]byte, 11), 10); !errors.Is(err, app.ErrBodyTooLarge) {
 		t.Errorf("a plain body over the limit: %v", err)
 	}
-	if _, err := app.DecodeBody("br", nil, 10); err == nil || err.Error() != "unsupported content encoding: br" {
-		t.Errorf("brotli: %v", err)
+	var brBomb bytes.Buffer
+	br = brotli.NewWriter(&brBomb)
+	br.Write(make([]byte, 4<<20))
+	br.Close()
+	if _, err := app.DecodeBody("br", brBomb.Bytes(), 1<<20); !errors.Is(err, app.ErrBodyTooLarge) {
+		t.Errorf("a brotli body that inflates past the limit: %v", err)
+	}
+	if _, err := app.DecodeBody("zstd", nil, 10); err == nil || err.Error() != "unsupported content encoding: zstd" {
+		t.Errorf("zstd: %v", err)
 	}
 	var decompress *app.BodyDecompressError
 	if _, err := app.DecodeBody("gzip", []byte("not gzip"), 10); !errors.As(err, &decompress) {
 		t.Errorf("garbage: %v", err)
+	}
+	if _, err := app.DecodeBody("br", []byte("{}"), 10); !errors.As(err, &decompress) {
+		t.Errorf("brotli garbage: %v", err)
 	}
 }
 

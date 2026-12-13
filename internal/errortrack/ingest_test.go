@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/andybalholm/brotli"
+
 	"github.com/coollabsio/owlee/internal/app"
 	"github.com/coollabsio/owlee/internal/apptest"
 	"github.com/coollabsio/owlee/internal/errortrack"
@@ -62,6 +64,22 @@ func TestSentryKeyComesFromHeaderQueryOrDSN(t *testing.T) {
 	})
 }
 
+// sentry-python sends brotli whenever the brotli module is installed.
+func TestBrotliEnvelopeIsStored(t *testing.T) {
+	each(t, func(t *testing.T, env *apptest.Env) {
+		session := env.EditorSession(t)
+		target := createApp(t, env, &session, "Brotli")
+		var compressed bytes.Buffer
+		writer := brotli.NewWriter(&compressed)
+		writer.Write(envelope(encode(failure(hexID(), "disk full"))))
+		writer.Close()
+		hit := send(t, env, nil, "POST", "/api/"+target.id+"/envelope/?sentry_key="+target.key, compressed.Bytes(),
+			"Content-Type", "application/x-sentry-envelope", "Content-Encoding", "br")
+		equal(t, hit.status, 200)
+		equal(t, storedEvents(t, env, target.id), 1)
+	})
+}
+
 func TestMalformedBodiesAreRefusedInSentryShape(t *testing.T) {
 	each(t, func(t *testing.T, env *apptest.Env) {
 		session := env.EditorSession(t)
@@ -73,7 +91,7 @@ func TestMalformedBodiesAreRefusedInSentryShape(t *testing.T) {
 		refusal(t, send(t, env, nil, "POST", envelopePath, []byte("not json\n")), 400, "envelope header is not valid JSON")
 		refusal(t, send(t, env, nil, "POST", envelopePath, []byte("{}\nnot json\n{}\n")), 400, "envelope item header is not valid JSON")
 		refusal(t, send(t, env, nil, "POST", envelopePath, []byte("{}\n{\"type\":\"event\",\"length\":50}\n{}\n")), 400, "envelope item length exceeds the body")
-		refusal(t, send(t, env, nil, "POST", envelopePath, envelope(encode(failure(hexID(), "x"))), "Content-Encoding", "br"), 400, "unsupported content encoding: br")
+		refusal(t, send(t, env, nil, "POST", envelopePath, envelope(encode(failure(hexID(), "x"))), "Content-Encoding", "zstd"), 400, "unsupported content encoding: zstd")
 		garbled := send(t, env, nil, "POST", envelopePath, []byte("plain"), "Content-Encoding", "gzip")
 		equal(t, garbled.status, 400)
 		if !strings.HasPrefix(text(garbled.json(t), "detail"), "failed to decompress body: ") {
@@ -116,8 +134,17 @@ func TestOversizedAndInflatingBodiesAre413(t *testing.T) {
 		if small.Len() >= 16*1024 {
 			t.Fatalf("the bomb is %d bytes", small.Len())
 		}
+		var smallBr bytes.Buffer
+		brWriter := brotli.NewWriter(&smallBr)
+		brWriter.Write(envelope(encode(bomb)))
+		brWriter.Close()
+		if smallBr.Len() >= 16*1024 {
+			t.Fatalf("the brotli bomb is %d bytes", smallBr.Len())
+		}
 		for _, path := range []string{"/envelope/", "/store/"} {
 			hit := send(t, env, nil, "POST", "/api/"+target.id+path+"?sentry_key="+target.key, small.Bytes(), "Content-Encoding", "gzip")
+			refusal(t, hit, 413, "payload too large")
+			hit = send(t, env, nil, "POST", "/api/"+target.id+path+"?sentry_key="+target.key, smallBr.Bytes(), "Content-Encoding", "br")
 			refusal(t, hit, 413, "payload too large")
 		}
 		equal(t, storedEvents(t, env, target.id), 0)
