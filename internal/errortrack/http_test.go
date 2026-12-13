@@ -824,3 +824,31 @@ func TestIssueTrendsCountTheirOwnEvents(t *testing.T) {
 		}
 	})
 }
+
+// Apps whose slugs differ only in dashes, or only after the first 16 letters,
+// each open new issues, and each short id reaches its own app's issue.
+func TestShortIdsOfSimilarSlugsStayApart(t *testing.T) {
+	each(t, func(t *testing.T, env *apptest.Env) {
+		session := env.EditorSession(t)
+		suffix := hexID()[:6]
+		long := "Customer Portal Frontend " + suffix
+		apps := []errorApp{
+			createApp(t, env, &session, "My App "+suffix),
+			createApp(t, env, &session, "MyApp"+suffix),
+			createApp(t, env, &session, long),
+			createApp(t, env, &session, long),
+		}
+		shortIDs := map[string]bool{}
+		for _, target := range apps {
+			store(t, env, target, sample(map[string]any{"event_id": hexID()}))
+			issue := firstIssue(t, env, &session, target.id)
+			shortID := text(issue, "shortId")
+			if shortIDs[shortID] {
+				t.Fatalf("short id %s is used twice", shortID)
+			}
+			shortIDs[shortID] = true
+			byShort := get(t, env, &session, "/api/error-issues/"+shortID).json(t)
+			equal(t, text(byShort, "id"), text(issue, "id"))
+		}
+	})
+}

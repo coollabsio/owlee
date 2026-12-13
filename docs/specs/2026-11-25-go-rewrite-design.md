@@ -357,9 +357,9 @@ Setup completion deletes every setup token and sets `installation_state.initiali
 | Item | Value | Ref |
 |---|---|---|
 | Format | `{PREFIX}-{n}`, for example `CHECKOUT-1` | `apps/server/src/errors/store.rs:853-864` |
-| Prefix | ASCII alphanumerics of the app slug, first 16, uppercase. Empty gives `ISSUE` | `apps/server/src/errors/store.rs:1657-1669` |
+| Prefix | The app slug in uppercase, dashes kept (`my-app` gives `MY-APP`), as Sentry does. Changed on 2026-12-13: the Rust server kept the first 16 ASCII alphanumerics | `apps/server/src/errors/store.rs:1657-1669` |
 | Counter | `error_apps.next_issue` (starts at 1). `UPDATE … RETURNING next_issue` inside the ingest transaction, use value − 1. The counter goes up on **every** stored non-duplicate event, also when the event joins an existing issue. Ids have gaps. Copy this | `apps/server/src/errors/store.rs:853-864`, `apps/server/migrations/20261101141521_initial.sql:459` |
-| Uniqueness | Global unique index `issues_short_id`. Slugs `my-app` and `myapp` give the same prefix. This can collide (500). Keep the behavior | `apps/server/migrations/20261101141521_initial.sql:488` |
+| Uniqueness | Slugs are unique, so the prefix is unique to an app. The index `issues_short_id` is `UNIQUE (short_id, app_id)`. Changed on 2026-12-13: the global index and the 16-character prefix let `my-app` and `myapp` collide (500) | `apps/server/migrations/20261101141521_initial.sql:488` |
 | App slug | lowercase alphanumerics, runs of space, `-`, `_` become one `-`, trimmed, fallback `app`. Global unique with suffix `-2`, `-3` | `apps/server/src/errors/store.rs:1092-1125` |
 | App id | Sequential integer stored as TEXT. `UPDATE error_app_counters SET next_id = next_id + 1 WHERE id = 1 RETURNING next_id`, use value − 1 | `apps/server/src/errors/store.rs:272-278` |
 

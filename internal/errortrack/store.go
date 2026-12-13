@@ -523,7 +523,9 @@ func ingestEvent(ctx context.Context, db *platform.Database, appKey platform.App
 		target.ID).Scan(&nextIssue, &slug); err != nil {
 		return nil, err
 	}
-	shortID := shortPrefix(slug) + "-" + strconv.FormatInt(nextIssue-1, 10)
+	// Slugs are lower case and unique on the instance, and the number has no dash,
+	// so no two apps share a short id.
+	shortID := strings.ToUpper(slug) + "-" + strconv.FormatInt(nextIssue-1, 10)
 	platformName := target.Platform
 	if event.Platform != nil {
 		platformName = *event.Platform
@@ -765,19 +767,6 @@ func privatizeEvents(ctx context.Context, db platform.Querier, appKey platform.A
 }
 
 const insertUser = "INSERT INTO event_users (user_hash, event_id) VALUES (?, ?) ON CONFLICT DO NOTHING"
-
-func shortPrefix(slug string) string {
-	var prefix []byte
-	for i := 0; i < len(slug) && len(prefix) < 16; i++ {
-		if c := slug[i]; isASCIIAlphanumeric(rune(c)) {
-			prefix = append(prefix, c)
-		}
-	}
-	if len(prefix) == 0 {
-		return "ISSUE"
-	}
-	return strings.ToUpper(string(prefix))
-}
 
 func eventUnhandled(event *normalizedEvent) bool {
 	return slices.ContainsFunc(event.Exceptions, func(exception exceptionInfo) bool {

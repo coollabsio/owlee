@@ -128,7 +128,7 @@ func TestSentryJavaScriptEnvelopeWithQueryKey(t *testing.T) {
 		"eventCount":  1,
 		"userCount":   1,
 		"unhandled":   true,
-		"shortId":     "WEBSHOP-1",
+		"shortId":     "WEB-SHOP-1",
 		"firstSeen":   isoMillis(at.Add(250 * time.Millisecond)),
 		"lastSeen":    isoMillis(at.Add(250 * time.Millisecond)),
 	})

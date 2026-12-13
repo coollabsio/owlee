@@ -352,8 +352,8 @@ func derivedID(name string) string {
 	return hex.EncodeToString(id[:])
 }
 
-// shortPrefix is the prefix of the app's short issue ids: the slug's letters
-// and digits in upper case. A reused database adds a number to the slug.
+// shortPrefix is the prefix of the app's short issue ids: the slug in upper
+// case. A reused database adds a number to the slug.
 func shortPrefix(target errorApp) string {
-	return strings.ToUpper(strings.ReplaceAll(text(target.view, "slug"), "-", ""))
+	return strings.ToUpper(text(target.view, "slug"))
 }

@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"unicode"
 
 	"github.com/coollabsio/owlee/conformance/harness"
 )
@@ -90,12 +89,7 @@ func TestIngestGroupsEvents(t *testing.T) {
 	if title := feed.Str("issues.0.title"); !strings.Contains(title, "RuntimeException") {
 		t.Fatalf("title %q", title)
 	}
-	prefix := strings.Map(func(r rune) rune {
-		if r < unicode.MaxASCII && (unicode.IsLetter(r) || unicode.IsDigit(r)) {
-			return unicode.ToUpper(r)
-		}
-		return -1
-	}, app.Slug)
+	prefix := strings.ToUpper(app.Slug)
 	if short := feed.Str("issues.0.shortId"); !strings.HasPrefix(short, prefix+"-") {
 		t.Fatalf("shortId %q does not start with %q", short, prefix+"-")
 	}

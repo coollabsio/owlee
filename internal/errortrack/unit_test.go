@@ -176,9 +176,6 @@ func TestSlugsPrefixesAndDSN(t *testing.T) {
 	} {
 		equal(t, slugify(name), slug)
 	}
-	equal(t, shortPrefix("my-app-2"), "MYAPP2")
-	equal(t, shortPrefix("a-very-long-slug-with-many-parts"), "AVERYLONGSLUGWIT")
-	equal(t, shortPrefix("---"), "ISSUE")
 	equal(t, buildDSN("https://owlee.example/base/", "key", "7"), "https://key@owlee.example/base/7")
 	equal(t, buildDSN("owlee.example", "key", "7"), "http://key@owlee.example/7")
 	equal(t, statement(`a = ? AND b LIKE ? ESCAPE '\' AND c = '?' AND d = ?`), `a = $1 AND b LIKE $2 ESCAPE '\' AND c = '?' AND d = $3`)
