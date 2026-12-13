@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/coollabsio/owlee/internal/apptest"
-	"github.com/coollabsio/owlee/internal/errortrack"
 )
 
 // The keyed hashes stored for these two identities under the development
@@ -85,21 +84,6 @@ func TestErrorEventsAreScrubbedHashedExportedAndErased(t *testing.T) {
 		equal(t, send(t, env, &admin, "DELETE", byEmail, nil).body, `{"deleted":1}`)
 		same(t, at(get(t, env, &admin, "/api/privacy/errors?user=7").json(t), "events"), `[]`)
 
-		// A row from before the privacy migration: plain key cleared, raw payload.
-		exec(t, env, "UPDATE events SET user_key = NULL, payload = $1 WHERE id = $2",
-			string(encode(declined(anonymous, map[string]any{"ip_address": "203.0.113.9"}))), anonymous)
-		exec(t, env, "DELETE FROM event_users WHERE event_id = $1", anonymous)
-		if err := errortrack.Boot(context.Background(), env.App); err != nil {
-			t.Fatal(err)
-		}
-		userKey, payload = storedRow(t, env, anonymous)
-		equal(t, userKey, ipKey)
-		equal(t, payload, `{"event_id":"`+anonymous+`","exception":{"values":[{"type":"Error","value":"card declined"}]},"level":"error","platform":"javascript",`+
-			`"request":{"data":{"amount":5,"password":"[Filtered]"},"headers":[["Authorization","[Filtered]"],["Accept","text/html"]],"url":"https://shop.example/pay"},`+
-			`"user":{}}`)
-		equal(t, text(get(t, env, &admin, "/api/privacy/errors?user=203.0.113.9").json(t), "events", 0, "id"), anonymous)
-		// Only this app's events: on Postgres, other packages' tests share the database.
-		equal(t, count(t, env, "SELECT CAST(COUNT(*) AS BIGINT) FROM events WHERE user_key IS NULL AND app_id = $1", target.id), 0)
 	})
 }
 

@@ -11,11 +11,6 @@ import (
 	"github.com/coollabsio/owlee/internal/app"
 )
 
-// Boot runs after migrations in every command. (errors::privatize_events)
-func Boot(ctx context.Context, a *app.App) error {
-	return privatizeEvents(ctx, a.DB, a.Config.AppKey)
-}
-
 // Register adds the routes of this package and sets a.Hooks.PosthogException
 // and a.Hooks.PosthogRecording.
 func Register(r *app.Routes, a *app.App) {

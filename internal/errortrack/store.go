@@ -727,57 +727,6 @@ func buildDSN(origin, publicKey, appID string) string {
 	return scheme + "://" + publicKey + "@" + rest + "/" + appID
 }
 
-// privatizeEvents hashes `user_key` and scrubs `payload` on rows stored
-// before either existed. The privacy migration clears `user_key`, so each row
-// runs once.
-func privatizeEvents(ctx context.Context, db platform.Querier, appKey platform.AppKey) error {
-	type pending struct{ id, payload string }
-	for {
-		rows, err := db.QueryContext(ctx, "SELECT id, payload FROM events WHERE user_key IS NULL LIMIT 500")
-		if err != nil {
-			return err
-		}
-		var batch []pending
-		for rows.Next() {
-			var row pending
-			if err := rows.Scan(&row.id, &row.payload); err != nil {
-				rows.Close()
-				return err
-			}
-			batch = append(batch, row)
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return err
-		}
-		if len(batch) == 0 {
-			return nil
-		}
-		for _, row := range batch {
-			var hashes []string
-			payload := "{}"
-			if raw, err := decodeValue([]byte(row.payload)); err == nil {
-				hashes = userHashes(appKey, normalizeEvent(cloneValue(raw)))
-				scrub.RawEvent(raw)
-				payload = marshalValue(raw)
-			}
-			for _, hash := range hashes {
-				if _, err := db.ExecContext(ctx, statement(insertUser), hash, row.id); err != nil {
-					return err
-				}
-			}
-			userKey := ""
-			if len(hashes) > 0 {
-				userKey = hashes[0]
-			}
-			if _, err := db.ExecContext(ctx, statement("UPDATE events SET user_key = ?, payload = ? WHERE id = ?"),
-				userKey, payload, row.id); err != nil {
-				return err
-			}
-		}
-	}
-}
-
 const insertUser = "INSERT INTO event_users (user_hash, event_id) VALUES (?, ?) ON CONFLICT DO NOTHING"
 
 func eventUnhandled(event *normalizedEvent) bool {

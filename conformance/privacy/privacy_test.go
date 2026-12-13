@@ -130,20 +130,6 @@ func TestErrorEventsAreScrubbedHashedExportedAndErased(t *testing.T) {
 	admin.Delete(byEmail).Expect(200).Eq("", map[string]any{"deleted": 1})
 	admin.Get("/api/privacy/errors?user=7").Expect(200).Eq("events", []any{})
 
-	// hook: sql recreate a row from before the privacy migration: plain key cleared, raw payload
-	raw, _ := json.Marshal(failure(anonymous, map[string]any{"ip_address": "203.0.113.9"}))
-	s.Exec("UPDATE events SET user_key = NULL, payload = $1 WHERE id = $2", string(raw), anonymous)
-	s.Exec("DELETE FROM event_users WHERE event_id = $1", anonymous)
-	s.Stop()
-	s.Restart()
-	userKey, payload = stored(t, s, anonymous)
-	wantJSON(t, "migrated user_key", userKey, ipKey)
-	wantJSON(t, "migrated payload.user", payload["user"], map[string]any{})
-	wantJSON(t, "migrated password", harness.At(payload, "request.data.password"), "[Filtered]")
-	if harness.Exists(payload, "request.cookies") {
-		t.Fatalf("migrated payload kept cookies: %s", harness.Show(payload["request"]))
-	}
-	admin.Get("/api/privacy/errors?user=203.0.113.9").Expect(200).Eq("events.0.id", anonymous)
 }
 
 // sessionID is the insights session id: the first 16 bytes of
