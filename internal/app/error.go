@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/coollabsio/owlee/internal/platform"
 )
@@ -172,6 +173,20 @@ func Plain(status int, text string) *Error {
 	return &Error{Kind: KindPlain, text: text, Problem: platform.Problem{Status: status}}
 }
 
+// logRoute is the route pattern, or the path when no route matched. Some paths
+// hold a secret: an invitation token, and the invite link of the web app. Same
+// as the access log of the server package.
+func logRoute(r *http.Request) string {
+	if r.Pattern != "" {
+		return r.Pattern
+	}
+	path := r.URL.EscapedPath()
+	if strings.HasPrefix(path, "/invite/") {
+		return "/invite/{token}"
+	}
+	return path
+}
+
 // WriteError writes err as the response. An error that is not an *Error is a
 // database or programming error: it is logged and the client gets 500.
 func WriteError(w http.ResponseWriter, r *http.Request, err error) {
@@ -181,7 +196,7 @@ func WriteError(w http.ResponseWriter, r *http.Request, err error) {
 			w.WriteHeader(http.StatusRequestTimeout)
 			return
 		}
-		slog.Error("database error", "error", err, "method", r.Method, "path", r.URL.Path)
+		slog.Error("database error", "error", err, "method", r.Method, "route", logRoute(r))
 		typed = Internal()
 	}
 	if typed.Kind == KindPlain {
