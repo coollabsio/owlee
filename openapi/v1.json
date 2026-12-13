@@ -2888,7 +2888,7 @@
       "get": {
         "operationId": "get_trace",
         "summary": "Get a trace",
-        "description": "The spans, logs, and error events of a trace that the token can see.",
+        "description": "The spans, logs, and error events of a trace that the token can see. A token without errors:read gets an empty errors list.",
         "tags": ["Telemetry"],
         "x-required-scope": "telemetry:read",        "parameters": [
           {

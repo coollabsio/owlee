@@ -668,9 +668,11 @@ func traceDetail(a *app.App) app.Handler {
 				return err
 			}
 		}
-		errorEvents, err := traceErrorEvents(ctx, a.DB, member, requested, traceID)
-		if err != nil {
-			return err
+		errorEvents := []traceError{}
+		if member.RequireAccess(app.ProductErrors, app.AccessRead) == nil {
+			if errorEvents, err = traceErrorEvents(ctx, a.DB, member, requested, traceID); err != nil {
+				return err
+			}
 		}
 		if len(views) == 0 && len(logs) == 0 && len(errorEvents) == 0 {
 			return app.NotFound()
@@ -704,7 +706,7 @@ func traceDetail(a *app.App) app.Handler {
 }
 
 // traceErrorEvents are the error events of the trace in the apps the member
-// can see, in project when given. A token's limit reaches an app through its
+// can see, in project when given. The caller checks errors:read. A token's limit reaches an app through its
 // project or by id, as the error store's visible apps.
 func traceErrorEvents(ctx context.Context, db platform.Querier, member *app.Member, project *platform.ID, traceID string) ([]traceError, error) {
 	f := &filter{}

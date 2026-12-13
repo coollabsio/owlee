@@ -1346,6 +1346,16 @@ func TestTraceDetailWithLogsAndErrors(t *testing.T) {
 		equal(t, has, false)
 		member := env.MemberSession(t, h.editor.WorkspaceID)
 		equal(t, h.api(&member, "GET", "/api/traces/"+trace, "").status, 200)
+		equal(t, len(get(h.api(&member, "GET", "/api/traces/"+trace, "").json(t), "errors").([]any)), 1)
+
+		// A token sees the error events only with errors:read.
+		telemetryOnly := h.bearer(h.token(`["telemetry:read"]`, ""), "GET", "/api/traces/"+trace, "")
+		equal(t, telemetryOnly.status, 200)
+		equal(t, len(get(telemetryOnly.json(t), "spans").([]any)), 3)
+		equal(t, get(telemetryOnly.json(t), "errors"), []any{})
+		equal(t, h.bearer(h.token(`["telemetry:read"]`, ""), "GET", "/api/traces/"+other, "").status, 404)
+		withErrors := h.bearer(h.token(`["telemetry:read","errors:read"]`, ""), "GET", "/api/traces/"+trace, "")
+		equal(t, get(withErrors.json(t), "errors", 0, "eventId"), eventID)
 
 		// A deleted source hides its spans at once.
 		h.editorDo("DELETE", "/api/telemetry-sources/"+src.id, "")
@@ -1489,7 +1499,7 @@ func TestLimitedTokensSeeTheirProjectOnly(t *testing.T) {
 		h.errorEvent(get(billingApp.json(t), "id").(string), trace)
 		billingLog := get(h.editorDo("GET", "/api/logs?project="+billingProject, "").json(t), "items", 0, "id").(string)
 
-		limited := h.token(`["telemetry:read","sources:read","sources:write"]`,
+		limited := h.token(`["telemetry:read","errors:read","sources:read","sources:write"]`,
 			`{"projects":["`+h.editor.ProjectID.String()+`"],"error_apps":[]}`)
 		logs := h.bearer(limited, "GET", "/api/logs", "")
 		equal(t, logs.status, 200)
