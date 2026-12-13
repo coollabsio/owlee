@@ -217,6 +217,14 @@ func record(ctx context.Context, a *app.App, monitor *Monitor, outcome Outcome, 
 			notice = &announcement{event: EventMonitorRecovered, incidentID: *incidentID, message: message}
 		}
 	}
+	if notice != nil {
+		notice.title = autoTitle(monitor.Name)
+		notice.state = transition.State
+		notice.check = &PayloadCheck{Status: outcome.Status, StatusCode: outcome.StatusCode, LatencyMs: outcome.LatencyMs, Error: outcome.Error}
+		if err := announce(ctx, tx, a, monitor, notice, now); err != nil {
+			return err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return err
 	}
@@ -225,10 +233,7 @@ func record(ctx context.Context, a *app.App, monitor *Monitor, outcome Outcome, 
 		slog.Info("monitor state changed", "monitor", monitor.Name, "from", string(monitor.State), "to", string(transition.State))
 	}
 	if notice != nil {
-		notice.title = autoTitle(monitor.Name)
-		notice.state = transition.State
-		notice.check = &PayloadCheck{Status: outcome.Status, StatusCode: outcome.StatusCode, LatencyMs: outcome.LatencyMs, Error: outcome.Error}
-		announce(ctx, a, monitor, notice, now)
+		sendDue(ctx, a, now)
 	}
 	return nil
 }
@@ -305,9 +310,10 @@ type announcement struct {
 	check *PayloadCheck
 }
 
-// announce tells the channels about an incident that is already committed, so
-// the alert goes out even when the request that ran the check has ended.
-func announce(ctx context.Context, a *app.App, monitor *Monitor, notice *announcement, now platform.TimestampMillis) {
+// announce queues a delivery to every channel in the transaction that opens or
+// resolves the incident, so no alert is lost when the process stops before it
+// sends. sendDue sends them after the commit, apart from the caller.
+func announce(ctx context.Context, tx platform.Querier, a *app.App, monitor *Monitor, notice *announcement, now platform.TimestampMillis) error {
 	status := IncidentInvestigating
 	if notice.event == EventMonitorRecovered {
 		status = IncidentResolved
@@ -320,16 +326,21 @@ func announce(ctx context.Context, a *app.App, monitor *Monitor, notice *announc
 		Incident: &PayloadIncident{ID: notice.incidentID.String(), Title: notice.title, Status: status, Impact: ImpactMajor},
 		Message:  &notice.message,
 	}
-	load, cancel := app.Detached(ctx, app.DetachedQueries)
-	channels, err := channelsForMonitor(load, a.DB, a.Config.AppKey, monitor.ProjectID, &monitor.ID)
-	cancel()
+	body, err := app.MarshalJSON(&payload)
 	if err != nil {
-		logError("loading notification channels", err)
-		return
+		return err
+	}
+	channels, err := channelsForMonitor(ctx, tx, a.Config.AppKey, monitor.ProjectID, &monitor.ID)
+	if err != nil {
+		return err
 	}
 	for index := range channels {
-		DeliverDetached(ctx, a, &channels[index], &payload, &monitor.ID, &notice.incidentID)
+		if err := insertPendingDelivery(ctx, tx, platform.NewID(), channels[index].ID, &monitor.ID, &notice.incidentID,
+			payload.Event, string(body), platform.Now(), 0, now); err != nil {
+			return err
+		}
 	}
+	return nil
 }
 
 // How long an agent may be silent before its monitors stop counting as
@@ -399,14 +410,19 @@ func agentLost(ctx context.Context, a *app.App, monitor *Monitor, agent string, 
 	if err != nil {
 		return err
 	}
+	if incidentID != nil {
+		if err := announce(ctx, tx, a, monitor, &announcement{
+			event: EventMonitorDown, incidentID: *incidentID, title: title, message: message, state: StateDown,
+		}, now); err != nil {
+			return err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return err
 	}
 	slog.Warn("agent is silent, monitor marked down", "monitor", monitor.Name, "agent", agent)
 	if incidentID != nil {
-		announce(ctx, a, monitor, &announcement{
-			event: EventMonitorDown, incidentID: *incidentID, title: title, message: message, state: StateDown,
-		}, now)
+		sendDue(ctx, a, now)
 	}
 	return nil
 }
@@ -427,15 +443,20 @@ func agentReturned(ctx context.Context, a *app.App, monitor *Monitor, agent stri
 	if err != nil {
 		return err
 	}
+	if incidentID != nil {
+		if err := announce(ctx, tx, a, monitor, &announcement{
+			event: EventMonitorRecovered, incidentID: *incidentID, title: agentLostTitle(monitor.Name, agent),
+			message: message, state: StatePending,
+		}, now); err != nil {
+			return err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return err
 	}
 	slog.Info("agent is back", "monitor", monitor.Name, "agent", agent)
 	if incidentID != nil {
-		announce(ctx, a, monitor, &announcement{
-			event: EventMonitorRecovered, incidentID: *incidentID, title: agentLostTitle(monitor.Name, agent),
-			message: message, state: StatePending,
-		}, now)
+		sendDue(ctx, a, now)
 	}
 	return nil
 }

@@ -9,6 +9,8 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coollabsio/owlee/internal/accounts"
@@ -41,8 +43,30 @@ const leaseMs = 120_000
 // attempt after the last delay is final, so a delivery gets four.
 var retryDelaysMs = [3]int64{60_000, 300_000, 1_800_000}
 
-// retryDue sends the pending deliveries that are due at now. Each one is
-// claimed first, so two schedulers never send the same attempt.
+// How many deliveries one process sends at a time. A delivery that finds no
+// free slot stays due for the next run.
+const deliverySlots = 10
+
+type senders struct{ slots chan struct{} }
+
+func sendersOf(a *app.App) *senders {
+	return app.State(a, func(*app.App) *senders { return &senders{slots: make(chan struct{}, deliverySlots)} })
+}
+
+// sendDue sends the deliveries that are due at now, apart from the caller. The
+// scheduler calls it on every tick, and an alert calls it after it queued its
+// deliveries, so they go out at once.
+func sendDue(ctx context.Context, a *app.App, now platform.TimestampMillis) {
+	app.Go("notification send", func() {
+		if _, err := retryDue(ctx, a, now); err != nil {
+			logError("notification send failed", err)
+		}
+	})
+}
+
+// retryDue sends the pending deliveries that are due at now, side by side,
+// and waits for them. Each one is claimed first, so two runs never send the
+// same attempt.
 //
 // The work does not end with ctx: a send that is cut off would be recorded as
 // failed. The list and each delivery have their own limit.
@@ -53,17 +77,36 @@ func retryDue(ctx context.Context, a *app.App, now platform.TimestampMillis) (in
 	if err != nil {
 		return 0, err
 	}
-	sent := 0
+	slots := sendersOf(a).slots
+	var sends sync.WaitGroup
+	var sent atomic.Int64
+	var failed error
+	var mu sync.Mutex
+claiming:
 	for index := range due {
-		retried, err := retryOne(ctx, a, &due[index], now)
-		if err != nil {
-			return sent, err
+		select {
+		case slots <- struct{}{}:
+		default:
+			break claiming
 		}
-		if retried {
-			sent++
-		}
+		delivery := &due[index]
+		sends.Add(1)
+		app.Go("notification send", func() {
+			defer sends.Done()
+			defer func() { <-slots }()
+			retried, err := retryOne(ctx, a, delivery, now)
+			if retried {
+				sent.Add(1)
+			}
+			if err != nil {
+				mu.Lock()
+				failed = errors.Join(failed, err)
+				mu.Unlock()
+			}
+		})
 	}
-	return sent, nil
+	sends.Wait()
+	return int(sent.Load()), failed
 }
 
 func retryOne(ctx context.Context, a *app.App, delivery *dueDelivery, now platform.TimestampMillis) (bool, error) {

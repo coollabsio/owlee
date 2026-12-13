@@ -1474,14 +1474,16 @@ func channelByID(ctx context.Context, db platform.Querier, key platform.AppKey, 
 	return optional(scanChannel(key)(db.QueryRowContext(ctx, "SELECT "+channelColumns+" FROM notifications n WHERE n.id = $1", id.String())))
 }
 
-// insertPendingDelivery records a delivery as pending and claimed by its
-// first attempt until leaseUntil. A crash before settleDelivery leaves it for a retry.
-func insertPendingDelivery(ctx context.Context, db platform.Querier, id, notificationID platform.ID, monitorID, incidentID *platform.ID, event, payloadJSON string, now, leaseUntil platform.TimestampMillis) error {
+// insertPendingDelivery records a delivery as pending. With attempts 1 its
+// first attempt holds it until nextAttemptAt, and a crash before
+// settleDelivery leaves it for a retry. With attempts 0 nothing holds it, and
+// the retry sends it from nextAttemptAt.
+func insertPendingDelivery(ctx context.Context, db platform.Querier, id, notificationID platform.ID, monitorID, incidentID *platform.ID, event, payloadJSON string, now platform.TimestampMillis, attempts int64, nextAttemptAt platform.TimestampMillis) error {
 	_, err := db.ExecContext(ctx,
 		"INSERT INTO notification_deliveries "+
 			"(id, notification_id, monitor_id, incident_id, event, status, created_at, attempts, next_attempt_at, payload_json) "+
-			"VALUES ($1, $2, $3, $4, $5, 'pending', $6, 1, $7, $8)",
-		id.String(), notificationID.String(), nullID(monitorID), nullID(incidentID), event, now.Millis(), leaseUntil.Millis(), payloadJSON)
+			"VALUES ($1, $2, $3, $4, $5, 'pending', $6, $7, $8, $9)",
+		id.String(), notificationID.String(), nullID(monitorID), nullID(incidentID), event, now.Millis(), attempts, nextAttemptAt.Millis(), payloadJSON)
 	return err
 }
 

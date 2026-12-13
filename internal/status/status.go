@@ -224,11 +224,7 @@ func (s *scheduler) tick(ctx context.Context, a *app.App, at platform.TimestampM
 		logError("agent liveness check failed", err)
 	}
 	// Claims keep two overlapping runs off the same delivery.
-	app.Go("notification retry", func() {
-		if _, err := retryDue(ctx, a, at); err != nil {
-			logError("notification retry failed", err)
-		}
-	})
+	sendDue(ctx, a, at)
 	storage.Tick(ctx, a, now)
 	if now-s.lastRecheck >= saturatingMul(a.Config.Ingest.DomainRecheckSecs, 1000) {
 		cleared, err := accounts.RecheckVerified(ctx, a)

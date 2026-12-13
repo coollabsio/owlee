@@ -1005,9 +1005,29 @@ func (h handlers) updateChannel(w http.ResponseWriter, r *http.Request) error {
 	return h.writeChannel(w, r, http.StatusOK, channel)
 }
 
+// testLimits keep the test button from sending mail and webhooks in bulk
+// through this server: an email channel takes any recipient.
+type testLimits struct {
+	user    *app.TokenBucket
+	channel *app.TokenBucket
+}
+
+func testLimitsOf(a *app.App) *testLimits {
+	return app.State(a, func(*app.App) *testLimits {
+		return &testLimits{user: app.PerHour(60, 10), channel: app.PerHour(20, 5)}
+	})
+}
+
 func (h handlers) testChannel(w http.ResponseWriter, r *http.Request) error {
-	_, channel, err := h.editorChannel(r, nil)
+	member, channel, err := h.editorChannel(r, nil)
 	if err != nil {
+		return err
+	}
+	limits := testLimitsOf(h.a)
+	if err := limit(limits.user, member.User.ID.String()); err != nil {
+		return err
+	}
+	if err := limit(limits.channel, channel.ID.String()); err != nil {
 		return err
 	}
 	message := "This is a test notification from Owlee."

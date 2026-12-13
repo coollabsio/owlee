@@ -72,7 +72,7 @@ func Deliver(ctx context.Context, a *app.App, channel *Channel, payload *Notific
 	body, err := app.MarshalJSON(payload)
 	if err == nil {
 		err = insertPendingDelivery(ctx, a.DB, id, channel.ID, monitorID, incidentID, payload.Event, string(body),
-			now, platform.FromMillis(now.Millis()+leaseMs))
+			now, 1, platform.FromMillis(now.Millis()+leaseMs))
 	}
 	if err != nil {
 		logError("recording notification delivery", err)

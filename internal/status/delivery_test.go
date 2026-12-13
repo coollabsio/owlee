@@ -354,3 +354,71 @@ func TestAnUnreachableEndpointIsRetriedAndItsURLStaysOutOfTheError(t *testing.T)
 		}
 	})
 }
+
+// The deliveries of an alert commit with its incident, before any send, so a
+// process that stops during a send still has every channel's alert to send.
+func TestAnAlertRecordsADeliveryForEveryChannelBeforeItSends(t *testing.T) {
+	apptest.Each(t, func(t *testing.T, env *apptest.Env) {
+		session := env.EditorSession(t)
+		arrived := make(chan struct{}, 4)
+		release := make(chan struct{})
+		listener := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			arrived <- struct{}{}
+			<-release
+			w.WriteHeader(http.StatusNoContent)
+		}))
+		t.Cleanup(listener.Close)
+		var once sync.Once
+		open := func() { once.Do(func() { close(release) }) }
+		t.Cleanup(open)
+		addChannel(t, env, &session, listener.URL+"/a", "")
+		addChannel(t, env, &session, listener.URL+"/b", "")
+		api := newTarget(t, 503)
+		id := createMonitor(t, env, &session, "API", api.URL, 2)
+
+		done := make(chan error, 1)
+		go func() { done <- status.Execute(context.Background(), env.App, id) }()
+		select {
+		case <-arrived:
+		case <-time.After(5 * time.Second):
+			t.Fatal("no alert was sent")
+		}
+		count := func(state string) int64 {
+			var n int64
+			if err := env.App.DB.QueryRowContext(context.Background(),
+				"SELECT CAST(COUNT(*) AS BIGINT) FROM notification_deliveries d JOIN incidents i ON i.id = d.incident_id "+
+					"WHERE i.monitor_id = $1 AND d.event = 'monitor.down' AND d.status = $2", id.String(), state).Scan(&n); err != nil {
+				t.Fatal(err)
+			}
+			return n
+		}
+		if got := count("pending"); got != 2 {
+			t.Fatalf("during the first send %d channels have a delivery, want 2", got)
+		}
+		open()
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, "both alerts were not sent", func() bool { return count("sent") == 2 })
+	})
+}
+
+func TestTestNotificationsAreLimitedPerChannelAndPerUser(t *testing.T) {
+	apptest.Each(t, func(t *testing.T, env *apptest.Env) {
+		session := env.EditorSession(t)
+		url, _ := hookServer(t, "/hook")
+		test := func(channelID string, want int) {
+			t.Helper()
+			post(t, env, &session, "POST", "/api/notifications/"+channelID+"/test", "", want)
+		}
+		first := addChannel(t, env, &session, url+"/hook", "")
+		for range 5 {
+			test(first, 200)
+		}
+		test(first, 429)
+		for range 4 {
+			test(addChannel(t, env, &session, url+"/hook", ""), 200)
+		}
+		test(addChannel(t, env, &session, url+"/hook", ""), 429)
+	})
+}

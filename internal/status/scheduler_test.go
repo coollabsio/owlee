@@ -407,3 +407,31 @@ func TestRetentionRunsAgainAfterARunThatPanics(t *testing.T) {
 		t.Fatalf("the hook ran %d times", runs.Load())
 	}
 }
+
+// Alerts go out apart from the tick: a slow channel must not keep the tick
+// from claiming due monitors or from renewing the scheduler lock.
+func TestASlowChannelDoesNotHoldUpTheTick(t *testing.T) {
+	env := apptest.New(t)
+	session := env.EditorSession(t)
+	slow := newTarget(t, 204)
+	slow.delay.Store(int64(3 * time.Second))
+	addChannel(t, env, &session, slow.URL, "")
+	_, token, monitors := agentWithChecks(t, env, &session, "vpc-eu", "Main DB", "Cache")
+	for _, monitor := range monitors {
+		agentSuccess(t, env, token, monitor)
+	}
+	api := newTarget(t, 200)
+	id := createMonitor(t, env, &session, "API", api.URL, 1)
+
+	scheduler := status.NewScheduler(platform.FromMillis(0))
+	due := platform.FromMillis(platform.Now().Millis() + status.AgentGraceMs + 61_000)
+	began := time.Now()
+	if err := scheduler.Tick(context.Background(), env.App, due); err != nil {
+		t.Fatal(err)
+	}
+	if took := time.Since(began); took > time.Second {
+		t.Fatalf("a tick that took two agent monitors down took %s", took)
+	}
+	waitFor(t, "the due monitor was not checked", func() bool { return checkCount(t, env, id) >= 2 })
+	waitFor(t, "the two alerts were not sent side by side", func() bool { return slow.hits.Load() == 2 })
+}
