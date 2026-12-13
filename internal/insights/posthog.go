@@ -277,7 +277,8 @@ func (s *service) recordings(w http.ResponseWriter, r *http.Request) error {
 
 // storeBatch stores what it can. It fails only when it stored nothing, so an
 // SDK that retries the batch does not count an event twice. A
-// `$feature_flag_called` event only counts a call of its flag. A `$exception`
+// `$feature_flag_called` event only counts a call of its flag, and passes the
+// same bucket, bot and quota checks as an event. A `$exception`
 // event goes to the site's error app, if it names one: an event the app
 // refuses is neither stored nor a failure, and the SDK gets 200.
 func (s *service) storeBatch(r *http.Request, client app.Client, body any) error {
@@ -319,17 +320,37 @@ func (s *service) storeBatch(r *http.Request, client app.Client, body any) error
 	// before the one transaction that writes the analytics events.
 	var prepared []incoming
 	var places []int
+	// The site's flags by key, loaded at the first `$feature_flag_called`.
+	var flags map[string]flag
+	var calls []flagCall
+	var callPlaces []int
 	for at, event := range events[:min(len(events), posthogMaxEvents)] {
 		if other := eventToken(event); other != nil && *other != *token {
 			continue
 		}
 		eventAt := eventTime(event, sent, now, oldest)
 		if object, _ := event.(map[string]any); object["event"] == "$feature_flag_called" {
-			if err := countFlagCall(ctx, s.a.DB, site.id, object, eventAt); err != nil {
-				fail(at, err)
-			} else {
-				stored = true
+			if flags == nil {
+				if flags, err = flagsByKey(ctx, s.a.DB, site.id); err != nil {
+					fail(at, err)
+					continue
+				}
 			}
+			call, ok := parseFlagCall(flags, object, eventAt)
+			if !ok {
+				stored = true
+				continue
+			}
+			if keep, err := s.keep(site, headers); !keep {
+				if err != nil {
+					fail(at, err)
+				} else {
+					stored = true
+				}
+				continue
+			}
+			calls = append(calls, call)
+			callPlaces = append(callPlaces, at)
 			continue
 		}
 		if object, _ := event.(map[string]any); object["event"] == "$exception" && site.posthogErrorAppID != nil &&
@@ -360,6 +381,16 @@ func (s *service) storeBatch(r *http.Request, client app.Client, body any) error
 		for index, err := range s.storeEvents(ctx, site, prepared) {
 			if err != nil {
 				fail(places[index], err)
+			} else {
+				stored = true
+			}
+		}
+	}
+	if len(calls) > 0 {
+		results, err := recordFlagCalls(ctx, s.a.DB, site, calls)
+		for index, err := range s.outcomes(site, len(calls), results, err) {
+			if err != nil {
+				fail(callPlaces[index], err)
 			} else {
 				stored = true
 			}

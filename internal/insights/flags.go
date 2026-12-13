@@ -540,6 +540,19 @@ func loadFlags(ctx context.Context, db platform.Querier, siteID string, activeOn
 	return flags, rows.Err()
 }
 
+// flagsByKey is all the flags of a site, by key.
+func flagsByKey(ctx context.Context, db platform.Querier, siteID string) (map[string]flag, error) {
+	list, err := loadFlags(ctx, db, siteID, false)
+	if err != nil {
+		return nil, err
+	}
+	flags := make(map[string]flag, len(list))
+	for _, f := range list {
+		flags[f.key] = f
+	}
+	return flags, nil
+}
+
 // flagUsage is the $feature_flag_called counts of a flag within analytics retention.
 type flagUsage struct {
 	lastCalledAt *int64
@@ -923,50 +936,71 @@ func hasActiveFlag(ctx context.Context, db platform.Querier, siteID string) (boo
 	return platform.Flag(found), err
 }
 
-// countFlagCall adds a `$feature_flag_called` event to its flag's counter
-// for its value and day (D10). A key the site does not have adds nothing, and
-// nor does an event whose uuid the flag already counted, as when an SDK sends
-// a batch again.
-func countFlagCall(ctx context.Context, db *platform.Database, siteID string, event map[string]any, at int64) error {
+// flagCall is a `$feature_flag_called` event: one value of a flag of the site.
+type flagCall struct {
+	siteID, key, value string
+	uuid               *string
+	at                 int64
+}
+
+// parseFlagCall reads a `$feature_flag_called` event of a flag in flags, by
+// key. A value counts only when the flag can have it: true or false for a
+// flag without variants, else false or one of its variant keys. The SDKs send
+// true and false as JSON booleans; the strings "true" and "false" count the same.
+func parseFlagCall(flags map[string]flag, event map[string]any, at int64) (flagCall, bool) {
 	props, _ := event["properties"].(map[string]any)
 	key, _ := props["$feature_flag"].(string)
+	f, ok := flags[key]
+	if !ok {
+		return flagCall{}, false
+	}
 	var value string
 	switch response := props["$feature_flag_response"].(type) {
 	case bool:
 		value = strconv.FormatBool(response)
 	case string:
-		value = clip(response, flagMaxKey)
+		value = response
 	}
-	if key == "" || value == "" {
-		return nil
+	variants := f.rules.Variants
+	switch {
+	case value == "false":
+	case value == "true":
+		ok = len(variants) == 0
+	default:
+		ok = slices.ContainsFunc(variants, func(variant flagVariant) bool { return variant.Key == value })
 	}
-	tx, err := db.BeginImmediate(ctx)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if uuid := eventUUID(event); uuid != nil {
+	return flagCall{siteID: f.siteID, key: key, value: value, uuid: eventUUID(event), at: at}, ok
+}
+
+// recordFlagCalls adds the flag calls of one request to their flags' counters
+// in one transaction, each counted against the site's daily quota.
+func recordFlagCalls(ctx context.Context, db *platform.Database, site *intakeSite, calls []flagCall) ([]recorded, error) {
+	return recordTogether(ctx, db, site, calls, countFlagCall)
+}
+
+// countFlagCall adds a flag call to its flag's counter for its value and day
+// (D10). It adds nothing for an event whose uuid the flag already counted, as
+// when an SDK sends a batch again.
+func countFlagCall(ctx context.Context, tx *platform.Tx, call flagCall) (bool, error) {
+	if call.uuid != nil {
 		result, err := tx.ExecContext(ctx,
 			"INSERT INTO insight_flag_call_events (flag_id, uuid, day) "+
 				"SELECT id, $3, $4 FROM insight_flags WHERE site_id = $1 AND key = $2 ON CONFLICT (flag_id, uuid) DO NOTHING",
-			siteID, key, *uuid, day(at))
+			call.siteID, call.key, *call.uuid, day(call.at))
 		if err != nil {
-			return err
+			return false, err
 		}
 		if added, err := result.RowsAffected(); err != nil || added == 0 {
-			return err
+			return false, err
 		}
 	}
-	_, err = tx.ExecContext(ctx,
+	_, err := tx.ExecContext(ctx,
 		"INSERT INTO insight_flag_calls (flag_id, value, day, calls, last_at) "+
 			"SELECT id, $3, $4, 1, $5 FROM insight_flags WHERE site_id = $1 AND key = $2 "+
 			"ON CONFLICT (flag_id, value, day) DO UPDATE SET calls = insight_flag_calls.calls + 1, "+
 			"last_at = CASE WHEN excluded.last_at > insight_flag_calls.last_at THEN excluded.last_at ELSE insight_flag_calls.last_at END",
-		siteID, key, value, day(at), at)
-	if err != nil {
-		return err
-	}
-	return tx.Commit()
+		call.siteID, call.key, call.value, day(call.at), call.at)
+	return err == nil, err
 }
 
 // Local evaluation.

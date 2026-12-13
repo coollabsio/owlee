@@ -331,3 +331,81 @@ func TestAResentFeatureFlagCalledEventCountsOnce(t *testing.T) {
 		}
 	})
 }
+
+// flagCallSite is a site with the variant flag "checkout" and the boolean
+// flag "beta", a way to send `$feature_flag_called` events to it, and the
+// counts of a flag's values.
+type flagCallSite struct {
+	site  map[string]any
+	send  func(status int, agent string, events ...any)
+	calls func(key string) any
+}
+
+func newFlagCallSite(t *testing.T, env *apptest.Env, editor *apptest.Session) flagCallSite {
+	domain := unique("flagcheck") + ".test"
+	site := createSite(t, env, editor, domain)
+	base := "/api/sites/" + site["id"].(string) + "/flags"
+	expect(t, call(t, env, editor, "POST", base, checkoutFlag("checkout")), 201)
+	expect(t, call(t, env, editor, "POST", base, m{"key": "beta", "active": true, "conditions": []any{m{"rollout_percentage": 50}}}), 201)
+	return flagCallSite{
+		site: site,
+		send: func(status int, agent string, events ...any) {
+			t.Helper()
+			expect(t, call(t, env, nil, "POST", "/api/posthog/batch/", m{"api_key": site["public_id"], "batch": events},
+				"Origin", "https://"+domain, "User-Agent", agent), status)
+		},
+		calls: func(key string) any {
+			return row(t, expect(t, call(t, env, editor, "GET", base, nil), 200), "key", key)["calls"]
+		},
+	}
+}
+
+func flagCalled(key string, response any) m {
+	return m{"event": "$feature_flag_called", "properties": m{"$feature_flag": key, "$feature_flag_response": response}}
+}
+
+// A `$feature_flag_called` event counts only a value its flag can have:
+// true or false for a flag without variants, else false or a variant key.
+func TestFeatureFlagCalledEventsCountOnlyValuesOfTheFlag(t *testing.T) {
+	apptest.Each(t, func(t *testing.T, env *apptest.Env) {
+		editor := env.EditorSession(t)
+		flags := newFlagCallSite(t, env, &editor)
+		flags.send(200, browser, flagCalled("checkout", "test"), flagCalled("checkout", false), flagCalled("beta", true),
+			flagCalled("beta", false), flagCalled("checkout", "junk-0"), flagCalled("checkout", true), flagCalled("checkout", "true"),
+			flagCalled("beta", "test"), flagCalled("beta", "junk-1"), flagCalled("unknown", true), flagCalled("checkout", 1))
+		equal(t, flags.calls("checkout"), []any{m{"value": "false", "count": 1}, m{"value": "test", "count": 1}})
+		equal(t, flags.calls("beta"), []any{m{"value": "false", "count": 1}, m{"value": "true", "count": 1}})
+	})
+}
+
+func TestFeatureFlagCalledEventsOfABotAreNotCounted(t *testing.T) {
+	apptest.Each(t, func(t *testing.T, env *apptest.Env) {
+		editor := env.EditorSession(t)
+		flags := newFlagCallSite(t, env, &editor)
+		bot := "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)"
+		flags.send(200, bot, flagCalled("beta", true), flagCalled("beta", true))
+		equal(t, flags.calls("beta"), []any{})
+	})
+}
+
+func TestFeatureFlagCalledEventsUseTheDailyQuota(t *testing.T) {
+	apptest.Each(t, func(t *testing.T, env *apptest.Env) {
+		editor := env.EditorSession(t)
+		flags := newFlagCallSite(t, env, &editor)
+		expect(t, call(t, env, &editor, "PUT", "/api/sites/"+flags.site["id"].(string)+"/quota", m{"daily_quota": 2}), 200)
+		flags.send(200, browser, flagCalled("beta", true), flagCalled("beta", true), flagCalled("beta", true))
+		flags.send(429, browser, flagCalled("beta", true))
+		equal(t, flags.calls("beta"), []any{m{"value": "true", "count": 2}})
+	})
+}
+
+func TestFeatureFlagCalledEventsUseTheSiteBucket(t *testing.T) {
+	apptest.Each(t, func(t *testing.T, env *apptest.Env) {
+		env.App.Limits.AnalyticsSite = app.PerMinute(1, 2)
+		editor := env.EditorSession(t)
+		flags := newFlagCallSite(t, env, &editor)
+		flags.send(200, browser, flagCalled("beta", false), flagCalled("beta", false), flagCalled("beta", false))
+		flags.send(429, browser, flagCalled("beta", false))
+		equal(t, flags.calls("beta"), []any{m{"value": "false", "count": 2}})
+	})
+}

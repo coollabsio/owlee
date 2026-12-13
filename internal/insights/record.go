@@ -49,11 +49,11 @@ type recorded struct {
 // has its own transaction, as before batches were stored together.
 func recordAll(ctx context.Context, db *platform.Database, site *intakeSite, events []incoming) ([]recorded, error) {
 	if db.Backend() == platform.SQLite {
-		return recordTogether(ctx, db, site, events)
+		return recordTogether(ctx, db, site, events, insertEvent)
 	}
 	results := make([]recorded, len(events))
 	for index := range events {
-		one, err := recordTogether(ctx, db, site, events[index:index+1])
+		one, err := recordTogether(ctx, db, site, events[index:index+1], insertEvent)
 		if err != nil {
 			results[index].err = err
 			continue
@@ -63,7 +63,10 @@ func recordAll(ctx context.Context, db *platform.Database, site *intakeSite, eve
 	return results, nil
 }
 
-func recordTogether(ctx context.Context, db *platform.Database, site *intakeSite, events []incoming) ([]recorded, error) {
+// recordTogether writes the items with write in one transaction, each in its
+// own savepoint and counted against the site's daily quota.
+func recordTogether[T any](ctx context.Context, db *platform.Database, site *intakeSite, items []T,
+	write func(context.Context, *platform.Tx, T) (bool, error)) ([]recorded, error) {
 	tx, err := db.BeginImmediate(ctx)
 	if err != nil {
 		return nil, err
@@ -74,20 +77,20 @@ func recordTogether(ctx context.Context, db *platform.Database, site *intakeSite
 		return nil, err
 	}
 	daily := quota.Effective(global, site.dailyQuota)
-	if len(events) == 1 {
-		// One event needs no savepoint: a rollback undoes the same.
-		stored, err := recordWithinQuota(ctx, tx, site.id, daily, events[0])
+	if len(items) == 1 {
+		// One item needs no savepoint: a rollback undoes the same.
+		stored, err := recordWithinQuota(ctx, tx, site.id, daily, items[0], write)
 		if err != nil {
 			return []recorded{{err: err}}, tx.Rollback()
 		}
 		return []recorded{{stored: stored}}, tx.Commit()
 	}
-	results := make([]recorded, len(events))
-	for index, event := range events {
+	results := make([]recorded, len(items))
+	for index, item := range items {
 		if _, err := tx.ExecContext(ctx, "SAVEPOINT event"); err != nil {
 			return nil, err
 		}
-		stored, err := recordWithinQuota(ctx, tx, site.id, daily, event)
+		stored, err := recordWithinQuota(ctx, tx, site.id, daily, item, write)
 		if err != nil {
 			if _, undo := tx.ExecContext(ctx, "ROLLBACK TO SAVEPOINT event"); undo != nil {
 				return nil, err
@@ -101,12 +104,13 @@ func recordTogether(ctx context.Context, db *platform.Database, site *intakeSite
 	return results, tx.Commit()
 }
 
-// recordWithinQuota writes the event, then counts it against the quota, also
-// when its uuid is a repeat. Every event of the site writes the quota row, so
-// it is locked last and held for the shortest time. An event past the quota
+// recordWithinQuota writes the item, then counts it against the quota, also
+// when its uuid is a repeat. Every item of the site writes the quota row, so
+// it is locked last and held for the shortest time. An item past the quota
 // returns errQuotaUsedUp, and the caller's savepoint undoes its write.
-func recordWithinQuota(ctx context.Context, tx *platform.Tx, siteID string, daily int64, event incoming) (bool, error) {
-	stored, err := insertEvent(ctx, tx, event)
+func recordWithinQuota[T any](ctx context.Context, tx *platform.Tx, siteID string, daily int64, item T,
+	write func(context.Context, *platform.Tx, T) (bool, error)) (bool, error) {
+	stored, err := write(ctx, tx, item)
 	if err != nil {
 		return false, err
 	}

@@ -220,10 +220,16 @@ func (s *service) store(ctx context.Context, site *intakeSite, headers http.Head
 // transaction, and returns the error of each. An event that fails does not
 // stop the ones after it.
 func (s *service) storeEvents(ctx context.Context, site *intakeSite, events []incoming) []error {
-	intake := s.a.AnalyticsIntake
-	errs := make([]error, len(events))
 	results, err := recordAll(ctx, s.a.DB, site, events)
-	for index := range events {
+	return s.outcomes(site, len(events), results, err)
+}
+
+// outcomes counts what recordAll or recordFlagCalls did with each of count
+// items in the site's intake, and returns the error of each.
+func (s *service) outcomes(site *intakeSite, count int, results []recorded, err error) []error {
+	intake := s.a.AnalyticsIntake
+	errs := make([]error, count)
+	for index := range count {
 		switch {
 		case err != nil:
 			errs[index] = err
@@ -242,23 +248,30 @@ func (s *service) storeEvents(ctx context.Context, site *intakeSite, events []in
 	return errs
 }
 
+// keep takes a token of the site's bucket for one event that admit let in.
+// It is false for a bot's event, which is accepted and not stored, and with
+// an error when the bucket is empty.
+func (s *service) keep(site *intakeSite, headers http.Header) (bool, error) {
+	// After the origin and verification checks, so traffic from other web
+	// pages cannot use up the site's bucket. A script can still forge Origin.
+	if decision := s.a.Limits.AnalyticsSite.Check("analytics-site:" + site.id); !decision.Allowed {
+		s.a.AnalyticsIntake.Dropped(site.id, app.DropSourceRateLimit)
+		return false, app.Limited(decision.RetryAfterSecs)
+	}
+	ua := userAgentOf(headers)
+	return ua != "" && !isBot(ua), nil
+}
+
 // prepare builds the row of one event that admit let in, at the unix time at.
 // The visitor hash takes the month of the receive time, as older salts are
 // deleted. A bot's event is accepted and not stored: prepare returns nil.
 func (s *service) prepare(ctx context.Context, site *intakeSite, headers http.Header, client app.Client, payload eventPayload, sdk sdkPlatform, at int64) (*incoming, error) {
 	db := s.a.DB
 	siteID := site.id
-	intake := s.a.AnalyticsIntake
-	// After the origin and verification checks, so traffic from other web
-	// pages cannot use up the site's bucket. A script can still forge Origin.
-	if decision := s.a.Limits.AnalyticsSite.Check("analytics-site:" + siteID); !decision.Allowed {
-		intake.Dropped(siteID, app.DropSourceRateLimit)
-		return nil, app.Limited(decision.RetryAfterSecs)
+	if keep, err := s.keep(site, headers); !keep {
+		return nil, err
 	}
 	ua := userAgentOf(headers)
-	if ua == "" || isBot(ua) {
-		return nil, nil
-	}
 	performance := payload.kind == "performance"
 	event := incoming{siteID: &siteID, eventType: payload.kind}
 	if payload.url != nil {
