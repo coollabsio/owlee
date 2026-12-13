@@ -288,8 +288,8 @@ func (c *Client) Put(ctx context.Context, key string, body []byte) error {
 	return expectSuccess(response)
 }
 
-// Get is nil without an error when the object does not exist. An object
-// larger than maxBytes is an error.
+// Get is nil without an error when the object does not exist (404
+// NoSuchKey). An object larger than maxBytes is an error.
 func (c *Client) Get(ctx context.Context, key string, maxBytes int64) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, transferTimeout(maxBytes))
 	defer cancel()
@@ -298,10 +298,7 @@ func (c *Client) Get(ctx context.Context, key string, maxBytes int64) ([]byte, e
 		return nil, err
 	}
 	defer response.Body.Close()
-	if response.StatusCode == http.StatusNotFound {
-		return nil, nil
-	}
-	if err := expectSuccess(response); err != nil {
+	if missing, err := expectObject(response); missing || err != nil {
 		return nil, err
 	}
 	body, fits, err := readCapped(response, maxBytes)
@@ -314,7 +311,7 @@ func (c *Client) Get(ctx context.Context, key string, maxBytes int64) ([]byte, e
 	return body, nil
 }
 
-// Delete deletes the object. A missing object is not an error.
+// Delete deletes the object. A missing object (404 NoSuchKey) is not an error.
 func (c *Client) Delete(ctx context.Context, key string) error {
 	ctx, cancel := context.WithTimeout(ctx, quickRequestTimeout)
 	defer cancel()
@@ -323,10 +320,8 @@ func (c *Client) Delete(ctx context.Context, key string) error {
 		return err
 	}
 	defer response.Body.Close()
-	if response.StatusCode == http.StatusNotFound {
-		return nil
-	}
-	return expectSuccess(response)
+	_, err = expectObject(response)
+	return err
 }
 
 // List is up to 1000 objects whose key starts with prefix, in key order.
@@ -497,6 +492,17 @@ func expectSuccess(response *http.Response) error {
 	code, _ := xmlValue(text, "Code")
 	message, _ := xmlValue(text, "Message")
 	return &S3Error{kind: errStatus, status: response.StatusCode, code: code, detail: message}
+}
+
+// expectObject is missing true for a 404 NoSuchKey. Any other 404, such as
+// NoSuchBucket or a proxy's page, is an error: the object may still exist.
+func expectObject(response *http.Response) (missing bool, err error) {
+	err = expectSuccess(response)
+	var s3Error *S3Error
+	if errors.As(err, &s3Error) && s3Error.status == http.StatusNotFound && s3Error.code == "NoSuchKey" {
+		return true, nil
+	}
+	return false, err
 }
 
 // readCapped is the body, or fits false when it is longer than limit.

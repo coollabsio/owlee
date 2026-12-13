@@ -264,7 +264,7 @@ func (b Blob) referenced(ctx context.Context, db platform.Querier) (bool, error)
 }
 
 // Read gets an object that a row in `s3` points to. It is nil without an
-// error when the bucket or the object is gone.
+// error when no bucket is saved or the object is gone.
 func Read(ctx context.Context, a *app.App, blob Blob, maxBytes int64) ([]byte, error) {
 	client, err := stateOf(a).clientFor(ctx, a)
 	if err != nil {
@@ -332,6 +332,11 @@ func Tick(ctx context.Context, a *app.App, now int64) {
 			defer cancel()
 			deleted, err := Sweep(detached, a, now-sweepMinAgeMs)
 			switch {
+			case errors.Is(err, errMoverBusy):
+				// A pass runs. A later tick tries again.
+				s.lastSweepMs.Store(0)
+			case errors.Is(err, errLeaseLost):
+				slog.Warn("the S3 sweep stopped", "error", err)
 			case err != nil:
 				slog.Error("S3 sweep failed", "error", Summary(err))
 			case deleted > 0:
@@ -360,6 +365,7 @@ func StartPass(ctx context.Context, a *app.App) {
 
 // RunPass moves every blob to where the settings want it, and returns the
 // number of rows moved. The page shows the error until a later pass succeeds.
+// It moves nothing while a pass or a sweep runs on any server.
 func RunPass(ctx context.Context, a *app.App) (int64, error) {
 	s := stateOf(a)
 	settings, err := settingsOf(ctx, a)
@@ -374,33 +380,40 @@ func RunPass(ctx context.Context, a *app.App) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	if err := drainDeletions(ctx, a.DB, client); err != nil {
+	var moved int64
+	err = withLease(ctx, a.DB, func(ctx context.Context) error {
+		if err := drainDeletions(ctx, a.DB, client); err != nil {
+			return err
+		}
+		batch := func() (int64, error) { return outBatch(ctx, a.DB, client) }
+		if !settings.BlobsInS3 {
+			limits := limits{
+				segment:   int64(a.Config.Ingest.ReplayMaxBodyBytes),
+				sourcemap: int64(a.Config.Ingest.SourcemapMaxBundleBytes),
+			}
+			batch = func() (int64, error) { return inBatch(ctx, a.DB, client, limits) }
+		}
+		for {
+			n, err := batch()
+			moved += n
+			if err != nil || n == 0 {
+				return err
+			}
+		}
+	})
+	switch {
+	case errors.Is(err, errMoverBusy):
+		return 0, nil
+	case errors.Is(err, errLeaseLost):
+		slog.Warn("a pass of the S3 mover stopped", "error", err)
+		return moved, nil
+	case err != nil:
 		message := Summary(err)
 		s.setMoveError(&message)
-		return 0, err
+		return moved, err
 	}
-	batch := func() (int64, error) { return outBatch(ctx, a.DB, client) }
-	if !settings.BlobsInS3 {
-		limits := limits{
-			segment:   int64(a.Config.Ingest.ReplayMaxBodyBytes),
-			sourcemap: int64(a.Config.Ingest.SourcemapMaxBundleBytes),
-		}
-		batch = func() (int64, error) { return inBatch(ctx, a.DB, client, limits) }
-	}
-	var moved int64
-	for {
-		n, err := batch()
-		if err != nil {
-			message := Summary(err)
-			s.setMoveError(&message)
-			return moved, err
-		}
-		if n == 0 {
-			s.setMoveError(nil)
-			return moved, nil
-		}
-		moved += n
-	}
+	s.setMoveError(nil)
+	return moved, nil
 }
 
 type limits struct{ segment, sourcemap int64 }
@@ -438,8 +451,8 @@ func outBatch(ctx context.Context, db *platform.Database, client *Client) (int64
 			return handled, err
 		}
 		if marked == 0 {
-			// Deleted while it was being put.
-			if err := client.Delete(ctx, blob.Key()); err != nil {
+			// Deleted while it was being put, or moved by another pass.
+			if err := deleteUnreferenced(ctx, db, client, blob); err != nil {
 				return handled, err
 			}
 		}
@@ -562,8 +575,8 @@ func inBatch(ctx context.Context, db *platform.Database, client *Client, limits 
 
 // drainDeletions deletes the objects of the keys that the triggers queued
 // when rows in `s3` were deleted or replaced, unless a row still references
-// them. It runs in the mover pass, before the moves, so it never races the
-// mover's put of the same key.
+// them. It runs in the mover pass under the mover lease, so no other pass puts
+// the same key between its check and its delete.
 func drainDeletions(ctx context.Context, db *platform.Database, client *Client) error {
 	for {
 		rows, err := db.QueryContext(ctx, "SELECT object_key FROM blob_deletions LIMIT $1", int64(moveBatch))
@@ -673,7 +686,8 @@ func exec(ctx context.Context, db platform.Querier, query string, args ...any) (
 	return result.RowsAffected()
 }
 
-// Sweep deletes objects older than beforeMs that no row in `s3` needs, and returns how many.
+// Sweep deletes objects older than beforeMs that no row in `s3` needs, and
+// returns how many. It is errMoverBusy while a pass or a sweep runs on any server.
 func Sweep(ctx context.Context, a *app.App, beforeMs int64) (int64, error) {
 	settings, err := settingsOf(ctx, a)
 	if err != nil || settings.Bucket == nil {
@@ -684,37 +698,40 @@ func Sweep(ctx context.Context, a *app.App, beforeMs int64) (int64, error) {
 		return 0, err
 	}
 	var deleted int64
-	for _, prefix := range []string{"replays/", "sourcemaps/"} {
-		after := ""
-		for {
-			page, err := client.List(ctx, prefix, after)
-			if err != nil {
-				return deleted, err
-			}
-			for _, object := range page.Objects {
-				if object.LastModified.UnixMilli() >= beforeMs {
-					continue
-				}
-				blob, ok := ParseBlob(object.Key)
-				if !ok {
-					continue
-				}
-				referenced, err := blob.referenced(ctx, a.DB)
+	err = withLease(ctx, a.DB, func(ctx context.Context) error {
+		for _, prefix := range []string{"replays/", "sourcemaps/"} {
+			after := ""
+			for {
+				page, err := client.List(ctx, prefix, after)
 				if err != nil {
-					return deleted, err
+					return err
 				}
-				if !referenced {
-					if err := client.Delete(ctx, object.Key); err != nil {
-						return deleted, err
+				for _, object := range page.Objects {
+					if object.LastModified.UnixMilli() >= beforeMs {
+						continue
 					}
-					deleted++
+					blob, ok := ParseBlob(object.Key)
+					if !ok {
+						continue
+					}
+					referenced, err := blob.referenced(ctx, a.DB)
+					if err != nil {
+						return err
+					}
+					if !referenced {
+						if err := client.Delete(ctx, object.Key); err != nil {
+							return err
+						}
+						deleted++
+					}
 				}
+				if page.Next == "" {
+					break
+				}
+				after = page.Next
 			}
-			if page.Next == "" {
-				break
-			}
-			after = page.Next
 		}
-	}
-	return deleted, nil
+		return nil
+	})
+	return deleted, err
 }

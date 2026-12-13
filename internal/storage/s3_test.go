@@ -168,6 +168,12 @@ type fakeS3 struct {
 	objects  map[string][]byte
 	fail     bool
 	pageSize int
+	// Set, every request is a 404 with this body, as from a missing bucket or a proxy.
+	notFound string
+	// Set, each PUT calls it before it is stored, outside the lock.
+	beforePut func()
+	// Set, each DELETE calls it before the object is deleted, outside the lock.
+	beforeDelete func()
 }
 
 func startFake(t *testing.T) (Config, *fakeS3) {
@@ -199,8 +205,19 @@ func (f *fakeS3) keys() []string {
 
 func (f *fakeS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(r.Body)
+	if r.Method == http.MethodPut && f.beforePut != nil {
+		f.beforePut()
+	}
+	if r.Method == http.MethodDelete && f.beforeDelete != nil {
+		f.beforeDelete()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.notFound != "" {
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = io.WriteString(w, f.notFound)
+		return
+	}
 	refuse := func(status int, code string) {
 		w.WriteHeader(status)
 		fmt.Fprintf(w, "<Error><Code>%s</Code><Message>fake S3</Message></Error>", code)
