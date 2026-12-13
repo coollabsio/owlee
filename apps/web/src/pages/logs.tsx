@@ -99,13 +99,14 @@ function LogsView({
     if (tail.status !== "live") return;
     let busy = false;
     let cancelled = false;
-    const timer = setInterval(() => {
+    const poll = () => {
       if (Date.now() >= tail.until) {
         setTail({ status: "expired" });
         return;
       }
       if (busy || document.visibilityState !== "visible" || !tailCursor.current) return;
       busy = true;
+      let more = false;
       // The tail looks at the last hour up to now, whatever range the search shows.
       const now = Date.now();
       const params = new URLSearchParams({ q, from: String(now - 3_600_000), to: String(now + 60_000), after: tailCursor.current });
@@ -113,6 +114,7 @@ function LogsView({
         .then((page) => {
           if (cancelled) return;
           tailCursor.current = page.tailCursor;
+          more = page.more;
           if (page.items.length > 0) setTailRows((rows) => mergeNewer(page.items, rows));
           setTailError(null);
         })
@@ -121,8 +123,11 @@ function LogsView({
         })
         .finally(() => {
           busy = false;
+          // A burst left rows after this page: fetch them now, not on the next tick.
+          if (more && !cancelled) poll();
         });
-    }, TAIL_INTERVAL_MS);
+    };
+    const timer = setInterval(poll, TAIL_INTERVAL_MS);
     return () => {
       cancelled = true;
       clearInterval(timer);

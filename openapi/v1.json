@@ -2646,7 +2646,7 @@
           {
             "name": "after",
             "in": "query",
-            "description": "A `tailCursor`: only logs stored after it.",
+            "description": "A `tailCursor`: the first 200 logs stored after it. `more` says if there are more.",
             "schema": { "type": "string" }
           },
           {
@@ -5851,14 +5851,18 @@
       "LogPage": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["items", "nextCursor", "tailCursor"],
+        "required": ["items", "nextCursor", "tailCursor", "more"],
         "properties": {
           "items": { "type": "array", "items": { "$ref": "#/components/schemas/Log" } },
           "nextCursor": {
             "type": ["string", "null"],
             "description": "Pass as `cursor` for older logs. `null` on the last page."
           },
-          "tailCursor": { "type": "string", "description": "Pass as `after` for logs stored since this page." }
+          "tailCursor": { "type": "string", "description": "Pass as `after` for logs stored since this page." },
+          "more": {
+            "type": "boolean",
+            "description": "With `after`: more logs were stored after `tailCursor`, so ask again at once. Always `false` without `after`."
+          }
         }
       },
       "LogFacets": {

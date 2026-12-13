@@ -20,8 +20,11 @@ export type LogRow = {
 
 export type LogDetail = LogRow & { attributes: Record<string, unknown>; resource: Record<string, unknown> };
 
-/** Newest first. `tailCursor` is passed back as `?after=` to get rows newer than this page. */
-export type LogPage = { items: LogRow[]; nextCursor: string | null; tailCursor: string };
+/**
+ * Newest first. `tailCursor` is passed back as `?after=` to get rows newer than this page;
+ * `more` says a tail poll left rows after it.
+ */
+export type LogPage = { items: LogRow[]; nextCursor: string | null; tailCursor: string; more: boolean };
 
 export type LogFacets = {
   levels: { level: LogLevel; count: number }[];

@@ -1,10 +1,12 @@
 package telemetry
 
 import (
+	"cmp"
 	"database/sql"
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -179,6 +181,8 @@ type logPageView struct {
 	Items      []logView `json:"items"`
 	NextCursor *string   `json:"nextCursor"`
 	TailCursor string    `json:"tailCursor"`
+	// More says a tail poll left rows after TailCursor, so the client polls again at once.
+	More bool `json:"more"`
 }
 
 func searchLogs(a *app.App) app.Handler {
@@ -218,10 +222,13 @@ func searchLogs(a *app.App) app.Handler {
 			return nil
 		}
 		f := scope.filter()
+		order := "l.time_ms DESC, l.id DESC"
 		var limit int64
 		if after != nil {
+			// By id, the order rows were stored in, so the cursor never skips rows of a burst.
 			f.push("l.id > " + f.text(*after))
-			limit = logPage
+			order = "l.id ASC"
+			limit = logPage + 1
 		} else {
 			timeMs, id, ok, err := paging.IntAfter()
 			if err != nil {
@@ -235,7 +242,7 @@ func searchLogs(a *app.App) app.Handler {
 			limit = paging.Fetch()
 		}
 		rows, err := a.DB.QueryContext(r.Context(), "SELECT "+logColumns+" FROM logs l WHERE "+f.clause()+
-			" ORDER BY l.time_ms DESC, l.id DESC LIMIT "+strconv.FormatInt(limit, 10), f.binds...)
+			" ORDER BY "+order+" LIMIT "+strconv.FormatInt(limit, 10), f.binds...)
 		if err != nil {
 			return err
 		}
@@ -251,18 +258,32 @@ func searchLogs(a *app.App) app.Handler {
 		if err := rows.Err(); err != nil {
 			return err
 		}
+		if after != nil {
+			more := len(items) > logPage
+			if more {
+				items = items[:logPage]
+			}
+			tailCursor := startCursor
+			if len(items) > 0 {
+				tailCursor = items[len(items)-1].ID
+			}
+			slices.SortFunc(items, newestFirst)
+			app.WriteJSON(w, http.StatusOK, logPageView{Items: items, TailCursor: tailCursor, More: more})
+			return nil
+		}
 		tailCursor := startCursor
 		for _, item := range items {
 			tailCursor = max(tailCursor, item.ID)
-		}
-		if after != nil {
-			app.WriteJSON(w, http.StatusOK, logPageView{Items: items, TailCursor: tailCursor})
-			return nil
 		}
 		paged := app.Finish(paging, items, func(item logView) app.Cursor { return app.IntCursor(item.TimeMs, item.ID) })
 		app.WriteJSON(w, http.StatusOK, logPageView{Items: paged.Items, NextCursor: paged.NextCursor, TailCursor: tailCursor})
 		return nil
 	}
+}
+
+// newestFirst is the order of every log page.
+func newestFirst(a, b logView) int {
+	return cmp.Or(cmp.Compare(b.TimeMs, a.TimeMs), cmp.Compare(b.ID, a.ID))
 }
 
 type levelCount struct {

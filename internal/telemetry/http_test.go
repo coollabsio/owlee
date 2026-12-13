@@ -755,6 +755,42 @@ func TestLiveTailReturnsOnlyNewerRows(t *testing.T) {
 	})
 }
 
+func TestLiveTailCatchesUpOnABurst(t *testing.T) {
+	apptest.Each(t, func(t *testing.T, env *apptest.Env) {
+		h := newHarness(t, env)
+		src := h.source("api")
+		cursor := get(h.logs("").json(t), "tailCursor").(string)
+		time.Sleep(5 * time.Millisecond)
+		records := []record{}
+		for i := range 300 {
+			r := newRecord(9, fmt.Sprintf("burst %03d", i))
+			r.timeMs += int64(i)
+			records = append(records, r)
+		}
+		h.otlp("logs", src.token, protobufType, protobufLogs(t, "api", records...))
+
+		seen := []string{}
+		for polls := 0; ; polls++ {
+			if polls == 5 {
+				t.Fatalf("the tail did not catch up: %d rows seen", len(seen))
+			}
+			page := h.logs("after=" + cursor).json(t)
+			bodies := field(t, page, "items", "body")
+			// Newest first within a page, as the first page.
+			newestFirst := sorted(bodies)
+			slices.Reverse(newestFirst)
+			equal(t, bodies, newestFirst)
+			seen = append(seen, bodies...)
+			cursor = get(page, "tailCursor").(string)
+			if get(page, "more") != true {
+				break
+			}
+		}
+		equal(t, len(seen), 300)
+		equal(t, len(slices.Compact(sorted(seen))), 300)
+	})
+}
+
 func TestMetricsAreRejectedInPartialSuccess(t *testing.T) {
 	apptest.Each(t, func(t *testing.T, env *apptest.Env) {
 		h := newHarness(t, env)
