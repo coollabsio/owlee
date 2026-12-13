@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/coollabsio/owlee/internal/platform"
@@ -60,8 +61,20 @@ func TestRefusesAChangedChecksumAndANewerSchema(t *testing.T) {
 // database when OWLEE_TEST_POSTGRES_URL is set.
 func freshEngines(t *testing.T) map[string]*platform.Database {
 	t.Helper()
+	out := map[string]*platform.Database{}
+	for name, open := range freshOpeners(t) {
+		out[name] = open()
+	}
+	return out
+}
+
+// freshOpeners opens new connection pools on the databases of freshEngines,
+// as separate Owlee processes would.
+func freshOpeners(t *testing.T) map[string]func() *platform.Database {
+	t.Helper()
 	ctx := context.Background()
-	out := map[string]*platform.Database{"sqlite": openSQLite(t, filepath.Join(t.TempDir(), "t.sqlite"))}
+	path := filepath.Join(t.TempDir(), "t.sqlite")
+	out := map[string]func() *platform.Database{"sqlite": func() *platform.Database { return openSQLite(t, path) }}
 	postgresURL := os.Getenv("OWLEE_TEST_POSTGRES_URL")
 	if !strings.HasPrefix(postgresURL, "postgres") {
 		return out
@@ -74,21 +87,68 @@ func freshEngines(t *testing.T) map[string]*platform.Database {
 	if _, err := shared.ExecContext(ctx, "CREATE SCHEMA "+schema); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		shared.ExecContext(ctx, "DROP SCHEMA "+schema+" CASCADE")
+		shared.Close()
+	})
 	separator := "?"
 	if strings.Contains(postgresURL, "?") {
 		separator = "&"
 	}
-	database, err := platform.Connect(ctx, platform.PostgresConfig(postgresURL+separator+"search_path="+schema))
+	out["postgres"] = func() *platform.Database {
+		database, err := platform.Connect(ctx, platform.PostgresConfig(postgresURL+separator+"search_path="+schema))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { database.Close() })
+		return database
+	}
+	return out
+}
+
+// Parallel boots of a rolling deploy migrate the same empty database at once.
+// Each must succeed, and each migration must be applied once.
+func TestConcurrentRunsApplyEachMigrationOnce(t *testing.T) {
+	ctx := context.Background()
+	catalog, err := platform.LoadMigrations(migrations.Files)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		database.Close()
-		shared.ExecContext(ctx, "DROP SCHEMA "+schema+" CASCADE")
-		shared.Close()
-	})
-	out["postgres"] = database
-	return out
+	for name, open := range freshOpeners(t) {
+		t.Run(name, func(t *testing.T) {
+			const runners = 4
+			databases := make([]*platform.Database, runners)
+			for i := range databases {
+				databases[i] = open()
+			}
+			counts := make([]int, runners)
+			errs := make([]error, runners)
+			var wg sync.WaitGroup
+			for i, database := range databases {
+				wg.Go(func() {
+					counts[i], errs[i] = platform.NewMigrationRunner(platform.Version, catalog).Run(ctx, database)
+				})
+			}
+			wg.Wait()
+			total := 0
+			for i, err := range errs {
+				if err != nil {
+					t.Errorf("runner %d: %v", i, err)
+				}
+				total += counts[i]
+			}
+			if total != len(catalog) {
+				t.Errorf("the runners applied %d migrations, want %d", total, len(catalog))
+			}
+			var rows, versions int
+			if err := databases[0].QueryRowContext(ctx, "SELECT COUNT(*), COUNT(DISTINCT version) FROM schema_migrations").Scan(&rows, &versions); err != nil {
+				t.Fatal(err)
+			}
+			if rows != len(catalog) || versions != len(catalog) {
+				t.Errorf("schema_migrations holds %d rows of %d versions, want %d", rows, versions, len(catalog))
+			}
+		})
+	}
 }
 
 // The daily value tables of a database from before the visitors column hold

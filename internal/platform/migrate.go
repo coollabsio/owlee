@@ -93,23 +93,32 @@ func LoadMigrations(files fs.FS) ([]Migration, error) {
 	return migrations, nil
 }
 
+// migrationLock is the Postgres advisory lock key of the migration runner:
+// "owlee" in ASCII.
+const migrationLock = 0x6f776c6565
+
 // Run applies the pending migrations, each in its own transaction, and
 // returns how many it applied. It refuses a database that holds a version this
-// binary lacks or a checksum that differs from this binary's SQL.
+// binary lacks or a checksum that differs from this binary's SQL. Runners on
+// the same database, such as the boots of a rolling deploy, take turns: each
+// step holds the migration lock and skips a migration another runner applied.
 func (r *MigrationRunner) Run(ctx context.Context, database *Database) (int, error) {
 	for i := 1; i < len(r.migrations); i++ {
 		if r.migrations[i-1].Version == r.migrations[i].Version {
 			return 0, fmt.Errorf("migration version %d appears more than once", r.migrations[i].Version)
 		}
 	}
-	_, err := database.ExecContext(ctx,
-		"CREATE TABLE IF NOT EXISTS schema_migrations ("+
-			"version BIGINT PRIMARY KEY,"+
-			"name TEXT NOT NULL,"+
-			"checksum TEXT NOT NULL,"+
-			"applied_at BIGINT NOT NULL,"+
-			"app_version TEXT NOT NULL"+
-			")")
+	err := locked(ctx, database, func(tx *Tx) error {
+		_, err := tx.ExecContext(ctx,
+			"CREATE TABLE IF NOT EXISTS schema_migrations ("+
+				"version BIGINT PRIMARY KEY,"+
+				"name TEXT NOT NULL,"+
+				"checksum TEXT NOT NULL,"+
+				"applied_at BIGINT NOT NULL,"+
+				"app_version TEXT NOT NULL"+
+				")")
+		return err
+	})
 	if err != nil {
 		return 0, err
 	}
@@ -122,13 +131,47 @@ func (r *MigrationRunner) Run(ctx context.Context, database *Database) (int, err
 		if applied[migration.Version] {
 			continue
 		}
-		if err := r.apply(ctx, database, migration); err != nil {
+		ran := false
+		err := locked(ctx, database, func(tx *Tx) error {
+			var done bool
+			if err := tx.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE version = $1)", migration.Version).Scan(&done); err != nil {
+				return err
+			}
+			if done {
+				return nil
+			}
+			ran = true
+			return r.apply(ctx, tx, migration)
+		})
+		if err != nil {
 			return count, fmt.Errorf("migration %d (%s) failed: %w", migration.Version, migration.Name, err)
 		}
-		slog.Info("applied migration", "version", migration.Version, "name", migration.Name, "backend", database.Backend().String())
-		count++
+		if ran {
+			slog.Info("applied migration", "version", migration.Version, "name", migration.Name, "backend", database.Backend().String())
+			count++
+		}
 	}
 	return count, nil
+}
+
+// locked runs step in a transaction that holds the migration lock until it
+// ends: the write lock on SQLite, an advisory lock on Postgres. A transaction
+// lock ends with its connection, so a crashed runner cannot keep it.
+func locked(ctx context.Context, database *Database, step func(tx *Tx) error) error {
+	tx, err := database.BeginImmediate(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if database.Backend() == Postgres {
+		if _, err := tx.ExecContext(ctx, fmt.Sprintf("SELECT pg_advisory_xact_lock(%d)", migrationLock)); err != nil {
+			return err
+		}
+	}
+	if err := step(tx); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (r *MigrationRunner) applied(ctx context.Context, database *Database) (map[int64]bool, error) {
@@ -177,25 +220,17 @@ func (r *MigrationRunner) applied(ctx context.Context, database *Database) (map[
 	return applied, nil
 }
 
-func (r *MigrationRunner) apply(ctx context.Context, database *Database, migration Migration) error {
-	tx, err := database.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	for _, statement := range Statements(migration.SQL, database.Backend()) {
+func (r *MigrationRunner) apply(ctx context.Context, tx *Tx, migration Migration) error {
+	for _, statement := range Statements(migration.SQL, tx.Backend()) {
 		if _, err := tx.ExecContext(ctx, statement); err != nil {
 			return err
 		}
 	}
-	_, err = tx.ExecContext(ctx,
+	_, err := tx.ExecContext(ctx,
 		"INSERT INTO schema_migrations (version, name, checksum, applied_at, app_version) "+
 			"VALUES ($1, $2, $3, $4, $5)",
 		migration.Version, migration.Name, migration.Checksum(), Now().Millis(), r.appVersion)
-	if err != nil {
-		return err
-	}
-	return tx.Commit()
+	return err
 }
 
 // Statements splits a migration into the statements that backend runs.
