@@ -7,7 +7,12 @@ services:
     # Owlee waits up to 10 s for running requests after SIGTERM. The default
     # grace of 10 s could kill it before it closes the database.
     stop_grace_period: 30s
-    ports: ["8080:8080"]
+    # Loopback only: the proxy on the host reaches it, visitors do not. Docker
+    # can forward a published port from its bridge gateway (IPv6 clients,
+    # rootless Docker, Docker Desktop), which is a trusted proxy below, so on
+    # an open port a visitor could set X-Forwarded-For and skip the per-IP
+    # limits. A proxy in a container, such as Coolify's Traefik, needs no port.
+    ports: ["127.0.0.1:8080:8080"]
     environment:
       OWLEE_ENV: production
       OWLEE_BIND: 0.0.0.0
@@ -21,8 +26,8 @@ services:
       # Use 2 when Cloudflare sits in front of Traefik.
       OWLEE_PROXY_HOPS: ${OWLEE_PROXY_HOPS:-1}
       # X-Forwarded-For is read only from these peers. The default is loopback
-      # and private networks, where the Traefik container lives, so a client
-      # that reaches the published port directly cannot fake its address.
+      # and private networks, where the Traefik container lives. It also holds
+      # Docker's bridge gateway, which is why the port above is on loopback.
       # OWLEE_TRUSTED_PROXIES: 10.0.1.0/24
       # The URL people open, such as https://status.example.com. Sign-in accepts
       # changes only from this origin, the session cookie is Secure when it is

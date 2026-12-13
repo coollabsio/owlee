@@ -5,7 +5,7 @@
 ```bash
 docker build -t owlee:local .
 export OWLEE_APP_KEY="$(openssl rand -base64 32)"   # once; store it with your backups
-docker run -d --name owlee -p 8080:8080 -v owlee-data:/var/lib/owlee \
+docker run -d --name owlee -p 127.0.0.1:8080:8080 -v owlee-data:/var/lib/owlee \
   -e OWLEE_APP_KEY="$OWLEE_APP_KEY" \
   -e OWLEE_PUBLIC_ORIGIN=http://localhost:8080 owlee:local
 ```
@@ -17,7 +17,7 @@ The image runs in production mode, so it needs `OWLEE_APP_KEY` and `OWLEE_PUBLIC
 To run the published image, pin a version:
 
 ```bash
-docker run -d --name owlee --restart unless-stopped -p 8080:8080 -v owlee-data:/var/lib/owlee \
+docker run -d --name owlee --restart unless-stopped -p 127.0.0.1:8080:8080 -v owlee-data:/var/lib/owlee \
   -e OWLEE_APP_KEY="$OWLEE_APP_KEY" \
   -e OWLEE_PUBLIC_ORIGIN=https://status.example.com \
   -e OWLEE_PROXY_HOPS=1 \
@@ -62,7 +62,7 @@ Owlee serves plain HTTP. Put a proxy in front of it for TLS. The proxy must pass
 
 Owlee reads `X-Forwarded-For` only from a peer in `OWLEE_TRUSTED_PROXIES`. The default is loopback and private networks, which include Docker's networks. `OWLEE_PROXY_HOPS` is the number of proxies that add to the header, and Owlee takes the address that many entries from the right. With the default `0`, Owlee ignores the header and every visitor has the proxy's address. They then share one rate limit, analytics cannot tell them apart by address, and the server logs a warning. Set `OWLEE_PROXY_HOPS=1` for one proxy, and `2` when Cloudflare is also in front. `deploy/compose.yaml` sets `1`.
 
-Publish the port on loopback only, such as `-p 127.0.0.1:8080:8080`, so that visitors cannot skip the proxy. No route uses websockets or server-sent events, and the live tail of logs polls, so the proxy needs no streaming setup. Owlee answers `408` after 60 seconds. When `OWLEE_PUBLIC_ORIGIN` is https, Owlee sends `Strict-Transport-Security: max-age=31536000`, so the proxy does not need to set it.
+Publish the port on loopback only, such as `-p 127.0.0.1:8080:8080`, so that visitors cannot skip the proxy. Docker can forward a published port from its bridge gateway, for IPv6 clients, rootless Docker and Docker Desktop. That address is in a private network, so on a port open to the internet a visitor could set `X-Forwarded-For` to any address and get around the per-IP limits of sign-in and ingest. No route uses websockets or server-sent events, and the live tail of logs polls, so the proxy needs no streaming setup. Owlee answers `408` after 60 seconds. When `OWLEE_PUBLIC_ORIGIN` is https, Owlee sends `Strict-Transport-Security: max-age=31536000`, so the proxy does not need to set it.
 
 Caddy gets a certificate on its own:
 

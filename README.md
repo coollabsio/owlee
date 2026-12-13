@@ -37,7 +37,7 @@ This feature is not built yet. The idea for metrics, logs, and traces comes from
 
 ```bash
 export OWLEE_APP_KEY="$(openssl rand -base64 32)"   # once; store it with your backups
-docker run -d --name owlee --restart unless-stopped -p 8080:8080 -v owlee-data:/var/lib/owlee \
+docker run -d --name owlee --restart unless-stopped -p 127.0.0.1:8080:8080 -v owlee-data:/var/lib/owlee \
   -e OWLEE_APP_KEY="$OWLEE_APP_KEY" \
   -e OWLEE_PUBLIC_ORIGIN=https://status.example.com \
   -e OWLEE_PROXY_HOPS=1 \
