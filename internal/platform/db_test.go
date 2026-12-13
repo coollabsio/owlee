@@ -311,3 +311,34 @@ func TestOptimizeReachesOpenConnections(t *testing.T) {
 		conn.Close()
 	}
 }
+
+func TestSQLiteFilesAreReadableOnlyByTheOwner(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "data", "t.sqlite")
+	database := openSQLite(t, path)
+	if _, err := database.ExecContext(context.Background(), "CREATE TABLE t (x BIGINT)"); err != nil {
+		t.Fatal(err)
+	}
+	for file, want := range map[string]os.FileMode{
+		filepath.Dir(path): 0o700, path: 0o600, path + "-wal": 0o600, path + "-shm": 0o600,
+	} {
+		info, err := os.Stat(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := info.Mode().Perm(); got != want {
+			t.Errorf("%s has mode %o, want %o", filepath.Base(file), got, want)
+		}
+	}
+}
+
+func TestSQLiteTightensAnExistingFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "t.sqlite")
+	openSQLite(t, path).Close()
+	if err := os.Chmod(path, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	openSQLite(t, path)
+	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("got %v %v, want mode 600", info.Mode(), err)
+	}
+}

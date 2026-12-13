@@ -174,16 +174,23 @@ func backup(ctx context.Context, in invocation) error {
 	if info, err := os.Stat(source); err != nil || !info.Mode().IsRegular() {
 		return fmt.Errorf("no SQLite database at %s", source)
 	}
-	if _, err := os.Lstat(target); err == nil {
+	// VACUUM INTO fills an empty file and keeps its mode. The copy holds
+	// password hashes and sealed secrets, so only the owner may read it.
+	file, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if errors.Is(err, os.ErrExist) {
 		return fmt.Errorf("%s already exists; choose a new file", target)
 	}
-	database, err := platform.Connect(ctx, platform.DatabaseConfig{Path: source, MaxConnections: 1})
 	if err != nil {
 		return err
 	}
-	_, err = database.ExecContext(ctx, "VACUUM INTO $1", target)
-	database.Close()
+	file.Close()
+	database, err := platform.Connect(ctx, platform.DatabaseConfig{Path: source, MaxConnections: 1})
+	if err == nil {
+		_, err = database.ExecContext(ctx, "VACUUM INTO $1", target)
+		database.Close()
+	}
 	if err != nil {
+		os.Remove(target)
 		return err
 	}
 	info, err := os.Stat(target)

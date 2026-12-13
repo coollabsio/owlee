@@ -100,9 +100,12 @@ func Connect(ctx context.Context, config DatabaseConfig) (*Database, error) {
 		return open(ctx, pool, Postgres, config.MaxConnections, nil)
 	}
 	if parent := filepath.Dir(config.Path); parent != "." && parent != "" {
-		if err := os.MkdirAll(parent, 0o755); err != nil {
+		if err := os.MkdirAll(parent, 0o700); err != nil {
 			return nil, fmt.Errorf("failed to create the database directory: %w", err)
 		}
+	}
+	if err := ownerOnly(config.Path); err != nil {
+		return nil, err
 	}
 	statistics := new(atomic.Uint64)
 	pool := sql.OpenDB(sqliteConnector{path: config.Path, statistics: statistics})
@@ -121,6 +124,25 @@ func open(ctx context.Context, pool *sql.DB, backend Backend, maxConnections int
 		return nil, err
 	}
 	return &Database{pool: pool, backend: backend, writer: make(chan struct{}, 1), statistics: statistics}, nil
+}
+
+// ownerOnly makes the SQLite file readable by its owner only: it holds
+// password hashes and sealed secrets. SQLite gives the -wal and -shm files
+// the mode of the database file. A file of another user stays as it is, for
+// root running `owlee backup` on the file of the service user.
+func ownerOnly(path string) error {
+	file, err := os.OpenFile(path, os.O_RDONLY|os.O_CREATE, 0o600)
+	if err != nil {
+		return fmt.Errorf("failed to open the database file: %w", err)
+	}
+	info, err := file.Stat()
+	if err == nil && info.Mode().Perm()&0o077 != 0 {
+		if err = file.Chmod(info.Mode().Perm() & 0o700); errors.Is(err, os.ErrPermission) {
+			err = nil
+		}
+	}
+	file.Close()
+	return err
 }
 
 type sqliteConnector struct {

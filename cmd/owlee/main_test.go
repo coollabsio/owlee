@@ -1,6 +1,9 @@
 package main
 
 import (
+	"context"
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 
@@ -36,5 +39,26 @@ func TestParsesNestedSubcommandFlags(t *testing.T) {
 	if _, done := parseCLI([]string{"user", "create", "--email", "a", "--name", "--password-stdin"}); done == nil ||
 		done.text != "error: a value is required for '--name <NAME>' but none was supplied\n\nFor more information, try '--help'.\n" {
 		t.Fatalf("got %+v", done)
+	}
+}
+
+func TestBackupIsReadableOnlyByTheOwner(t *testing.T) {
+	t.Setenv("OWLEE_ENV", "development")
+	dir := t.TempDir()
+	source, target := filepath.Join(dir, "owlee.sqlite"), filepath.Join(dir, "backup.sqlite")
+	database, err := platform.Connect(context.Background(), platform.SQLiteConfig(source))
+	if err != nil {
+		t.Fatal(err)
+	}
+	database.Close()
+	in, done := parseCLI([]string{"backup", "--database", source, target})
+	if done != nil {
+		t.Fatal(done.text)
+	}
+	if err := backup(context.Background(), in); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(target); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("got %v %v, want mode 600", info.Mode(), err)
 	}
 }
