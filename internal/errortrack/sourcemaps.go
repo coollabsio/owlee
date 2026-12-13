@@ -702,6 +702,7 @@ func (h *handlers) deleteBundle(w http.ResponseWriter, r *http.Request) error {
 	}
 	sourcemaps(h.a).forget(found.ID, ids)
 	proguardMappings(h.a).forget(found.ID, ids)
+	app.AuditText(ctx, h.a.DB, member, "sourcemap_bundle.deleted", "sourcemap_bundle", bundleID, platform.Now())
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }

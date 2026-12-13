@@ -166,6 +166,7 @@ func (s *service) createSite(w http.ResponseWriter, r *http.Request) error {
 	if err := accounts.EnsureDomain(ctx, s.a.DB, member.WorkspaceID.String(), domain); err != nil {
 		return err
 	}
+	app.AuditText(ctx, s.a.DB, member, "site.created", "site", id, platform.Now())
 	site, err := s.fetchSite(ctx, member.WorkspaceID, id)
 	if err != nil {
 		return err
@@ -250,15 +251,16 @@ func (s *service) updateSite(w http.ResponseWriter, r *http.Request) error {
 	if err := accounts.EnsureDomain(ctx, s.a.DB, member.WorkspaceID.String(), domain); err != nil {
 		return err
 	}
+	app.AuditText(ctx, s.a.DB, member, "site.updated", "site", id, platform.Now())
 	return s.writeSite(w, r, member.WorkspaceID, id)
 }
 
 func (s *service) deleteSite(w http.ResponseWriter, r *http.Request) error {
-	return s.deleteOwned(w, r, requireSite, "DELETE FROM insight_sites WHERE id = $1")
+	return s.deleteOwned(w, r, requireSite, "DELETE FROM insight_sites WHERE id = $1", "site.deleted", "site")
 }
 
 // deleteOwned deletes the row of the path id after require finds it in the workspace.
-func (s *service) deleteOwned(w http.ResponseWriter, r *http.Request, require requireFunc, query string) error {
+func (s *service) deleteOwned(w http.ResponseWriter, r *http.Request, require requireFunc, query, action, resourceType string) error {
 	member, err := s.a.RequireMember(r)
 	if err != nil {
 		return err
@@ -275,6 +277,7 @@ func (s *service) deleteOwned(w http.ResponseWriter, r *http.Request, require re
 	if err := changedOne(result, err); err != nil {
 		return err
 	}
+	app.AuditText(ctx, s.a.DB, member, action, resourceType, id, platform.Now())
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }
@@ -303,6 +306,7 @@ func (s *service) resetSite(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 	}
+	app.AuditText(ctx, s.a.DB, member, "site.analytics_reset", "site", id, platform.Now())
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }
@@ -310,11 +314,11 @@ func (s *service) resetSite(w http.ResponseWriter, r *http.Request) error {
 func (s *service) updateSitePublic(w http.ResponseWriter, r *http.Request) error {
 	return s.updatePublic(w, r, requireSite,
 		"UPDATE insight_sites SET public_enabled = $1, public_slug = $2, public_threshold = $3, public_sections = $4 WHERE id = $5",
-		siteSections, s.writeSite)
+		siteSections, s.writeSite, "site.public_updated", "site")
 }
 
 func (s *service) updatePublic(w http.ResponseWriter, r *http.Request, require requireFunc, query string, allowed []string,
-	write func(http.ResponseWriter, *http.Request, platform.ID, string) error) error {
+	write func(http.ResponseWriter, *http.Request, platform.ID, string) error, action, resourceType string) error {
 	member, err := s.a.RequireMember(r)
 	if err != nil {
 		return err
@@ -351,6 +355,7 @@ func (s *service) updatePublic(w http.ResponseWriter, r *http.Request, require r
 	if err := changedOne(result, mapDB(err)); err != nil {
 		return err
 	}
+	app.AuditText(ctx, s.a.DB, member, action, resourceType, id, platform.Now())
 	return write(w, r, member.WorkspaceID, id)
 }
 
@@ -381,6 +386,7 @@ func (s *service) setSiteQuota(w http.ResponseWriter, r *http.Request) error {
 	if err := changedOne(result, err); err != nil {
 		return err
 	}
+	app.AuditText(ctx, s.a.DB, member, "site.quota_updated", "site", id, platform.Now())
 	return s.writeSite(w, r, member.WorkspaceID, id)
 }
 
@@ -412,6 +418,7 @@ func (s *service) setSiteOrigin(w http.ResponseWriter, r *http.Request) error {
 	if err := changedOne(result, err); err != nil {
 		return err
 	}
+	app.AuditText(ctx, s.a.DB, member, "site.origin_updated", "site", id, platform.Now())
 	return s.writeSite(w, r, member.WorkspaceID, id)
 }
 
@@ -450,6 +457,7 @@ func (s *service) setSitePosthogErrors(w http.ResponseWriter, r *http.Request) e
 	if err := changedOne(result, err); err != nil {
 		return err
 	}
+	app.AuditText(ctx, s.a.DB, member, "site.posthog_errors_updated", "site", id, platform.Now())
 	return s.writeSite(w, r, member.WorkspaceID, id)
 }
 
@@ -490,6 +498,7 @@ func (s *service) setSitePosthogLogs(w http.ResponseWriter, r *http.Request) err
 	if err := changedOne(result, err); err != nil {
 		return err
 	}
+	app.AuditText(ctx, s.a.DB, member, "site.posthog_logs_updated", "site", id, platform.Now())
 	return s.writeSite(w, r, member.WorkspaceID, id)
 }
 

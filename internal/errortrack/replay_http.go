@@ -5,6 +5,7 @@ import (
 	"strconv"
 
 	"github.com/coollabsio/owlee/internal/app"
+	"github.com/coollabsio/owlee/internal/platform"
 )
 
 // Replay routes. The list reads the workspace's visible apps. The other
@@ -49,6 +50,7 @@ func (h *handlers) setReplaySettings(w http.ResponseWriter, r *http.Request) err
 	if err := setReplaySettings(ctx, h.a.DB, found.ID, body.Enabled, body.DailyBytes, body.HourlyLimit); err != nil {
 		return err
 	}
+	app.AuditText(ctx, h.a.DB, member, "error_app.replay_settings_updated", "error_app", found.ID, platform.Now())
 	updated, err := getApp(ctx, h.a.DB, member.WorkspaceID, found.ID)
 	if err != nil {
 		return err
@@ -181,9 +183,11 @@ func (h *handlers) deleteReplay(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	if err := deleteReplay(ctx, h.a.DB, found.ID, r.PathValue("replay_id")); err != nil {
+	replayID := r.PathValue("replay_id")
+	if err := deleteReplay(ctx, h.a.DB, found.ID, replayID); err != nil {
 		return err
 	}
+	app.AuditText(ctx, h.a.DB, member, "replay.deleted", "replay", replayID, platform.Now())
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }

@@ -62,13 +62,17 @@ func TestTheAuditLogPagesNewestFirstForEditors(t *testing.T) {
 	token.Put("/api/workspace", map[string]any{"name": "Renamed"}).Expect(200)
 	token.Get("/api/workspace").Expect(200).Eq("name", "Renamed")
 
-	actions := []string{}
+	// The member's invitation.accepted row has the member as its actor.
+	ours := []string{}
 	uri := "/api/audit?limit=2"
 	for {
 		page := token.Get(uri).Expect(200)
 		for i := 0; i < page.Len("items"); i++ {
-			page.Eq("items."+itoa(i)+".actor.id", owner.UserID)
-			actions = append(actions, page.Str("items."+itoa(i)+".action"))
+			action := page.Str("items." + itoa(i) + ".action")
+			if strings.HasPrefix(action, "project.") || strings.HasPrefix(action, "workspace.") {
+				page.Eq("items."+itoa(i)+".actor.id", owner.UserID)
+				ours = append(ours, action)
+			}
 		}
 		cursor, ok := page.At("next_cursor").(string)
 		if !ok {
@@ -76,13 +80,7 @@ func TestTheAuditLogPagesNewestFirstForEditors(t *testing.T) {
 		}
 		uri = "/api/audit?limit=2&cursor=" + cursor
 	}
-	ours := []string{}
-	for _, action := range actions {
-		if strings.HasPrefix(action, "project.") || strings.HasPrefix(action, "workspace.") {
-			ours = append(ours, action)
-		}
-	}
-	eqStrings(t, "audit", ours, "workspace.renamed", "project.created", "project.created")
+	eqStrings(t, "audit", ours, "workspace.renamed", "project.created", "project.created", "workspace.created")
 
 	owner.Get("/api/audit").Expect(200)
 	member.Get("/api/audit").Expect(403)

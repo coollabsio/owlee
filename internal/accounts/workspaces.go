@@ -179,6 +179,8 @@ func createWorkspaceRoute(a *app.App) app.Handler {
 		if err := tx.Commit(); err != nil {
 			return err
 		}
+		app.Audit(r.Context(), a.DB, &app.Member{User: *user, WorkspaceID: created.WorkspaceID, Role: app.RoleOwner},
+			"workspace.created", "workspace", &created.WorkspaceID, now)
 		app.WriteJSON(w, http.StatusCreated, workspaceAccess{ID: created.WorkspaceID, Name: name, Role: app.RoleOwner, CreatedAt: now})
 		return nil
 	}

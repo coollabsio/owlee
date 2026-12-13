@@ -310,6 +310,7 @@ func acceptInvitation(a *app.App) app.Handler {
 		if err := tx.Commit(); err != nil {
 			return err
 		}
+		app.Audit(ctx, a.DB, &app.Member{User: *user, WorkspaceID: workspaceID, Role: parsed}, "invitation.accepted", "invitation", &id, now)
 		app.WriteJSON(w, http.StatusOK, struct {
 			WorkspaceID platform.ID `json:"workspace_id"`
 		}{workspaceID})
@@ -452,6 +453,7 @@ func registerInvited(a *app.App) app.Handler {
 			return err
 		}
 		auditUser(ctx, a, user.ID, "auth.register_invited", user.ID, now)
+		app.AuditText(ctx, a.DB, &app.Member{User: *user, WorkspaceID: workspace, Role: parsed}, "invitation.accepted", "invitation", id, now)
 		return writeUser(w, r, a, http.StatusCreated, user)
 	}
 }

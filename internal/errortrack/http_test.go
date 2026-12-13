@@ -761,8 +761,8 @@ func TestATokenRenamesAnAppAndRotatesItsDSNKey(t *testing.T) {
 		equal(t, storeStatus(t, env, shop.id, newKey), 200)
 
 		rows, err := env.App.DB.QueryContext(context.Background(),
-			"SELECT action, resource_id FROM audit_events WHERE workspace_id = $1 AND action LIKE 'error_app.%' ORDER BY id DESC",
-			session.WorkspaceID.String())
+			"SELECT action, resource_id FROM audit_events WHERE workspace_id = $1 AND action LIKE 'error_app.%' AND resource_id = $2 ORDER BY id DESC",
+			session.WorkspaceID.String(), shop.id)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -776,7 +776,7 @@ func TestATokenRenamesAnAppAndRotatesItsDSNKey(t *testing.T) {
 			equal(t, resource, shop.id)
 			actions = append(actions, action)
 		}
-		equal(t, strings.Join(actions, ","), "error_app.key_rotated,error_app.updated")
+		equal(t, strings.Join(actions, ","), "error_app.key_rotated,error_app.updated,error_app.created")
 	})
 }
 

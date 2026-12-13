@@ -61,7 +61,7 @@ func TestATokenRenamesAnAppAndRotatesItsDSNKey(t *testing.T) {
 			actions = append(actions, action)
 		}
 	}
-	eqStrings(t, actions, []string{"error_app.key_rotated", "error_app.updated"}, "audit actions")
+	eqStrings(t, actions, []string{"error_app.key_rotated", "error_app.updated", "error_app.created", "error_app.created"}, "audit actions")
 }
 
 // A session renames an app with only a name, which keeps its platform. Another

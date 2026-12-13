@@ -81,7 +81,7 @@ func TestAnotherWorkspaceCannotReadChangeOrLinkRecords(t *testing.T) {
 	eve.Get("/api/pages").Expect(200).Eq("", []any{})
 	eve.Get("/api/incidents").Expect(200).Eq("items", []any{})
 	overview := eve.Get("/api/overview").Expect(200).Eq("monitors", []any{})
-	eqStrings(t, "Eve's own audit trail", strs(t, overview, "activity", "action"), []string{"notification.created"})
+	eqStrings(t, "Eve's own audit trail", strs(t, overview, "activity", "action"), []string{"notification.created", "workspace.created"})
 
 	ada.Post("/api/monitors/"+monitorID+"/checks", nil).Expect(200).Eq("state", "down")
 	adaChannels := ada.Get("/api/notifications").Expect(200).Eq("0.id", adaChannel)

@@ -449,6 +449,7 @@ func revokeSession(a *app.App) app.Handler {
 		if err := revokeToken(r.Context(), a.DB, found.tokenHash, now); err != nil {
 			return err
 		}
+		auditUser(r.Context(), a, user.ID, "auth.session_revoked", user.ID, now)
 		if a.SessionTokenHash(r) == found.tokenHash {
 			a.ClearSessionCookie(w)
 		}
@@ -528,6 +529,7 @@ func setupCompleteRoute(a *app.App) app.Handler {
 		case err != nil:
 			return err
 		}
+		auditUser(ctx, a, user.ID, "auth.setup_completed", user.ID, now)
 		w.Header().Add("Set-Cookie", sessionCookie(a, sessionToken))
 		return writeUser(w, r, a, http.StatusCreated, user)
 	}

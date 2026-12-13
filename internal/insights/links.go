@@ -91,6 +91,7 @@ func (s *service) createDomain(w http.ResponseWriter, r *http.Request) error {
 		id, member.WorkspaceID.String(), domain, platform.GenerateToken(), nowSecs()); err != nil {
 		return mapDB(err)
 	}
+	app.AuditText(ctx, s.a.DB, member, "domain.created", "domain", id, platform.Now())
 	return s.writeDomain(w, r, http.StatusCreated, member.WorkspaceID, id)
 }
 
@@ -117,6 +118,7 @@ func (s *service) verifyDomain(w http.ResponseWriter, r *http.Request) error {
 	if !ok {
 		return app.BadRequest("The TXT record does not match this domain yet.")
 	}
+	app.AuditText(ctx, s.a.DB, member, "domain.verified", "domain", id, platform.Now())
 	return s.writeDomain(w, r, http.StatusOK, member.WorkspaceID, id)
 }
 
@@ -131,11 +133,13 @@ func (s *service) deleteDomain(w http.ResponseWriter, r *http.Request) error {
 	if err := member.RequireUnlimited(); err != nil {
 		return err
 	}
+	id := r.PathValue("id")
 	result, err := s.a.DB.ExecContext(r.Context(), "DELETE FROM domains WHERE id = $1 AND workspace_id = $2",
-		r.PathValue("id"), member.WorkspaceID.String())
+		id, member.WorkspaceID.String())
 	if err := changedOne(result, err); err != nil {
 		return err
 	}
+	app.AuditText(r.Context(), s.a.DB, member, "domain.deleted", "domain", id, platform.Now())
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }
@@ -339,6 +343,7 @@ func (s *service) createLinkHost(w http.ResponseWriter, r *http.Request) error {
 	if err := tx.Commit(); err != nil {
 		return err
 	}
+	app.AuditText(ctx, s.a.DB, member, "link_host.created", "link_host", id, platform.Now())
 	return s.writeLinkHost(w, r, http.StatusCreated, id)
 }
 
@@ -391,6 +396,7 @@ func (s *service) updateLinkHost(w http.ResponseWriter, r *http.Request) error {
 	if err := tx.Commit(); err != nil {
 		return err
 	}
+	app.AuditText(ctx, s.a.DB, member, "link_host.updated", "link_host", id, platform.Now())
 	return s.writeLinkHost(w, r, http.StatusOK, id)
 }
 
@@ -415,6 +421,7 @@ func (s *service) deleteLinkHost(w http.ResponseWriter, r *http.Request) error {
 	if err := changedOne(result, err); err != nil {
 		return err
 	}
+	app.AuditText(ctx, s.a.DB, member, "link_host.deleted", "link_host", id, platform.Now())
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }
@@ -611,6 +618,7 @@ func (s *service) createLink(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	app.AuditText(ctx, s.a.DB, member, "link.created", "link", id, platform.Now())
 	link, err := fetchLink(ctx, s.a.DB, member.WorkspaceID, id)
 	if err != nil {
 		return err
@@ -720,15 +728,16 @@ func (s *service) updateLink(w http.ResponseWriter, r *http.Request) error {
 	if err := changedOne(result, mapDB(err)); err != nil {
 		return err
 	}
+	app.AuditText(ctx, s.a.DB, member, "link.updated", "link", id, platform.Now())
 	return s.writeLink(w, r, member.WorkspaceID, id)
 }
 
 func (s *service) deleteLink(w http.ResponseWriter, r *http.Request) error {
-	return s.deleteOwned(w, r, requireLink, "DELETE FROM insight_links WHERE id = $1")
+	return s.deleteOwned(w, r, requireLink, "DELETE FROM insight_links WHERE id = $1", "link.deleted", "link")
 }
 
 func (s *service) updateLinkPublic(w http.ResponseWriter, r *http.Request) error {
 	return s.updatePublic(w, r, requireLink,
 		"UPDATE insight_links SET public_enabled = $1, public_slug = $2, public_threshold = $3, public_sections = $4 WHERE id = $5",
-		linkSections, s.writeLink)
+		linkSections, s.writeLink, "link.public_updated", "link")
 }

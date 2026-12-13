@@ -155,6 +155,7 @@ func (h *handlers) createApp(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	app.AuditText(ctx, h.a.DB, member, "error_app.created", "error_app", created.ID, platform.Now())
 	return h.writeApp(w, r, created)
 }
 
@@ -211,6 +212,7 @@ func (h *handlers) setAppQuota(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	app.AuditText(ctx, h.a.DB, member, "error_app.quota_updated", "error_app", updated.ID, platform.Now())
 	return h.writeApp(w, r, updated)
 }
 
@@ -256,6 +258,7 @@ func (h *handlers) setAppProtection(w http.ResponseWriter, r *http.Request) erro
 	if err != nil {
 		return err
 	}
+	app.AuditText(ctx, h.a.DB, member, "error_app.protection_updated", "error_app", updated.ID, platform.Now())
 	return h.writeApp(w, r, updated)
 }
 
@@ -361,6 +364,7 @@ func (h *handlers) deleteApp(w http.ResponseWriter, r *http.Request) error {
 	if err := deleteApp(ctx, h.a.DB, member.WorkspaceID, id); err != nil {
 		return err
 	}
+	app.AuditText(ctx, h.a.DB, member, "error_app.deleted", "error_app", id, platform.Now())
 	app.WriteJSON(w, http.StatusOK, map[string]any{"ok": true})
 	return nil
 }
@@ -705,6 +709,10 @@ func (h *handlers) bulkUpdate(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	// One row for the request, not one for each issue.
+	if updated > 0 {
+		app.Audit(ctx, h.a.DB, member, "error_issue.bulk_updated", "error_issue", nil, platform.Now())
+	}
 	app.WriteJSON(w, http.StatusOK, map[string]any{"updated": updated})
 	return nil
 }
@@ -736,6 +744,9 @@ func (h *handlers) bulkDelete(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	if deleted > 0 {
+		app.Audit(ctx, h.a.DB, member, "error_issue.bulk_deleted", "error_issue", nil, platform.Now())
+	}
 	app.WriteJSON(w, http.StatusOK, map[string]any{"deleted": deleted})
 	return nil
 }
@@ -753,13 +764,15 @@ func (h *handlers) deleteIssue(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	deleted, err := deleteIssues(ctx, h.a.DB, member.WorkspaceID, visible, []string{r.PathValue("id")})
+	id := r.PathValue("id")
+	deleted, err := deleteIssues(ctx, h.a.DB, member.WorkspaceID, visible, []string{id})
 	if err != nil {
 		return err
 	}
 	if deleted == 0 {
 		return app.NotFound()
 	}
+	app.AuditText(ctx, h.a.DB, member, "error_issue.deleted", "error_issue", id, platform.Now())
 	app.WriteJSON(w, http.StatusOK, map[string]any{"ok": true})
 	return nil
 }
@@ -788,6 +801,7 @@ func (h *handlers) updateIssue(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	app.AuditText(ctx, h.a.DB, member, "error_issue.updated", "error_issue", id, platform.Now())
 	app.WriteJSON(w, http.StatusOK, issue)
 	return nil
 }
@@ -906,6 +920,8 @@ func (h *handlers) deleteUserEvents(w http.ResponseWriter, r *http.Request) erro
 	if err := deleteReplaysForUser(ctx, h.a.DB, member.WorkspaceID, key); err != nil {
 		return err
 	}
+	// No resource id: the user's id, email or address is personal data.
+	app.Audit(ctx, h.a.DB, member, "privacy.error_user_deleted", "error_user", nil, platform.Now())
 	app.WriteJSON(w, http.StatusOK, map[string]any{"deleted": deleted})
 	return nil
 }

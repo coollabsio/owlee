@@ -255,6 +255,7 @@ func createSource(a *app.App) app.Handler {
 			s.id, s.projectID, s.name, platform.HashToken(token), s.tokenHint, s.createdAt); err != nil {
 			return err
 		}
+		app.AuditText(ctx, a.DB, member, "telemetry_source.created", "telemetry_source", s.id, platform.Now())
 		app.WriteJSON(w, http.StatusOK, sourceWithToken{sourceView: viewOf(a, s), Token: token})
 		return nil
 	}
@@ -302,6 +303,7 @@ func updateSource(a *app.App) app.Handler {
 			s.name, s.dailyQuota, s.id); err != nil {
 			return err
 		}
+		app.AuditText(ctx, a.DB, member, "telemetry_source.updated", "telemetry_source", s.id, platform.Now())
 		app.WriteJSON(w, http.StatusOK, viewOf(a, s))
 		return nil
 	}
@@ -331,6 +333,7 @@ func deleteSource(a *app.App) app.Handler {
 			s.id); err != nil {
 			return err
 		}
+		app.AuditText(ctx, a.DB, member, "telemetry_source.deleted", "telemetry_source", s.id, platform.Now())
 		w.WriteHeader(http.StatusNoContent)
 		return nil
 	}
@@ -355,6 +358,7 @@ func rotateToken(a *app.App) app.Handler {
 			platform.HashToken(token), hint, s.id); err != nil {
 			return err
 		}
+		app.AuditText(ctx, a.DB, member, "telemetry_source.token_rotated", "telemetry_source", s.id, platform.Now())
 		app.WriteJSON(w, http.StatusOK, struct {
 			Token string `json:"token"`
 		}{token})
