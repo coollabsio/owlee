@@ -445,6 +445,21 @@ func TestGoLinksAnswerOnlyOnTheServersOwnHost(t *testing.T) {
 	})
 }
 
+// A slug is stored in lowercase, so a link answers in any case.
+func TestShortLinksMatchTheSlugInAnyCase(t *testing.T) {
+	apptest.Each(t, func(t *testing.T, env *apptest.Env) {
+		editor := env.EditorSession(t)
+		hostname := unique("go") + ".test"
+		slug := unique("Mixed-Case")
+		createLink(t, env, &editor, hostname, slug)
+
+		for _, path := range []string{"/go/" + slug, "/go/" + strings.ToLower(slug), "/go/" + strings.ToUpper(slug)} {
+			expect(t, call(t, env, nil, "GET", path, nil), 307)
+		}
+		expect(t, call(t, env, nil, "GET", "/"+slug, nil, "Host", hostname), 307)
+	})
+}
+
 func traffic(t *testing.T, env *apptest.Env, session *apptest.Session, siteID string) [2]string {
 	t.Helper()
 	detail := expect(t, call(t, env, session, "GET", "/api/sites/"+siteID, nil), 200).object(t)
@@ -760,7 +775,7 @@ func TestOneVerifiedDomainCoversItsSitesAndLinkHosts(t *testing.T) {
 		expect(t, call(t, env, &editor, "POST", "/api/links", m{
 			"project_id": editor.ProjectID, "host_id": stranger["id"], "slug": unique("other"), "destination": "https://example.org/landing",
 		}), 422)
-		for _, reserved := range []string{"api", "login/now"} {
+		for _, reserved := range []string{"api", "login/now", "decide", "otlp/v1/logs"} {
 			got := expect(t, call(t, env, &editor, "POST", "/api/links", linkBody(reserved)), 422)
 			if !strings.Contains(got.body, `"fields":{"slug":"That slug is reserved."}`) {
 				t.Fatalf("%s", got.body)

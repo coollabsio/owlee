@@ -4,9 +4,15 @@ import (
 	"bufio"
 	"crypto/sha256"
 	"encoding/hex"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io/fs"
 	"net/http"
 	"os"
+	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -82,6 +88,94 @@ func TestLinkSlugsCannotStartWithAServerPath(t *testing.T) {
 			t.Fatalf("%s: %q %q", raw, value, message)
 		}
 	}
+}
+
+// A short link on a custom host is /{slug}, which the router answers first
+// when it matches a route registered with Routes.Root. Every such route's first
+// segment must be a slug no link can take.
+func TestLinkSlugsCannotShadowARootRoute(t *testing.T) {
+	paths := rootRoutePaths(t, "..")
+	if len(paths) == 0 {
+		t.Fatal("found no Root routes")
+	}
+	for _, path := range paths {
+		first, _, _ := strings.Cut(strings.TrimPrefix(path, "/"), "/")
+		if value, message := cleanLinkSlug(first); message == "" {
+			t.Errorf("a link can take the slug %q, which the Root route %q answers; add it to reservedSlugs", value, path)
+		}
+	}
+}
+
+// rootRoutePaths reads the path of every `.Root("METHOD /path", …)` call in
+// the Go files under dir. A path built as `"METHOD " + name` takes the string
+// literals of the `for _, name := range []string{…}` loop around it.
+func rootRoutePaths(t *testing.T, dir string) []string {
+	t.Helper()
+	var paths []string
+	err := filepath.WalkDir(dir, func(file string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() || !strings.HasSuffix(file, ".go") || strings.HasSuffix(file, "_test.go") {
+			return err
+		}
+		parsed, err := parser.ParseFile(token.NewFileSet(), file, nil, 0)
+		if err != nil {
+			return err
+		}
+		loops := map[string][]string{}
+		ast.Inspect(parsed, func(n ast.Node) bool {
+			if loop, ok := n.(*ast.RangeStmt); ok {
+				if name, ok := loop.Value.(*ast.Ident); ok {
+					if list, ok := loop.X.(*ast.CompositeLit); ok {
+						loops[name.Name] = stringLiterals(list.Elts)
+					}
+				}
+			}
+			call, ok := n.(*ast.CallExpr)
+			if !ok || len(call.Args) != 2 {
+				return true
+			}
+			if selector, ok := call.Fun.(*ast.SelectorExpr); !ok || selector.Sel.Name != "Root" {
+				return true
+			}
+			switch arg := call.Args[0].(type) {
+			case *ast.BasicLit:
+				paths = append(paths, routePath(stringLiterals([]ast.Expr{arg})))
+				return true
+			case *ast.BinaryExpr:
+				if name, ok := arg.Y.(*ast.Ident); ok && len(loops[name.Name]) > 0 {
+					paths = append(paths, loops[name.Name]...)
+					return true
+				}
+			}
+			t.Errorf("%s: cannot read the path of a Root route; teach this test its form", file)
+			return true
+		})
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return paths
+}
+
+func stringLiterals(list []ast.Expr) []string {
+	var out []string
+	for _, expr := range list {
+		if literal, ok := expr.(*ast.BasicLit); ok && literal.Kind == token.STRING {
+			if value, err := strconv.Unquote(literal.Value); err == nil {
+				out = append(out, value)
+			}
+		}
+	}
+	return out
+}
+
+// routePath drops the method of "METHOD /path".
+func routePath(pattern []string) string {
+	if len(pattern) != 1 {
+		return ""
+	}
+	_, path, _ := strings.Cut(pattern[0], " ")
+	return path
 }
 
 func TestHostsMatchSubdomains(t *testing.T) {

@@ -6,7 +6,10 @@ import (
 	"unicode/utf8"
 )
 
-var reservedSlugs = [...]string{"api", "assets", "go", "health", "images", "links", "login", "public"}
+// reservedSlugs holds the paths of the web app and the first segment of every
+// route registered with Routes.Root (decide, go, otlp; data.js is no slug),
+// which the router answers before a link on a custom host.
+var reservedSlugs = [...]string{"api", "assets", "decide", "go", "health", "images", "links", "login", "otlp", "public"}
 
 func reserved(slug string) bool {
 	for _, name := range reservedSlugs {

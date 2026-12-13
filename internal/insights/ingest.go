@@ -409,6 +409,12 @@ func hostHeader(r *http.Request) string {
 }
 
 func (s *service) resolveSlug(w http.ResponseWriter, r *http.Request, host *string, slug string) {
+	// A slug is stored as cleanSlug returns it, in lowercase.
+	slug, message := cleanSlug(slug)
+	if message != "" {
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
 	ctx := r.Context()
 	type target struct{ id, destination, kind string }
 	var targets []target
