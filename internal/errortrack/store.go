@@ -533,19 +533,23 @@ func ingestEvent(ctx context.Context, db *platform.Database, appKey platform.App
 	var issueID, title string
 	var storedShortID, culprit, windowStart sql.NullString
 	var storedCount int64
+	// Events arrive out of order, so the issue keeps its earliest and latest
+	// times and the fields of its latest event. The times are RFC 3339 UTC
+	// text of one width, so text order is time order.
 	if err := tx.QueryRowContext(ctx, statement(
 		`INSERT INTO issues (
             id, app_id, fingerprint, title, culprit, status, level, platform,
             environment, release, first_seen, last_seen, event_count, short_id, unhandled
          ) VALUES (?, ?, ?, ?, ?, 'unresolved', ?, ?, ?, ?, ?, ?, 1, ?, ?)
          ON CONFLICT (app_id, fingerprint) DO UPDATE SET
-            title = excluded.title,
-            culprit = excluded.culprit,
-            level = excluded.level,
-            platform = excluded.platform,
-            environment = excluded.environment,
-            release = excluded.release,
-            last_seen = excluded.last_seen,
+            title = CASE WHEN excluded.last_seen >= issues.last_seen THEN excluded.title ELSE issues.title END,
+            culprit = CASE WHEN excluded.last_seen >= issues.last_seen THEN excluded.culprit ELSE issues.culprit END,
+            level = CASE WHEN excluded.last_seen >= issues.last_seen THEN excluded.level ELSE issues.level END,
+            platform = CASE WHEN excluded.last_seen >= issues.last_seen THEN excluded.platform ELSE issues.platform END,
+            environment = CASE WHEN excluded.last_seen >= issues.last_seen THEN excluded.environment ELSE issues.environment END,
+            release = CASE WHEN excluded.last_seen >= issues.last_seen THEN excluded.release ELSE issues.release END,
+            first_seen = CASE WHEN excluded.first_seen < issues.first_seen THEN excluded.first_seen ELSE issues.first_seen END,
+            last_seen = CASE WHEN excluded.last_seen > issues.last_seen THEN excluded.last_seen ELSE issues.last_seen END,
             event_count = issues.event_count + 1,
             unhandled = CASE WHEN excluded.unhandled = 1 THEN 1 ELSE issues.unhandled END
          RETURNING id, short_id, title, culprit, stored_count, sample_window_start`),

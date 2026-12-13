@@ -852,3 +852,30 @@ func TestShortIdsOfSimilarSlugsStayApart(t *testing.T) {
 		}
 	})
 }
+
+// An event that arrives late with an older timestamp widens the issue's span
+// but does not move its last sighting back or replace the latest event's fields.
+func TestLateOldEventsKeepTheIssueSpan(t *testing.T) {
+	each(t, func(t *testing.T, env *apptest.Env) {
+		session := env.EditorSession(t)
+		newEvent := sample(map[string]any{"release": "php@2"})
+		oldEvent := sample(map[string]any{"timestamp": 1500000000, "release": "php@1", "level": "warning"})
+		for name, order := range map[string][]map[string]any{
+			"New first": {newEvent, oldEvent},
+			"Old first": {oldEvent, newEvent},
+		} {
+			target := createApp(t, env, &session, name)
+			for _, event := range order {
+				event["event_id"] = hexID()
+				store(t, env, target, event)
+			}
+			issue := firstIssue(t, env, &session, target.id)
+			equal(t, text(issue, "firstSeen"), "2017-07-14T02:40:00.000Z")
+			if lastSeen := text(issue, "lastSeen"); lastSeen < "2026" {
+				t.Fatalf("%s: lastSeen moved back to %s", name, lastSeen)
+			}
+			equal(t, text(issue, "release"), "php@2")
+			equal(t, text(issue, "level"), "error")
+		}
+	})
+}
