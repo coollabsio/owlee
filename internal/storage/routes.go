@@ -140,8 +140,7 @@ func saveBucket(a *app.App) app.Handler {
 			SecretAccessKey: secret,
 			PathStyle:       body.PathStyle,
 		}
-		if old := saved.Bucket; old != nil &&
-			(old.Endpoint != config.Endpoint || old.Bucket != config.Bucket || old.Prefix != config.Prefix) {
+		if old := saved.Bucket; old != nil && !sameObjects(*old, config) {
 			counts, err := CountBlobs(ctx, a.DB)
 			if err != nil {
 				return err

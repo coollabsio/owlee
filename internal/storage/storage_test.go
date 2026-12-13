@@ -64,6 +64,11 @@ func moverDBs(t *testing.T) map[string]*platform.Database {
 				"map_gz BYTEA NOT NULL, minified_gz BYTEA, location TEXT NOT NULL DEFAULT 'db', PRIMARY KEY (app_id, debug_id))",
 			"CREATE TABLE blob_deletions (object_key TEXT PRIMARY KEY)",
 			"CREATE TABLE mover_lock (id BIGINT PRIMARY KEY CHECK (id = 1), owner TEXT NOT NULL, expires_at BIGINT NOT NULL)",
+			"CREATE TABLE instance_settings (id BIGINT PRIMARY KEY CHECK (id = 1), s3_endpoint TEXT, s3_region TEXT, " +
+				"s3_bucket TEXT, s3_prefix TEXT, s3_access_key_id TEXT, s3_secret_access_key TEXT, " +
+				"s3_path_style BIGINT NOT NULL DEFAULT 0, blobs_in_s3 BIGINT NOT NULL DEFAULT 0, " +
+				"s3_env_endpoint TEXT, s3_env_bucket TEXT, s3_env_prefix TEXT, updated_at BIGINT)",
+			"INSERT INTO instance_settings (id) VALUES (1)",
 		} {
 			if _, err := db.ExecContext(ctx, statement); err != nil {
 				t.Fatal(err)
@@ -316,6 +321,62 @@ func TestMovingOutWhileAnotherServerMovesBackKeepsTheObject(t *testing.T) {
 			}
 			if location == "deleted" || (location == "s3" && object == nil) {
 				t.Fatalf("the segment is lost: row %s, object %q", location, object)
+			}
+		})
+	}
+}
+
+// OWLEE_S3_* names another bucket at the next start while rows are in `s3`.
+// Their objects are in the first bucket, so the server must not start.
+func TestBootRefusesAnotherEnvironmentBucketWhileBlobsAreInTheBucket(t *testing.T) {
+	for name, db := range moverDBs(t) {
+		t.Run(name, func(t *testing.T) {
+			config, _ := startFake(t)
+			ctx := context.Background()
+			if err := Boot(ctx, moverApp(db, config, true)); err != nil {
+				t.Fatal(err)
+			}
+			insertSegment(t, db, 1, "s3")
+			for _, change := range []func(*Config){
+				func(c *Config) { c.Bucket = "other" },
+				func(c *Config) { c.Prefix = "other" },
+				func(c *Config) { c.Endpoint = "http://127.0.0.1:1" },
+			} {
+				moved := config
+				change(&moved)
+				err := Boot(ctx, moverApp(db, moved, true))
+				if err == nil || !strings.Contains(err.Error(), "OWLEE_S3_BUCKET") {
+					t.Fatalf("%+v: %v", moved, err)
+				}
+			}
+			if err := Boot(ctx, moverApp(db, config, true)); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+// Without rows in `s3` another bucket is fine, and it is the one the next start compares with.
+func TestBootRecordsAnotherEnvironmentBucketWhenNoBlobsAreInTheBucket(t *testing.T) {
+	for name, db := range moverDBs(t) {
+		t.Run(name, func(t *testing.T) {
+			config, _ := startFake(t)
+			ctx := context.Background()
+			if err := Boot(ctx, moverApp(db, config, true)); err != nil {
+				t.Fatal(err)
+			}
+			insertSegment(t, db, 1, "db")
+			moved := config
+			moved.Bucket = "other"
+			if err := Boot(ctx, moverApp(db, moved, true)); err != nil {
+				t.Fatal(err)
+			}
+			insertSegment(t, db, 2, "s3")
+			if err := Boot(ctx, moverApp(db, config, true)); err == nil {
+				t.Fatal("the first bucket was accepted while blobs are in the other one")
+			}
+			if err := Boot(ctx, moverApp(db, moved, true)); err != nil {
+				t.Fatal(err)
 			}
 		})
 	}

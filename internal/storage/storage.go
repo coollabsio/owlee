@@ -94,8 +94,10 @@ func settingsOf(ctx context.Context, a *app.App) (Settings, error) {
 	return LoadSettings(ctx, a.DB, a.Config.AppKey)
 }
 
-// Boot checks OWLEE_S3_*. A bucket saved in Admin > Storage that holds blobs
-// must be the same bucket, else the blobs in it could not be read.
+// Boot checks OWLEE_S3_*. While rows are in `s3`, it must name the bucket
+// that holds their objects: the one saved in Admin > Storage, and the one of
+// OWLEE_S3_* at the last start, which Boot records. Else the blobs could not be
+// read, and the sweep could delete objects of another install in the new bucket.
 func Boot(ctx context.Context, a *app.App) error {
 	env, err := settingsOf(ctx, a)
 	if err != nil || a.Config.S3 == nil {
@@ -108,17 +110,45 @@ func Boot(ctx context.Context, a *app.App) error {
 	if err != nil {
 		return err
 	}
-	if old := saved.Bucket; old != nil && (old.Endpoint != env.Bucket.Endpoint || old.Bucket != env.Bucket.Bucket || old.Prefix != env.Bucket.Prefix) {
+	var endpoint, bucket, prefix sql.NullString
+	if err := a.DB.QueryRowContext(ctx,
+		"SELECT s3_env_endpoint, s3_env_bucket, s3_env_prefix FROM instance_settings WHERE id = 1").
+		Scan(&endpoint, &bucket, &prefix); err != nil {
+		return err
+	}
+	var last *Config
+	if bucket.Valid {
+		last = &Config{Endpoint: endpoint.String, Bucket: bucket.String, Prefix: prefix.String}
+	}
+	for _, old := range []*Config{saved.Bucket, last} {
+		if old == nil || sameObjects(*old, *env.Bucket) {
+			continue
+		}
 		counts, err := CountBlobs(ctx, a.DB)
 		if err != nil {
 			return err
 		}
-		if counts.InBucket > 0 {
+		if counts.InBucket == 0 {
+			continue
+		}
+		if old == saved.Bucket {
 			return errors.New("OWLEE_S3_* names another bucket than the one saved in Admin > Storage, which holds blobs. " +
 				"Use the saved endpoint, bucket and prefix, or unset OWLEE_S3_BUCKET and turn off Store in the bucket until the blobs are back in the database")
 		}
+		return fmt.Errorf("OWLEE_S3_ENDPOINT, OWLEE_S3_BUCKET and OWLEE_S3_PREFIX name another bucket than at the last start "+
+			"(endpoint %q, bucket %q, prefix %q), which holds the blobs of %d rows. Set them back to these values. To change the bucket, "+
+			"start with these values and OWLEE_S3_BLOBS=false, wait until Admin > Storage shows no blobs in the bucket, then change them",
+			old.Endpoint, old.Bucket, old.Prefix, counts.InBucket)
 	}
-	return nil
+	_, err = a.DB.ExecContext(ctx,
+		"UPDATE instance_settings SET s3_env_endpoint = $1, s3_env_bucket = $2, s3_env_prefix = $3 WHERE id = 1",
+		env.Bucket.Endpoint, env.Bucket.Bucket, env.Bucket.Prefix)
+	return err
+}
+
+// sameObjects is whether two configs reach the same objects: the same endpoint, bucket and prefix.
+func sameObjects(a, b Config) bool {
+	return a.Endpoint == b.Endpoint && a.Bucket == b.Bucket && a.Prefix == b.Prefix
 }
 
 // SaveSettings writes the bucket and the switch. The secret is sealed with `OWLEE_APP_KEY`.
