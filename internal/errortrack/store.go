@@ -516,16 +516,6 @@ func ingestEvent(ctx context.Context, db *platform.Database, appKey platform.App
 		return &ingested{refused: app.DropSpikeProtection, retryAfterSec: quota.SecsUntilNextHour()}, nil
 	}
 	newIssueID := uuid.New().String()
-	var nextIssue int64
-	var slug string
-	if err := tx.QueryRowContext(ctx, statement(
-		"UPDATE error_apps SET next_issue = next_issue + 1 WHERE id = ? RETURNING next_issue, slug"),
-		target.ID).Scan(&nextIssue, &slug); err != nil {
-		return nil, err
-	}
-	// Slugs are lower case and unique on the instance, and the number has no dash,
-	// so no two apps share a short id.
-	shortID := strings.ToUpper(slug) + "-" + strconv.FormatInt(nextIssue-1, 10)
 	platformName := target.Platform
 	if event.Platform != nil {
 		platformName = *event.Platform
@@ -554,10 +544,28 @@ func ingestEvent(ctx context.Context, db *platform.Database, appKey platform.App
             unhandled = CASE WHEN excluded.unhandled = 1 THEN 1 ELSE issues.unhandled END
          RETURNING id, short_id, title, culprit, stored_count, sample_window_start`),
 		newIssueID, target.ID, event.Fingerprint, event.Title, event.Culprit, event.Level, platformName,
-		event.Environment, event.Release, event.Timestamp, event.Timestamp, shortID,
+		event.Environment, event.Release, event.Timestamp, event.Timestamp, newIssueID,
 		platform.Bit(eventUnhandled(event)),
 	).Scan(&issueID, &storedShortID, &title, &culprit, &storedCount, &windowStart); err != nil {
 		return nil, err
+	}
+	// A new issue holds its id as a short id until here, so only a new issue
+	// takes a number and short ids have no gaps.
+	if issueID == newIssueID {
+		var nextIssue int64
+		var slug string
+		if err := tx.QueryRowContext(ctx, statement(
+			"UPDATE error_apps SET next_issue = next_issue + 1 WHERE id = ? RETURNING next_issue, slug"),
+			target.ID).Scan(&nextIssue, &slug); err != nil {
+			return nil, err
+		}
+		// Slugs are lower case and unique on the instance, and the number has no dash,
+		// so no two apps share a short id.
+		storedShortID = sql.NullString{String: strings.ToUpper(slug) + "-" + strconv.FormatInt(nextIssue-1, 10), Valid: true}
+		if _, err := tx.ExecContext(ctx, statement("UPDATE issues SET short_id = ? WHERE id = ?"),
+			storedShortID.String, issueID); err != nil {
+			return nil, err
+		}
 	}
 	result := &ingested{id: eventID}
 	alert := issueAlert{issueID: issueID, shortID: storedShortID.String, title: title, culprit: nullable(culprit)}

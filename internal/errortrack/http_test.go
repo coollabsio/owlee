@@ -576,11 +576,11 @@ func TestIssueStatusAndRegression(t *testing.T) {
 		store(t, env, target, sample(map[string]any{"event_id": hexID()}))
 		equal(t, text(firstIssue(t, env, &session, target.id), "status"), "ignored")
 
-		// The counter moved on each of the three events, so short ids have gaps.
+		// Only a new issue takes a number, so short ids have no gaps.
 		store(t, env, target, sample(map[string]any{"event_id": hexID(), "fingerprint": []any{"another"}}))
 		feed := get(t, env, &session, "/api/error-issues?app_id="+target.id+"&sort=age").json(t)
 		equal(t, text(feed, "issues", 0, "shortId"), shortPrefix(target)+"-1")
-		equal(t, text(feed, "issues", 1, "shortId"), shortPrefix(target)+"-4")
+		equal(t, text(feed, "issues", 1, "shortId"), shortPrefix(target)+"-2")
 	})
 }
 
