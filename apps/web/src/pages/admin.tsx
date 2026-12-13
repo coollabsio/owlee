@@ -27,7 +27,7 @@ export function AdminGeneralPage() {
   const settings = useInstanceSettings(root);
   return (
     <SettingsView title="General" requires="admin">
-      <LayerCard title="Registration" description="Who can create an account on this Owlee.">
+      <LayerCard title="Registration" info="Who can create an account on this Owlee.">
         <RegistrationRow root={root} signupOpen={meta.data?.signup_open} settings={settings.data} error={settings.error} />
       </LayerCard>
     </SettingsView>
@@ -104,7 +104,7 @@ function SummaryCards({ users }: { users?: AdminUser[] }) {
       </LayerCard>
       <LayerCard
         title="Active users"
-        description="Accounts that used Owlee while signed in during the last 24 hours, 7 days and 30 days. API tokens do not count."
+        info="Accounts that used Owlee while signed in during the last 24 hours, 7 days and 30 days. API tokens do not count."
         flush
       >
         <StatGrid
@@ -149,7 +149,7 @@ function QuotaForm({ settings }: { settings?: InstanceSettings }) {
   return (
     <LayerCard
       title="Default caps"
-      description="A safety valve so a runaway client cannot fill the disk. Each error app and site uses this number unless that app or site sets its own cap. Normal traffic should not reach it."
+      info="A safety valve so a runaway client cannot fill the disk. Each error app and site uses this number unless that app or site sets its own cap. Normal traffic should not reach it."
     >
       <form
         className="grid gap-3 sm:grid-cols-2"
@@ -282,7 +282,7 @@ function EmailForm({ settings }: { settings?: InstanceSettings }) {
   return (
     <LayerCard
       title="Mail server"
-      description="Registration can open only after a mail server is available."
+      info="Registration can open only after a mail server is available."
     >
       <form className="space-y-3" onSubmit={submit}>
         {source === "environment" ? (
@@ -396,7 +396,7 @@ function UsersCard({
   return (
     <LayerCard
       title="Accounts"
-      description="The root user is created at setup and cannot be changed. Admins manage members. Only the root user can make, remove, or change an installation admin."
+      info="The root user is created at setup and cannot be changed. Admins manage members. Only the root user can make, remove, or change an installation admin."
       actions={
         <span className="flex items-center gap-2">
           <Input

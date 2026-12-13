@@ -61,7 +61,7 @@ export function ApiTokensPage() {
   const [issued, setIssued] = useState<Issued | null>(null);
   return (
     <SettingsView title="API & MCP">
-      <LayerCard title="MCP endpoint" description="Add this URL to your AI tool as a remote MCP server, with a token in the Authorization header.">
+      <LayerCard title="MCP endpoint" info="Add this URL to your AI tool as a remote MCP server, with a token in the Authorization header.">
         <div className="flex flex-col gap-3">
           <CopyInput value={`${origin}/api/mcp`} label="Copy MCP endpoint" />
           <div className="flex flex-col gap-1">
@@ -279,7 +279,7 @@ function TokenList({ onCreate, onIssued }: { onCreate: () => void; onIssued: (is
   return (
     <LayerCard
       title="Active API tokens"
-      description="Tokens you created in this workspace."
+      info="Tokens you created in this workspace."
       actions={<Button type="button" variant="highlighted" onClick={onCreate}>Create token</Button>}
       flush
     >

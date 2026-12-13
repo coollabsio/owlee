@@ -83,7 +83,7 @@ function SiteList() {
     <div className="flex flex-col gap-6">
       <PageHeader
         title="Sites"
-        description="Cookieless page views. Visitors are a daily hash of address and browser, and the address is not stored."
+        info="Cookieless page views. Visitors are a daily hash of address and browser, and the address is not stored."
       />
       <ErrorText error={query.error} />
       {sites.length === 0 && !query.isLoading ? (
@@ -91,7 +91,7 @@ function SiteList() {
       ) : (
         <LayerCard
           title="Sites"
-          description="Open a site to see its traffic."
+          info="Open a site to see its traffic."
           actions={canEdit ? <Button variant="primary" onClick={() => setOpen(true)}>New site</Button> : null}
           flush
         >
@@ -215,7 +215,8 @@ function SiteDetail({ siteId }: { siteId: string }) {
       <PageHeader
         title={site.name}
         keepTitle
-        description={`${site.domain} · no cookies, no stored IP addresses`}
+        description={site.domain}
+        info="No cookies, no stored IP addresses"
         actions={
           tabs.find((item) => item.id === tab)!.ranged ? (
             <Select
@@ -292,7 +293,7 @@ function OverviewPanel({ siteId, query }: { siteId: string; query: string }) {
   return (
     <div className="flex flex-col gap-6">
       <ErrorText error={overview.error} />
-      <LayerCard title="Summary" description="Totals for the selected range.">
+      <LayerCard title="Summary" info="Totals for the selected range.">
         <StatGrid className="xl:grid-cols-4">
           <Stat label="Pageviews" value={data?.pageviews} />
           <Stat label="Visitors" value={data?.visitors} />
@@ -300,7 +301,7 @@ function OverviewPanel({ siteId, query }: { siteId: string; query: string }) {
           <Stat label="Bounce rate" value={data && data.visits ? `${Math.round((data.bounces / data.visits) * 100)}%` : "-"} />
         </StatGrid>
       </LayerCard>
-      <LayerCard title="Pageviews" description="Views per day.">
+      <LayerCard title="Pageviews" info="Views per day.">
         <DailyBars series={data?.series ?? []} field="views" />
       </LayerCard>
       <div className="grid items-start gap-6 lg:grid-cols-2 xl:grid-cols-3">
@@ -362,7 +363,7 @@ function VitalsCard({ siteId, query }: { siteId: string; query: string }) {
   const rows = vitals.data?.rows ?? [];
   const metrics = ["lcp", "inp", "cls", "fcp", "ttfb"];
   return (
-    <LayerCard title="Web vitals" description="p75 from real visits, in ms (CLS has no unit)." flush>
+    <LayerCard title="Web vitals" info="p75 from real visits, in ms (CLS has no unit)." flush>
       {vitals.error ? <div className="px-4 pt-3"><ErrorText error={vitals.error} /></div> : null}
       <ul className="flex flex-col gap-0.5 p-2">
         {metrics.map((metric) => {
@@ -479,7 +480,7 @@ function VisitorsPanel({ siteId, query }: { siteId: string; query: string }) {
     { key: "events", header: "Events", className: "text-right!", cellClassName: "font-mono text-[0.75rem]", sort: (row) => row.events, cell: (row) => row.events },
   ];
   return (
-    <LayerCard title="Visitors" description="Identity resets each month. The list shows the hash, not an address." flush>
+    <LayerCard title="Visitors" info="Identity resets each month. The list shows the hash, not an address." flush>
       {visitors.error ? <div className="px-4 pt-3"><ErrorText error={visitors.error} /></div> : null}
       {rows.length === 0 ? <CardEmpty title="No visitors" body="Visitors in this range show up here." /> : (
         <DataTable columns={columns} rows={rows} rowKey={(row) => row.id} rowLink={(row) => `/analytics/${siteId}/visitors/${row.id}`} />
@@ -575,7 +576,7 @@ function SetupPanel({ site, sawWaiting, overviewLink }: { site: InsightSite; saw
   const tag = `<script defer src="${site.tracker_url}" data-site="${site.public_id}"></script>`;
   const last = site.last_event_at;
   return (
-    <LayerCard title="Set up the tracker" description="Three steps. The tracker sets no cookies.">
+    <LayerCard title="Set up the tracker" info="Three steps. The tracker sets no cookies.">
       <ol className="flex flex-col gap-6">
         <GuideStep number={1} title="Verify the domain">
           {site.verified ? (
@@ -637,7 +638,7 @@ function SettingsPanel({ site }: { site: InsightSite }) {
       <NameCard key={site.name} site={site} />
       <LayerCard
         title="Domain verification"
-        description="Owlee re-checks verified domains about once an hour."
+        info="Owlee re-checks verified domains about once an hour."
         actions={<StatusBadge tone={site.verified ? "success" : "warning"}>{site.verified ? "Verified" : "Unverified"}</StatusBadge>}
       >
         <div className="flex flex-col gap-3">
@@ -705,7 +706,7 @@ function DangerCard({ site }: { site: InsightSite }) {
   });
   if (!canEdit) return null;
   return (
-    <LayerCard title="Danger zone" description="Neither can be undone.">
+    <LayerCard title="Danger zone" info="Neither can be undone.">
       <div className="flex flex-wrap gap-3">
         <Button variant="danger" onClick={() => setConfirming("reset")}>Reset data</Button>
         <Button variant="danger" onClick={() => setConfirming("delete")}>Delete site</Button>
@@ -758,7 +759,7 @@ function SiteQuota({ site }: { site: InsightSite }) {
     },
   });
   return (
-    <LayerCard title="Daily cap" description="A safety valve against floods, not a bill.">
+    <LayerCard title="Daily cap" info="A safety valve against floods, not a bill.">
       <p className={`mb-3 text-[0.8125rem] ${site.quota_exceeded ? "text-[var(--ui-error)]" : "text-[var(--ui-fg-faint)]"}`}>
         {site.used_today.toLocaleString()} of {site.daily_quota.toLocaleString()} events today
         {site.quota_override == null ? " (instance default)" : " (this site)"}
@@ -827,7 +828,7 @@ function PostHogCard({ site }: { site: InsightSite }) {
   const recordings = apps.data?.find((app) => app.id === site.posthog_error_app_id)?.replays.enabled ?? false;
   const consentCode = `posthog.init("${site.public_id}", {\n  api_host: "${site.posthog_host}",\n  cookieless_mode: "on_reject",\n  opt_out_capturing_by_default: true,\n})\n\n// From your consent banner:\nposthog.opt_in_capturing()  // accepted\nposthog.opt_out_capturing() // rejected`;
   return (
-    <LayerCard title="PostHog SDKs" description="Send page views, screens, custom events, errors and logs from PostHog's SDKs for web, mobile and servers.">
+    <LayerCard title="PostHog SDKs" info="Send page views, screens, custom events, errors and logs from PostHog's SDKs for web, mobile and servers.">
       <form className="space-y-4" onSubmit={(event: FormEvent) => { event.preventDefault(); save.mutate(); }}>
         <p className="text-[0.8125rem] text-[var(--ui-fg-dim)]">
           Use the site's public id as the project token and this server as the host. Feature flags are set below. Surveys are not supported.
@@ -906,7 +907,7 @@ function PublicCard({ site }: { site: InsightSite }) {
     },
   });
   return (
-    <LayerCard title="Public dashboard" description="Share aggregate numbers without a login.">
+    <LayerCard title="Public dashboard" info="Share aggregate numbers without a login.">
       <form className="space-y-4" onSubmit={(event: FormEvent) => { event.preventDefault(); save.mutate(); }}>
         <label className="flex items-center gap-2 text-[0.8125rem] font-medium text-[var(--ui-fg-dim)]">
           <input type="checkbox" className="accent-[var(--ui-accent)]" disabled={!canEdit} checked={enabled} onChange={(event) => setEnabled(event.target.checked)} />

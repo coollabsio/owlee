@@ -107,11 +107,11 @@ export function LinksPage() {
     <div className="flex flex-col gap-6">
       <PageHeader
         title="Links"
-        description="Short links on your own hostnames, plus /go/{slug} on this Owlee server. Clicks are counted the same way as page views: no cookies."
+        info="Short links on your own hostnames, plus /go/{slug} on this Owlee server. Clicks are counted the same way as page views: no cookies."
       />
       {hostRows.length === 0 ? null : <LayerCard
         title="Short links"
-        description="Open a link to see its clicks and referrers."
+        info="Open a link to see its clicks and referrers."
         actions={canEdit ? <Button variant="primary" onClick={() => setOpenLink(true)} disabled={verifiedHosts.length === 0} title={verifiedHosts.length === 0 ? "Verify a link host's domain before you add a link." : undefined}>New link</Button> : null}
         flush
       >
@@ -123,7 +123,7 @@ export function LinksPage() {
       </LayerCard>}
       <LayerCard
         title="Link hosts"
-        description="A hostname redirects once a verified domain covers it and its DNS points at Owlee. /go/{slug} on this server works without it."
+        info="A hostname redirects once a verified domain covers it and its DNS points at Owlee. /go/{slug} on this server works without it."
         actions={canEdit ? <Button onClick={() => setOpenHost(true)}>New link host</Button> : null}
         flush
       >

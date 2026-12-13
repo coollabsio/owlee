@@ -62,14 +62,14 @@ export function PagesPage() {
     <div className="flex flex-col gap-6">
       <PageHeader
         title="Status pages"
-        description="Public pages at /status/your-slug."
+        info="Public pages at /status/your-slug."
       />
       {!query.isLoading && (query.data?.length ?? 0) === 0 ? (
         <Empty title="No status pages" body="Group monitors onto a page your customers can open without signing in." action={canEdit ? <Button variant="highlighted" onClick={() => setOpen(true)}>New page</Button> : undefined} />
       ) : (
         <LayerCard
           title="All pages"
-          description="Customers open these pages without signing in."
+          info="Customers open these pages without signing in."
           actions={canEdit ? <Button variant="highlighted" onClick={() => setOpen(true)}>New page</Button> : null}
           flush
         >
@@ -241,11 +241,11 @@ export function PageEditor() {
     <form className="mx-auto flex w-full max-w-3xl flex-col gap-6" onSubmit={submit}>
       <PageHeader
         title={canEdit ? "Edit status page" : "Status page"}
-        description="Choose a slug and the monitors that appear on it."
+        info="Choose a slug and the monitors that appear on it."
         actions={page?.published ? <Link className="button" to={`/status/${page.slug}`}>View public page</Link> : null}
       />
       <fieldset disabled={!canEdit} className="contents">
-      <LayerCard title="Details" description={page?.published ? `Public URL: /status/${page.slug}${page.hostname ? ` and https://${page.hostname}/` : ""}` : "What customers see at the top of the page."}>
+      <LayerCard title="Details" description={page?.published ? `Public URL: /status/${page.slug}${page.hostname ? ` and https://${page.hostname}/` : ""}` : undefined} info="What customers see at the top of the page.">
         <div className="flex flex-col gap-4">
           <Field label="Title" error={fields.title}><Input value={title} onChange={(event) => setTitle(event.target.value)} required /></Field>
           <Field label="Description" error={fields.description}><Textarea value={description} onChange={(event) => setDescription(event.target.value)} /></Field>
@@ -274,7 +274,7 @@ export function PageEditor() {
           </Field>
         </div>
       </LayerCard>
-      <LayerCard title="Monitors" description="Each selected monitor shows as a component on the page.">
+      <LayerCard title="Monitors" info="Each selected monitor shows as a component on the page.">
         <MonitorPicker monitors={monitors.data ?? []} selected={selected} onChange={setSelected} />
         {fields.monitor_ids ? <p className="field-error">{fields.monitor_ids}</p> : null}
       </LayerCard>

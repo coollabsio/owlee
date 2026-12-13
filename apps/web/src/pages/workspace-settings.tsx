@@ -129,7 +129,7 @@ function ProjectsCard() {
     <div>
       <LayerCard
         title="Projects"
-        description="Monitors, pages, incidents, apps, sites, and links each belong to one project. Notification channels and link domains are shared by the whole workspace."
+        info="Monitors, pages, incidents, apps, sites, and links each belong to one project. Notification channels and link domains are shared by the whole workspace."
         actions={canEdit ? <Button variant="primary" onClick={() => setCreating(true)}>New project</Button> : null}
         flush
       >
@@ -233,7 +233,7 @@ function MembersCard() {
     onSuccess: () => client.invalidateQueries({ queryKey: ["members"] }),
   });
   return (
-    <LayerCard title="Members" description="Owners and admins can change anything. Members can view everything and change nothing." flush>
+    <LayerCard title="Members" info="Owners and admins can change anything. Members can view everything and change nothing." flush>
       {members.isLoading ? <p className="px-4 py-3 text-[13px] text-[var(--ui-fg-faint)]">Loading members…</p> : null}
       <ul className="divide-y divide-[var(--ui-divider)]">
         {(members.data ?? []).map((member) => {
@@ -308,7 +308,7 @@ function InvitationsCard() {
   }
   const pending = invitations.data ?? [];
   return (
-    <LayerCard title="Invitations" description="An invite link works for 7 days. When mail is set up, Owlee also emails it.">
+    <LayerCard title="Invitations" info="An invite link works for 7 days. When mail is set up, Owlee also emails it.">
       <form className="flex flex-col gap-3 sm:flex-row sm:items-end" onSubmit={submit}>
         <div className="flex-1">
           <Field label="Email" error={fields.email}>
@@ -385,7 +385,7 @@ function LeaveCard() {
     );
   }
   return (
-    <LayerCard title="Leave workspace" description="You lose access to its projects and data. To come back, someone must invite you again.">
+    <LayerCard title="Leave workspace" info="You lose access to its projects and data. To come back, someone must invite you again.">
       <Button variant="danger" disabled={!membership || leave.isPending} onClick={() => setConfirming(true)}>Leave workspace</Button>
       <ErrorText error={members.error} />
       <ConfirmDialog
@@ -417,7 +417,7 @@ function DeleteCard() {
     },
   });
   return (
-    <LayerCard className="is-danger" title="Danger zone" description="Delete this workspace and remove access for all members.">
+    <LayerCard className="is-danger" title="Danger zone" info="Delete this workspace and remove access for all members.">
       <Button variant="danger" onClick={() => setConfirming(true)}>Delete workspace</Button>
       <Dialog
         open={confirming}
@@ -459,7 +459,7 @@ function PrivacyCard({ workspaceName }: { workspaceName: string }) {
   return (
     <LayerCard
       title="Error events"
-      description={`Export or erase the error events stored for one person in the apps of ${workspaceName}. Analytics data cannot be tied to a person, so it needs no request.`}
+      info={`Export or erase the error events stored for one person in the apps of ${workspaceName}. Analytics data cannot be tied to a person, so it needs no request.`}
     >
       <form className="flex flex-col gap-3" onSubmit={submit}>
         <Field label="User" hint="Id, email, username, or IP address">

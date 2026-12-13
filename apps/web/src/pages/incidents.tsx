@@ -90,7 +90,7 @@ export function IncidentsPage() {
     <div className="flex flex-col gap-6">
       <PageHeader
         title="Incidents"
-        description="A timeline customers read on the status page. Automatic incidents open after repeated failures."
+        info="A timeline customers read on the status page. Automatic incidents open after repeated failures."
       />
       {unfiltered && query.data && loaded.length === 0 && !query.isPlaceholderData ? (
         <Empty title="No incidents" body="When a monitor crosses its failure threshold, Owlee files one. You can also write one by hand." action={canEdit ? <Button variant="primary" onClick={() => setOpen(true)}>Report incident</Button> : undefined} />
@@ -231,7 +231,7 @@ export function IncidentDetailPage() {
             ))}
           </ol>
         </LayerCard>
-        {canEdit ? <LayerCard title="Post an update" description="Updates are added to the public timeline.">
+        {canEdit ? <LayerCard title="Post an update" info="Updates are added to the public timeline.">
           <div className="space-y-3">
             <Field label="Status">
               <Select value={status} options={statuses} onChange={setStatus} aria-label="Status" />

@@ -151,7 +151,7 @@ export function IssuesPage() {
 
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader title="Issues" description="Errors from your Sentry SDKs, grouped into issues. The list refreshes every few seconds." />
+      <PageHeader title="Issues" info="Errors from your Sentry SDKs, grouped into issues. The list refreshes every few seconds." />
       <LayerCard
         title="Issue feed"
         flush

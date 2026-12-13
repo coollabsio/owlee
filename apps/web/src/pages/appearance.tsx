@@ -25,7 +25,7 @@ export function AppearancePage() {
   return (
     <SettingsView title="Appearance">
 
-      <LayerCard title="Color theme" description="Choose the color scheme used in this browser.">
+      <LayerCard title="Color theme" info="Choose the color scheme used in this browser.">
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {(
             [
@@ -61,7 +61,7 @@ export function AppearancePage() {
         </div>
       </LayerCard>
 
-      <LayerCard title="Page width" description="Choose how content uses the available browser width.">
+      <LayerCard title="Page width" info="Choose how content uses the available browser width.">
         <ChoiceGrid
           value={appearance.pageWidth}
           onChange={(pageWidth) => setAppearance({ pageWidth })}
@@ -80,7 +80,7 @@ export function AppearancePage() {
         />
       </LayerCard>
 
-      <LayerCard title="Navigation style" description="Choose how the sidebar and the content sit on the page.">
+      <LayerCard title="Navigation style" info="Choose how the sidebar and the content sit on the page.">
         <ChoiceGrid
           value={appearance.navStyle}
           onChange={(navStyle) => setAppearance({ navStyle })}
@@ -120,7 +120,7 @@ export function AppearancePage() {
         />
       </LayerCard>
 
-      <LayerCard title="Style" description="Choose how buttons and sidebar items look.">
+      <LayerCard title="Style" info="Choose how buttons and sidebar items look.">
         <ChoiceGrid
           value={appearance.navItems}
           onChange={(navItems) => setAppearance({ navItems })}
@@ -156,7 +156,7 @@ export function AppearancePage() {
         />
       </LayerCard>
 
-      <LayerCard title="UI scale" description="Make text and controls smaller to fit more on the screen. Screens narrower than 768px stay at 100%.">
+      <LayerCard title="UI scale" info="Make text and controls smaller to fit more on the screen. Screens narrower than 768px stay at 100%.">
         <ChoiceGrid
           value={appearance.uiScale}
           onChange={(uiScale) => setAppearance({ uiScale })}
@@ -173,7 +173,7 @@ export function AppearancePage() {
         />
       </LayerCard>
 
-      <LayerCard title="Chart times" description="Choose which times chart tooltips show.">
+      <LayerCard title="Chart times" info="Choose which times chart tooltips show.">
         <ChoiceGrid
           value={appearance.chartTimes}
           onChange={(chartTimes) => setAppearance({ chartTimes })}

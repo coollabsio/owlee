@@ -128,11 +128,11 @@ export function DomainsPage() {
     <div className="flex flex-col gap-6">
       <PageHeader
         title="Domains"
-        description="Prove that you own a domain with one DNS TXT record. A verified domain also covers its subdomains, so sites, link hosts, and status page hostnames on them are verified too."
+        info="Prove that you own a domain with one DNS TXT record. A verified domain also covers its subdomains, so sites, link hosts, and status page hostnames on them are verified too."
       />
       <LayerCard
         title="Domains"
-        description="Owlee re-checks verified domains about once an hour."
+        info="Owlee re-checks verified domains about once an hour."
         actions={canEdit ? <Button variant="primary" onClick={() => setOpen(true)}>New domain</Button> : null}
         flush
       >

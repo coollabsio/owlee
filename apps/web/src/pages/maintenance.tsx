@@ -79,7 +79,7 @@ export function MaintenancePage() {
 
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader title="Maintenance" description="Checks inside a window are recorded, not counted as downtime, and do not page anyone." />
+      <PageHeader title="Maintenance" info="Checks inside a window are recorded, not counted as downtime, and do not page anyone." />
       <LayerCard
         title="Windows"
         description={query.data ? `${all.length} scheduled` : undefined}

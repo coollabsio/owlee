@@ -1,4 +1,4 @@
-import { Check, ChevronDown, Copy, MoreH, Trash9, X } from "reicon-react";
+import { Check, ChevronDown, Copy, InfoCircle, MoreH, Trash9, X } from "reicon-react";
 import {
   type ButtonHTMLAttributes,
   type ComponentType,
@@ -290,13 +290,94 @@ export function Field({
 /* Like Coolify, the title and summary of a top-level page show only below
    1024px; the sidebar already names the page on desktop. Detail pages keep
    their title, because it names the item that is open. */
+/** Help text behind an info icon, as in Orbit. It opens on hover, keyboard focus, or a tap, because touch screens have no hover. */
+export function InfoTip({ text }: { text: string }) {
+  const button = useRef<HTMLButtonElement>(null);
+  const [place, setPlace] = useState<{ left: number; top: number } | null>(null);
+
+  function show() {
+    if (!button.current) return;
+    const rect = button.current.getBoundingClientRect();
+    const width = Math.min(320, window.innerWidth - 16);
+    setPlace({ left: Math.max(8, Math.min(rect.left + rect.width / 2 - width / 2, window.innerWidth - width - 8)), top: rect.bottom + 6 });
+  }
+
+  useEffect(() => {
+    if (!place) return;
+    const hide = () => setPlace(null);
+    const onPointerDown = (event: PointerEvent) => {
+      if (!button.current?.contains(event.target as Node)) hide();
+    };
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === "Escape") hide();
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    window.addEventListener("scroll", hide, true);
+    window.addEventListener("resize", hide);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("scroll", hide, true);
+      window.removeEventListener("resize", hide);
+    };
+  }, [place]);
+
+  return (
+    <>
+      <button
+        ref={button}
+        type="button"
+        className="info-tip"
+        aria-label={text}
+        aria-expanded={place !== null}
+        onPointerEnter={(event) => event.pointerType === "mouse" && show()}
+        onPointerLeave={(event) => event.pointerType === "mouse" && setPlace(null)}
+        onFocus={(event) => event.currentTarget.matches(":focus-visible") && show()}
+        onBlur={() => setPlace(null)}
+        // A click only opens: with a mouse, hover has already opened it.
+        onClick={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          if (!place) show();
+        }}
+      >
+        <InfoCircle className="size-3.5" aria-hidden="true" />
+      </button>
+      {place
+        ? createPortal(
+            <div role="presentation" className="app-tooltip info-tip-popup" style={{ left: place.left, top: place.top }}>
+              {text}
+            </div>,
+            document.body,
+          )
+        : null}
+    </>
+  );
+}
+
+/** A title with its help text behind an info icon. */
+function TitleWithInfo({ title, info }: { title: ReactNode; info?: string }) {
+  if (!info) return title;
+  return (
+    <span className="inline-flex items-center gap-1.5">
+      {title}
+      <InfoTip text={info} />
+    </span>
+  );
+}
+
+/* `info` is help text and goes behind an info icon; `description` is facts
+   about the item, such as counts or dates, and stays visible. */
 export function PageHeader({
   title,
+  info,
   description,
   actions,
   keepTitle = false,
 }: {
   title: ReactNode;
+  info?: string;
   description?: ReactNode;
   actions?: ReactNode;
   keepTitle?: boolean;
@@ -305,7 +386,9 @@ export function PageHeader({
   return (
     <div className={cn("page-header", !keepTitle && "is-mobile-title", !keepTitle && !actions && "is-empty-desktop")}>
       <div className="page-header-text">
-        <h1>{title}</h1>
+        <h1>
+          <TitleWithInfo title={title} info={info} />
+        </h1>
         {description ? <p>{description}</p> : null}
       </div>
       {actions ? <div className="page-header-actions flex flex-wrap items-center gap-2">{actions}</div> : null}
@@ -315,6 +398,7 @@ export function PageHeader({
 
 export function LayerCard({
   title,
+  info,
   description,
   actions,
   flush,
@@ -322,6 +406,7 @@ export function LayerCard({
   className,
 }: {
   title?: string;
+  info?: string;
   description?: string;
   actions?: ReactNode;
   flush?: boolean;
@@ -333,7 +418,9 @@ export function LayerCard({
       {title ? (
         <header>
           <div className="min-w-0 py-0.5">
-            <h2>{title}</h2>
+            <h2>
+              <TitleWithInfo title={title} info={info} />
+            </h2>
             {description ? <p>{description}</p> : null}
           </div>
           {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}

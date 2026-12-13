@@ -113,7 +113,7 @@ export function ReplaysPage() {
 
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader title="Replays" description="Recordings of what users did on the page, from the Replay integration of the browser SDK. Newest first." />
+      <PageHeader title="Replays" info="Recordings of what users did on the page, from the Replay integration of the browser SDK. Newest first." />
       <LayerCard title="Replay list" flush>
         <div className="flex flex-wrap items-center gap-2 border-b border-[var(--ui-divider)] p-3">
           <div className="w-40">
@@ -190,7 +190,7 @@ export function ReplaySettingsCard({ app }: { app: ErrorApp }) {
   return (
     <LayerCard
       title="Session replay"
-      description="Stores recordings that the browser SDK sends. Off until an editor turns it on."
+      info="Stores recordings that the browser SDK sends. Off until an editor turns it on."
       actions={<Link className="button is-sm" to={`/errors/replays?app=${app.id}`}>View replays</Link>}
     >
       <form
@@ -436,7 +436,7 @@ export function ReplayPage() {
         </div>
 
         <aside className="flex flex-col gap-4 xl:sticky xl:top-7 xl:self-start">
-          <LayerCard title="Activity" description={playable ? "Click a line to move the player there." : undefined} flush>
+          <LayerCard title="Activity" info={playable ? "Click a line to move the player there." : undefined} flush>
             {timeline.length === 0 ? (
               <p className="p-4 text-center text-[0.8125rem] text-[var(--ui-fg-faint)]">{segments.loading ? "Loading…" : "No errors, clicks, or page changes recorded."}</p>
             ) : (

@@ -52,7 +52,7 @@ export function LogsPage() {
   };
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader title="Logs" description="Search the logs your OpenTelemetry sources send." />
+      <PageHeader title="Logs" info="Search the logs your OpenTelemetry sources send." />
       {/* A new search remounts the view, so the paged rows, the tail, and the preset's clock start fresh. */}
       <LogsView key={JSON.stringify([workspace.id, project, q, range])} q={q} range={range} selected={params.get("log")} update={update} />
     </div>
@@ -166,7 +166,7 @@ function LogsView({
     <div className={cn("grid gap-4", selected && "xl:grid-cols-[minmax(0,1fr)_28rem]")}>
       <LayerCard
         title="Log stream"
-        description="Newest first."
+        info="Newest first."
         flush
         actions={<TailButton tail={tail} disabled={range.kind === "custom" || !firstPage} onStart={startTail} onStop={() => setTail({ status: "off" })} />}
       >

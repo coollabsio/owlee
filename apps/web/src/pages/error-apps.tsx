@@ -79,7 +79,7 @@ export function ErrorAppsPage() {
     <div className="flex flex-col gap-6">
       <PageHeader
         title="Apps"
-        description="Each app has a Sentry DSN. Paste it into an official SDK and errors land in Issues."
+        info="Each app has a Sentry DSN. Paste it into an official SDK and errors land in Issues."
       />
       <LayerCard
         title="All apps"
@@ -259,7 +259,7 @@ export function ErrorAppDetailPage() {
       ) : (
         <LayerCard
           title="Waiting for the first event"
-          description="Follow the steps below. This page checks for new events every few seconds."
+          info="Follow the steps below. This page checks for new events every few seconds."
           actions={<StatusBadge tone="info">Listening</StatusBadge>}
         >
           <p className="text-[0.8125rem] text-[var(--ui-fg-faint)]">
@@ -358,7 +358,7 @@ function DsnCard({ dsn }: { dsn: string }) {
   return (
     <LayerCard
       title="Sentry DSN"
-      description="Use this with any official Sentry SDK. The public key identifies the app. It is not a secret, which is why browser SDKs can ship it."
+      info="Use this with any official Sentry SDK. The public key identifies the app. It is not a secret, which is why browser SDKs can ship it."
     >
       <CopyInput value={dsn} label="Copy DSN" className="text-[0.8125rem]" />
     </LayerCard>
@@ -481,7 +481,7 @@ function SourceMapsCard({ app }: { app: ErrorApp }) {
   ];
   return (
     <div id="source-maps" className="scroll-mt-20">
-      <LayerCard title="Source maps" description="Source map bundles and ProGuard mappings uploaded from builds. Owlee uses them to show original files and lines in JavaScript and Android stack traces." flush>
+      <LayerCard title="Source maps" info="Source map bundles and ProGuard mappings uploaded from builds. Owlee uses them to show original files and lines in JavaScript and Android stack traces." flush>
         {list.isError ? (
           <div className="p-4"><ErrorText error={list.error} /></div>
         ) : !list.isLoading && rows.length === 0 ? (
@@ -605,7 +605,7 @@ function IngestProtection({ app }: { app: ErrorApp }) {
   const fields = save.error instanceof ApiError ? (save.error.fields ?? {}) : {};
   const toggle = (id: string, on: boolean) => setFilters((current) => (on ? [...current, id] : current.filter((value) => value !== id)));
   return (
-    <LayerCard title="Ingest protection" description="Keeps noise and floods from filling issues and spending the daily cap.">
+    <LayerCard title="Ingest protection" info="Keeps noise and floods from filling issues and spending the daily cap.">
       <form
         className="flex flex-col gap-4"
         onSubmit={(event) => {

@@ -2735,6 +2735,27 @@ html[data-theme="custom"] :is(.app-sidebar, .app-drawer) .profile-menu-divider {
   }
 }
 
+/* The info icon after a title (InfoTip). */
+.info-tip {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  color: var(--ui-fg-faint);
+  cursor: pointer;
+  transition: color 150ms;
+}
+
+.info-tip:hover,
+.info-tip[aria-expanded="true"] {
+  color: var(--ui-fg);
+}
+
+.info-tip-popup {
+  max-width: min(20rem, calc(100vw - 1rem));
+}
+
 @media (prefers-reduced-motion: reduce) {
   .app-tooltip {
     animation: none;

@@ -43,7 +43,7 @@ export function AdminStoragePage() {
       <ErrorText error={storage.error} />
       <LayerCard
         title="S3 bucket"
-        description="Any S3-compatible service works, such as AWS S3, Cloudflare R2, Backblaze B2, or MinIO. Owlee tests the bucket before it saves it."
+        info="Any S3-compatible service works, such as AWS S3, Cloudflare R2, Backblaze B2, or MinIO. Owlee tests the bucket before it saves it."
       >
         <BucketForm
           key={JSON.stringify(data?.bucket ?? null)}
@@ -75,7 +75,7 @@ function PlacementCard({ data }: { data: StorageSettings }) {
     status = data.in_database > 0 ? `${files(data.in_database)} left to move to the bucket.` : "All replays and source maps are in the bucket.";
   else status = data.in_bucket > 0 ? `${files(data.in_bucket)} left to move back to the database.` : "All replays and source maps are in the database.";
   return (
-    <LayerCard title="Replays and source maps" description="The largest data Owlee stores. Other data stays in the database.">
+    <LayerCard title="Replays and source maps" info="The largest data Owlee stores. Other data stays in the database.">
       <div className="flex flex-col gap-3">
         <div className="flex items-center justify-between gap-4">
           <div>

@@ -99,7 +99,7 @@ export function TracesPage() {
   const range = parseRange(params);
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader title="Traces" description="Requests that entered a service, newest first." />
+      <PageHeader title="Traces" info="Requests that entered a service, newest first." />
       <TracesTabs />
       <TraceList key={JSON.stringify([workspace.id, project, q, range])} q={q} range={range} />
     </div>
@@ -148,7 +148,7 @@ function TraceList({ q, range }: { q: string; range: RangeSpec }) {
   ];
 
   return (
-    <LayerCard title="Spans" description="Newest first." flush>
+    <LayerCard title="Spans" info="Newest first." flush>
       <div className="flex flex-col gap-3 border-b border-[var(--ui-divider)] p-3">
         <div className="flex flex-col gap-2 lg:flex-row lg:items-start">
           <SearchBox
@@ -232,9 +232,9 @@ export function ServicesPage() {
   ];
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader title="Traces" description="Request rate, errors, and latency of the entry spans of each service." />
+      <PageHeader title="Traces" info="Request rate, errors, and latency of the entry spans of each service." />
       <TracesTabs />
-      <LayerCard title="Services" description="Entry spans of each service." flush>
+      <LayerCard title="Services" info="Entry spans of each service." flush>
         <div className="flex flex-col gap-3 border-b border-[var(--ui-divider)] p-3">
           <RangePicker
             key={JSON.stringify(range)}

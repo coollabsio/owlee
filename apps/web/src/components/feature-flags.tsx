@@ -245,7 +245,7 @@ export function FeatureFlagsCard({ site }: { site: InsightSite }) {
     <LayerCard
       className="lg:col-span-2"
       title="Feature flags"
-      description="PostHog SDKs read these flags with the site's public id. Inactive flags are left out of the answer."
+      info="PostHog SDKs read these flags with the site's public id. Inactive flags are left out of the answer."
       actions={canEdit ? <Button variant="primary" onClick={() => setEditing("new")}>New flag</Button> : null}
       flush
     >

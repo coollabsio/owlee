@@ -79,7 +79,7 @@ function PasswordCard() {
   return (
     <LayerCard
       title="Password"
-      description="Other devices will be signed out."
+      info="Other devices will be signed out."
       actions={
         <Button type="submit" form={formId} disabled={save.isPending}>
           {save.isPending ? <><Spinner />Saving…</> : "Change password"}
@@ -123,7 +123,7 @@ function SessionsCard() {
   return (
     <LayerCard
       title="Sessions"
-      description="Devices signed in to your account. Revoking a session signs that device out."
+      info="Devices signed in to your account. Revoking a session signs that device out."
       actions={others.length > 0 ? <Button type="button" onClick={() => setRevoking(others)}>Sign out all other sessions</Button> : null}
       flush
     >

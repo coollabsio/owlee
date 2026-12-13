@@ -46,7 +46,7 @@ export function DashboardPage() {
   const incidents = overview.data?.incidents ?? [];
   const activity = overview.data?.activity ?? [];
 
-  const header = <PageHeader title="Overview" description="Live checks, uptime, and the incidents customers can see." />;
+  const header = <PageHeader title="Overview" info="Live checks, uptime, and the incidents customers can see." />;
 
   if (monitors.length === 0 && !overview.isLoading && !overview.error) {
     return (

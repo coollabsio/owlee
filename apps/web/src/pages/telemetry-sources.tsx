@@ -102,7 +102,7 @@ export function SourcesCard({ allProjects = false }: { allProjects?: boolean }) 
   return (
     <LayerCard
       title="Sources"
-      description="A source is one OTLP token. Send logs, traces, and metrics with it from an OpenTelemetry SDK or Collector."
+      info="A source is one OTLP token. Send logs, traces, and metrics with it from an OpenTelemetry SDK or Collector."
       actions={canEdit ? <Button variant="highlighted" onClick={() => setCreating(true)}>New source</Button> : null}
       flush
     >
@@ -274,7 +274,7 @@ function EditSourceDialog({ kind, source, onClose }: { kind: "rename" | "quota";
 export function SourcesPage() {
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader title="Sources" description="Sources send logs, traces, and metrics over OTLP/HTTP." />
+      <PageHeader title="Sources" info="Sources send logs, traces, and metrics over OTLP/HTTP." />
       <SourcesCard />
     </div>
   );
@@ -369,20 +369,20 @@ export function SourceDetailPage() {
       ) : (
         <LayerCard
           title="Waiting for the first data"
-          description="Set the two variables below and start your app. This page checks every few seconds."
+          info="Set the two variables below and start your app. This page checks every few seconds."
           actions={<StatusBadge tone="info">Listening</StatusBadge>}
         >
           <IntakeTable source={source} />
         </LayerCard>
       )}
       {token ? (
-        <LayerCard title="Token" description="Copy it now. Owlee stores only its hash and cannot show it again. The examples below include it.">
+        <LayerCard title="Token" info="Copy it now. Owlee stores only its hash and cannot show it again. The examples below include it.">
           <CopyInput value={token} label="Copy token" />
         </LayerCard>
       ) : null}
       <LayerCard
         title="Endpoint"
-        description={token ? "Set these in the environment of the app or Collector." : "Replace <token> with the token shown when the source was made. Lost it? Rotate the token."}
+        info={token ? "Set these in the environment of the app or Collector." : "Replace <token> with the token shown when the source was made. Lost it? Rotate the token."}
       >
         <div className="flex flex-col gap-3">
           <CopyInput value={otlpEndpoint(origin)} label="Copy endpoint" />
@@ -453,7 +453,7 @@ function SetupExamples({ origin, token }: { origin: string; token: string }) {
   return (
     <LayerCard
       title="Send data"
-      description="Each SDK reads the endpoint and token from the variables above. A Collector takes them in its config."
+      info="Each SDK reads the endpoint and token from the variables above. A Collector takes them in its config."
       actions={
         <>
           <div className="w-40">

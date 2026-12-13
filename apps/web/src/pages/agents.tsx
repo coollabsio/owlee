@@ -77,7 +77,7 @@ export function AgentsPage() {
 
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader title="Agents" description="Agents run checks inside private networks. Each agent reads its checks from a config file on its host and reports results over outbound HTTPS, so nothing needs to be exposed." />
+      <PageHeader title="Agents" info="Agents run checks inside private networks. Each agent reads its checks from a config file on its host and reports results over outbound HTTPS, so nothing needs to be exposed." />
       {!query.isLoading && (query.data?.length ?? 0) === 0 ? (
         <Empty title="No agents" body="Add one, list the checks in its config file, and run it next to the services you want to check. Its checks show up under Monitors, in the agent's project." action={canEdit ? newAgent : undefined} />
       ) : (

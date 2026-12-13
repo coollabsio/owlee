@@ -118,7 +118,7 @@ function NotificationChannels() {
 
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader title="Notifications" description="Email and webhooks ship today. Slack and Discord use the same incoming-webhook shape." />
+      <PageHeader title="Notifications" info="Email and webhooks ship today. Slack and Discord use the same incoming-webhook shape." />
       <ErrorText error={test.error} />
       <LayerCard
         title="Channels"

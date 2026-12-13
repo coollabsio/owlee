@@ -118,7 +118,7 @@ export function HomePage() {
   if (!data) {
     return (
       <div className="flex flex-col gap-6">
-        <PageHeader title="Home" description="Monitors, incidents, errors, and traffic." />
+        <PageHeader title="Home" info="Monitors, incidents, errors, and traffic." />
         {home.error ? (
           <ErrorText error={home.error} />
         ) : (
@@ -140,7 +140,7 @@ export function HomePage() {
   if (!used.status && !used.errors && !used.observability && !used.analytics) {
     return (
       <div className="flex flex-col gap-6">
-        <PageHeader title="Get started" description="Owlee does four things. Set up the ones you need." />
+        <PageHeader title="Get started" info="Owlee does four things. Set up the ones you need." />
         <div className="grid gap-6 lg:grid-cols-2">
           <SetupCard id="status" />
           <SetupCard id="errors" />
@@ -154,7 +154,7 @@ export function HomePage() {
 
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader title="Home" description="Monitors, incidents, errors, and traffic." />
+      <PageHeader title="Home" info="Monitors, incidents, errors, and traffic." />
       <ErrorText error={home.error} />
       <QuotaNotice hits={data.quota_hits} />
       {used.status ? (

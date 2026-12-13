@@ -235,7 +235,7 @@ export function MonitorsPage() {
     <div className="flex flex-col gap-6">
       <PageHeader
         title="Monitors"
-        description="HTTP and TCP checks from this server. Agents add checks from their own config files."
+        info="HTTP and TCP checks from this server. Agents add checks from their own config files."
       />
       {all.length === 0 && !query.isLoading ? (
         <Empty title="No monitors" body="Paste a URL or a host:port. Owlee checks it as soon as you save." action={canEdit ? <Button variant="primary" onClick={() => setOpen(true)}>New monitor</Button> : undefined} />
@@ -562,7 +562,7 @@ function SetupCard({ monitor, canEdit, bannerShown }: { monitor: MonitorDetail; 
   const channels = monitor.alert_channel_count;
   const pages = monitor.status_pages;
   return (
-    <LayerCard title="Setup" description="Who hears about a failure, and where it shows.">
+    <LayerCard title="Setup" info="Who hears about a failure, and where it shows.">
       <ul className="flex flex-col gap-4">
         <SetupItem
           tone={channels > 0 ? "success" : "neutral"}
