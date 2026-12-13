@@ -7,10 +7,12 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/google/uuid"
 	"golang.org/x/sync/singleflight"
@@ -26,6 +28,14 @@ import (
 // OWLEE_SOURCEMAP_CACHE_MB.
 
 const dayMillis = 86_400_000
+
+// sourcemapLoadLimit bounds one load of a file from the database and the
+// bucket. The load is shared by every event that waits for the file.
+const sourcemapLoadLimit = time.Minute
+
+// sourcemapRetryMillis is how long a file that failed to load reads as no
+// source map, so an S3 outage costs one slow load per file, not one per event.
+const sourcemapRetryMillis = 30_000
 
 type sourcemapKey struct {
 	appID   string
@@ -47,6 +57,8 @@ type sourcemapState struct {
 	// Least recently used at the back.
 	order   *list.List
 	entries map[sourcemapKey]*list.Element
+	// When a file that failed to load is tried again, in Unix milliseconds.
+	failed  map[sourcemapKey]int64
 	flights singleflight.Group
 	// One assembly at a time holds a whole bundle in memory.
 	assembly chan struct{}
@@ -63,6 +75,7 @@ func sourcemaps(a *app.App) *sourcemapState {
 			capacity: int64(a.Config.Ingest.SourcemapCacheMB) * 1024 * 1024,
 			order:    list.New(),
 			entries:  map[sourcemapKey]*list.Element{},
+			failed:   map[sourcemapKey]int64{},
 			assembly: make(chan struct{}, 1),
 		}
 	})
@@ -108,6 +121,7 @@ func (s *sourcemapState) forget(appID string, ids []uuid.UUID) {
 	defer s.mu.Unlock()
 	for _, id := range ids {
 		key := sourcemapKey{appID, id}
+		delete(s.failed, key)
 		if element, ok := s.entries[key]; ok {
 			s.weight -= int64(element.Value.(*cachedSourcemap).built.cache.Size())
 			s.order.Remove(element)
@@ -117,28 +131,25 @@ func (s *sourcemapState) forget(appID string, ids []uuid.UUID) {
 }
 
 // fetch is the caches of the app's files with these debug IDs. Two misses for
-// one key build it once. A missing file is not remembered, so an upload after
-// the miss is used by the next event.
+// one key build it once, in a context of its own, so a waiter that leaves does
+// not end the build of the others. A missing file is not remembered, so an
+// upload after the miss is used by the next event. A file that fails to load
+// reads as missing for sourcemapRetryMillis.
 func (s *sourcemapState) fetch(ctx context.Context, a *app.App, appID string, ids []uuid.UUID) (map[uuid.UUID]*builtSourcemap, error) {
 	found := map[uuid.UUID]*builtSourcemap{}
 	for _, id := range ids {
 		key := sourcemapKey{appID, id}
 		built := s.get(key)
-		if built == nil {
-			value, err, _ := s.flights.Do(appID+"/"+id.String(), func() (any, error) {
-				if built := s.get(key); built != nil {
-					return built, nil
-				}
-				built, err := loadSourcemap(ctx, a, appID, id)
-				if built != nil {
-					s.put(key, built)
-				}
-				return built, err
+		if built == nil && !s.failing(key) {
+			flight := s.flights.DoChan(appID+"/"+id.String(), func() (any, error) {
+				return s.load(ctx, a, key), nil
 			})
-			if err != nil {
-				return nil, err
+			select {
+			case result := <-flight:
+				built = result.Val.(*builtSourcemap)
+			case <-ctx.Done():
+				return nil, ctx.Err()
 			}
-			built = value.(*builtSourcemap)
 		}
 		if built == nil {
 			continue
@@ -147,6 +158,60 @@ func (s *sourcemapState) fetch(ctx context.Context, a *app.App, appID string, id
 		found[id] = built
 	}
 	return found, nil
+}
+
+// load builds the cache of a file and keeps it. It is nil when the app has no
+// such file, and when the file fails to load. A panic is a failure too, as
+// DoChan would end the process with it.
+func (s *sourcemapState) load(ctx context.Context, a *app.App, key sourcemapKey) (built *builtSourcemap) {
+	if built := s.get(key); built != nil {
+		return built
+	}
+	failed := func(reason any) {
+		slog.Error("failed to load a source map, its frames stay minified",
+			"app_id", key.appID, "debug_id", key.debugID.String(), "error", reason)
+		s.fail(key)
+		built = nil
+	}
+	defer func() {
+		if value := recover(); value != nil {
+			failed(fmt.Sprint(value))
+		}
+	}()
+	loadCtx, cancel := app.Detached(ctx, sourcemapLoadLimit)
+	defer cancel()
+	built, err := loadSourcemap(loadCtx, a, key.appID, key.debugID)
+	if err != nil {
+		failed(err)
+		return nil
+	}
+	if built != nil {
+		s.put(key, built)
+	}
+	return built
+}
+
+func (s *sourcemapState) fail(key sourcemapKey) {
+	now := platform.Now().Millis()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for other, until := range s.failed {
+		if now >= until {
+			delete(s.failed, other)
+		}
+	}
+	s.failed[key] = now + sourcemapRetryMillis
+}
+
+func (s *sourcemapState) failing(key sourcemapKey) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	until, ok := s.failed[key]
+	if ok && platform.Now().Millis() >= until {
+		delete(s.failed, key)
+		return false
+	}
+	return ok
 }
 
 // resolveSourcemaps resolves the event's frames, and normalizes it again when
