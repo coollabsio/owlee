@@ -453,6 +453,12 @@ func removeMember(a *app.App) app.Handler {
 			platform.Now().Millis(), member.WorkspaceID.String(), target.UserID.String()); err != nil {
 			return err
 		}
+		// So do their tokens: they only stop while the membership is gone.
+		if _, err := tx.ExecContext(r.Context(),
+			"UPDATE api_tokens SET revoked_at = $1 WHERE workspace_id = $2 AND user_id = $3 AND revoked_at IS NULL",
+			platform.Now().Millis(), member.WorkspaceID.String(), target.UserID.String()); err != nil {
+			return err
+		}
 		if err := tx.Commit(); err != nil {
 			return err
 		}

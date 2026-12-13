@@ -734,3 +734,39 @@ func TestWSAnAdminTokenThatRemovesItsOwnMemberStopsWorking(t *testing.T) {
 		wsStatus(t, "token after removal", status, 401, body)
 	})
 }
+
+func TestWSRemovingAMemberRevokesTheirTokensForGood(t *testing.T) {
+	apptest.Each(t, func(t *testing.T, env *apptest.Env) {
+		owner := env.EditorSession(t)
+		removed := env.MemberSession(t, owner.WorkspaceID)
+		leaver := env.MemberSession(t, owner.WorkspaceID)
+		_, members := wsScoped(t, env, owner, "GET", "/api/members", nil)
+		removedURI := wsMembershipURI(t, members, removed.UserID)
+		status, body := wsScoped(t, env, owner, "PUT", removedURI, wsObject{"role": "admin"})
+		wsStatus(t, "promote", status, 200, body)
+		removedToken := wsNewToken(t, env, removed, []string{"members:read", "status:write"}, nil)
+		leaverToken := wsNewToken(t, env, leaver, []string{"members:read"}, nil)
+
+		status, body = wsScoped(t, env, owner, "DELETE", removedURI, nil)
+		wsStatus(t, "owner removes admin", status, 204, body)
+		status, body = wsScoped(t, env, leaver, "DELETE", wsMembershipURI(t, members, leaver.UserID), nil)
+		wsStatus(t, "member leaves", status, 204, body)
+
+		for _, back := range []struct {
+			name    string
+			session apptest.Session
+			token   string
+		}{{"removed", removed, removedToken}, {"leaver", leaver, leaverToken}} {
+			status, invitation := wsScoped(t, env, owner, "POST", "/api/invitations", wsObject{"email": wsEmailOf(t, env, back.session), "role": "member"})
+			wsStatus(t, back.name+" invite again", status, 201, invitation)
+			status, body, _ = wsCall(t, env, "POST", "/api/invitations/"+wsTokenOf(t, invitation)+"/accept", nil, back.session.Cookie, platform.ID{})
+			wsStatus(t, back.name+" accept again", status, 200, body)
+
+			status, body = wsWithToken(t, env, back.token, "GET", "/api/members", nil)
+			wsStatus(t, back.name+" old token after rejoining", status, 401, body)
+			status, tokens := wsScoped(t, env, back.session, "GET", "/api/api-tokens", nil)
+			wsStatus(t, back.name+" token list", status, 200, tokens)
+			wsExpect(t, back.name+" no old tokens listed", tokens, []any{})
+		}
+	})
+}
