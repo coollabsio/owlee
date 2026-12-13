@@ -311,7 +311,7 @@ func (s *service) createLinkHost(w http.ResponseWriter, r *http.Request) error {
 	}
 	ctx := r.Context()
 	id := platform.NewID().String()
-	hostname, err := s.linkHostname(ctx, body.Hostname)
+	hostname, err := s.linkHostname(body.Hostname)
 	if err != nil {
 		return err
 	}
@@ -328,7 +328,7 @@ func (s *service) createLinkHost(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	defer tx.Rollback()
-	if err := releaseHostname(ctx, tx, workspace, hostname, id); err != nil {
+	if err := accounts.ClaimHost(ctx, tx, workspace, hostname, id); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx,
@@ -367,7 +367,7 @@ func (s *service) updateLinkHost(w http.ResponseWriter, r *http.Request) error {
 	if err := requireHostLinksVisible(ctx, s.a.DB, member, id); err != nil {
 		return err
 	}
-	hostname, err := s.linkHostname(ctx, body.Hostname)
+	hostname, err := s.linkHostname(body.Hostname)
 	if err != nil {
 		return err
 	}
@@ -380,7 +380,7 @@ func (s *service) updateLinkHost(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	defer tx.Rollback()
-	if err := releaseHostname(ctx, tx, workspace, hostname, id); err != nil {
+	if err := accounts.ClaimHost(ctx, tx, workspace, hostname, id); err != nil {
 		return err
 	}
 	result, err := tx.ExecContext(ctx,
@@ -426,9 +426,9 @@ func (s *service) deleteLinkHost(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// linkHostname refuses a name that is not a DNS name, this server's own
-// host, which serves the app, and the hostname of a status page.
-func (s *service) linkHostname(ctx context.Context, raw string) (string, error) {
+// linkHostname refuses a name that is not a DNS name and this server's own
+// host, which serves the app. accounts.ClaimHost checks the other holders.
+func (s *service) linkHostname(raw string) (string, error) {
 	hostname, err := fieldOf("hostname")(accounts.CleanHost(raw))
 	if err != nil {
 		return "", err
@@ -440,44 +440,7 @@ func (s *service) linkHostname(ctx context.Context, raw string) (string, error) 
 	if own, ok := accounts.OriginHost(s.a.Config.PublicOrigin); ok && own == hostname {
 		return "", app.Field("hostname", "This is the Owlee server's own hostname. Links on it use /go/{slug}.")
 	}
-	use, err := accounts.HostInUse(ctx, s.a.DB, hostname)
-	if err != nil {
-		return "", err
-	}
-	if use == accounts.HostStatusPage {
-		return "", conflict()
-	}
 	return hostname, nil
-}
-
-// releaseHostname lets a workspace take a hostname from a host row of another
-// workspace when a verified domain of the caller covers the hostname and no
-// verified domain of the holder does. The holder's host could not redirect
-// anyway. It keeps its id, settings, and links, but gets the placeholder
-// hostname `<id>.released.invalid` and is disabled, so the holder can give it
-// another hostname. In all other cases the save meets the UNIQUE hostname and
-// gets 409.
-func releaseHostname(ctx context.Context, tx platform.Querier, workspaceID, hostname, selfID string) error {
-	var holderID, holderWorkspace string
-	err := tx.QueryRowContext(ctx, "SELECT id, workspace_id FROM insight_link_hosts WHERE hostname = $1 AND id <> $2",
-		hostname, selfID).Scan(&holderID, &holderWorkspace)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
-	}
-	if err != nil || holderWorkspace == workspaceID {
-		return err
-	}
-	ours, err := accounts.Covered(ctx, tx, workspaceID, hostname)
-	if err != nil || !ours {
-		return err
-	}
-	theirs, err := accounts.Covered(ctx, tx, holderWorkspace, hostname)
-	if err != nil || theirs {
-		return err
-	}
-	_, err = tx.ExecContext(ctx, "UPDATE insight_link_hosts SET hostname = $1, enabled = 0 WHERE id = $2",
-		holderID+".released.invalid", holderID)
-	return err
 }
 
 type linkHostRow struct {

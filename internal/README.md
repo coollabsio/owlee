@@ -65,7 +65,7 @@ output.
 Notes on the split:
 
 - `status` sends channel mail through the SMTP transport that `accounts` exports.
-- `status` imports `accounts` for domain verification of status page hostnames. `accounts` also holds `CleanHost`, `DNSName` and `HostInUse`, which status pages and short-link hosts share, so a hostname serves one of them only. Its proxy endpoints list the custom hostnames of both: `GET /api/tls-allowed` (Caddy on-demand TLS) and `GET /api/traefik` (Traefik HTTP provider).
+- `status` imports `accounts` for domain verification of status page hostnames. `accounts` also holds `CleanHost`, `DNSName` and `ClaimHost`, which status pages and short-link hosts share, so a hostname serves one of them only. Its proxy endpoints list the custom hostnames of both: `GET /api/tls-allowed` (Caddy on-demand TLS) and `GET /api/traefik` (Traefik HTTP provider).
 - `insights` imports `accounts` for domain verification.
 - `errortrack` imports `insights` for host and bot checks (`HostOf`, `IsBot`, `IsLocalHost`, `RequestHost`, `HostAllowed`), `ParseUserAgent`, and `HeaderText`. It imports `status` to deliver notifications and `telemetry` to check whether a trace has spans.
 - `ops` imports `status` for `PageBanner` and `WithoutSecrets` (the dashboard), and calls `App.AuthenticateToken` for MCP.

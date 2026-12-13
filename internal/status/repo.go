@@ -864,11 +864,6 @@ func pageBySlug(ctx context.Context, db platform.Querier, slug string) (*Page, e
 	return optional(scanPage(db.QueryRowContext(ctx, "SELECT "+pageColumns+" FROM status_pages WHERE slug = $1", slug)))
 }
 
-// pageByHostname has no workspace either: a hostname routes public traffic.
-func pageByHostname(ctx context.Context, db platform.Querier, hostname string) (*Page, error) {
-	return optional(scanPage(db.QueryRowContext(ctx, "SELECT "+pageColumns+" FROM status_pages WHERE hostname = $1", hostname)))
-}
-
 func insertPage(ctx context.Context, db platform.Querier, page *Page) error {
 	_, err := db.ExecContext(ctx,
 		"INSERT INTO status_pages (id, project_id, title, description, slug, published, homepage_url, hostname, created_at, updated_at) "+
@@ -887,21 +882,14 @@ func updatePage(ctx context.Context, db platform.Querier, page *Page) error {
 	return err
 }
 
-// savePage writes page with write and, in the same transaction, clears the
-// hostname of squatter, the page it takes the hostname from.
-func savePage(ctx context.Context, db *platform.Database, page *Page, squatter *platform.ID, write func(context.Context, platform.Querier, *Page) error) error {
-	tx, err := db.Begin(ctx)
+// savePage writes page with write in a write transaction, so write can read
+// before it writes, as the hostname claim does.
+func savePage(ctx context.Context, db *platform.Database, page *Page, write func(context.Context, platform.Querier, *Page) error) error {
+	tx, err := db.BeginImmediate(ctx)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if squatter != nil {
-		_, err := tx.ExecContext(ctx, "UPDATE status_pages SET hostname = NULL, updated_at = $1 WHERE id = $2",
-			page.UpdatedAt.Millis(), squatter.String())
-		if err != nil {
-			return err
-		}
-	}
 	if err := write(ctx, tx, page); err != nil {
 		return err
 	}

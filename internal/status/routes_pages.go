@@ -183,8 +183,7 @@ func (h handlers) createPage(w http.ResponseWriter, r *http.Request) error {
 	if other != nil {
 		return app.Conflict("That status page slug is already in use.")
 	}
-	var squatter *platform.ID
-	if page.Hostname, squatter, err = h.pageHostname(ctx, member, body.Hostname, nil); err != nil {
+	if page.Hostname, err = h.pageHostname(body.Hostname); err != nil {
 		return err
 	}
 	names, err := h.componentNames(ctx, member, body.MonitorIDs)
@@ -194,7 +193,7 @@ func (h handlers) createPage(w http.ResponseWriter, r *http.Request) error {
 	now := platform.Now()
 	page.ID, page.ProjectID, page.CreatedAt, page.UpdatedAt = platform.NewID(), projectID, now, now
 	page.Published = body.Published == nil || *body.Published
-	if err := savePage(ctx, h.a.DB, page, squatter, insertPage); err != nil {
+	if err := savePage(ctx, h.a.DB, page, claimingHostname(member, insertPage)); err != nil {
 		return err
 	}
 	if err := ensureHostDomain(ctx, h.a.DB, member, page.Hostname); err != nil {
@@ -269,8 +268,7 @@ func (h handlers) updatePage(w http.ResponseWriter, r *http.Request) error {
 	if other != nil && other.ID != id {
 		return app.Conflict("That status page slug is already in use.")
 	}
-	var squatter *platform.ID
-	if page.Hostname, squatter, err = h.pageHostname(ctx, member, body.Hostname, &id); err != nil {
+	if page.Hostname, err = h.pageHostname(body.Hostname); err != nil {
 		return err
 	}
 	names, err := h.componentNames(ctx, member, body.MonitorIDs)
@@ -296,7 +294,7 @@ func (h handlers) updatePage(w http.ResponseWriter, r *http.Request) error {
 	if body.Published != nil {
 		page.Published = *body.Published
 	}
-	if err := savePage(ctx, h.a.DB, page, squatter, updatePage); err != nil {
+	if err := savePage(ctx, h.a.DB, page, claimingHostname(member, updatePage)); err != nil {
 		return err
 	}
 	if err := ensureHostDomain(ctx, h.a.DB, member, page.Hostname); err != nil {
@@ -314,65 +312,37 @@ func (h handlers) updatePage(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// pageHostname is the clean custom hostname of the page with id, nil when
-// raw is empty. A hostname serves one page or one short-link host, and never
-// the Owlee server's own hostname.
-//
-// A hostname is saved before its domain is verified, so another workspace can
-// hold one it cannot serve. When a verified domain of the member's workspace
-// covers the hostname and none of the holder's does, the member takes it over:
-// squatter is the page to clear the hostname from.
-func (h handlers) pageHostname(ctx context.Context, member *app.Member, raw *string, id *platform.ID) (hostname *string, squatter *platform.ID, err error) {
+// pageHostname is the clean custom hostname of a page, nil when raw is empty.
+// It is never the Owlee server's own hostname. claimingHostname checks the
+// other holders.
+func (h handlers) pageHostname(raw *string) (*string, error) {
 	if raw == nil || strings.TrimSpace(*raw) == "" {
-		return nil, nil, nil
+		return nil, nil
 	}
 	clean, message := accounts.CleanHost(*raw)
 	if message != "" {
-		return nil, nil, app.Field("hostname", message)
+		return nil, app.Field("hostname", message)
 	}
 	if !accounts.DNSName(clean) {
-		return nil, nil, app.Field("hostname", accounts.DNSNameMessage)
+		return nil, app.Field("hostname", accounts.DNSNameMessage)
 	}
 	if own, ok := accounts.OriginHost(h.a.Config.PublicOrigin); ok && own == clean {
-		return nil, nil, app.Field("hostname", "This is the Owlee server's own hostname. The page is at /status/{slug} there.")
+		return nil, app.Field("hostname", "This is the Owlee server's own hostname. The page is at /status/{slug} there.")
 	}
-	other, err := pageByHostname(ctx, h.a.DB, clean)
-	if err != nil {
-		return nil, nil, err
-	}
-	if other != nil && (id == nil || other.ID != *id) {
-		takes, err := h.takesHostname(ctx, member, other, clean)
-		if err != nil {
-			return nil, nil, err
-		}
-		if !takes {
-			return nil, nil, app.Conflict("That hostname is already in use.")
-		}
-		return &clean, &other.ID, nil
-	}
-	use, err := accounts.HostInUse(ctx, h.a.DB, clean)
-	if err != nil {
-		return nil, nil, err
-	}
-	if use == accounts.HostLinks {
-		return nil, nil, app.Conflict("That hostname is already in use.")
-	}
-	return &clean, nil, nil
+	return &clean, nil
 }
 
-// takesHostname reports whether member's workspace proves hostname, which
-// holder, a page of another workspace, holds without that proof.
-func (h handlers) takesHostname(ctx context.Context, member *app.Member, holder *Page, hostname string) (bool, error) {
-	holderWorkspace, err := projectWorkspace(ctx, h.a.DB, holder.ProjectID)
-	if err != nil || holderWorkspace == member.WorkspaceID {
-		return false, err
+// claimingHostname is write after accounts.ClaimHost takes the page's hostname
+// for member's workspace, in the same transaction, or refuses it with a 409.
+func claimingHostname(member *app.Member, write func(context.Context, platform.Querier, *Page) error) func(context.Context, platform.Querier, *Page) error {
+	return func(ctx context.Context, tx platform.Querier, page *Page) error {
+		if page.Hostname != nil {
+			if err := accounts.ClaimHost(ctx, tx, member.WorkspaceID.String(), *page.Hostname, page.ID.String()); err != nil {
+				return err
+			}
+		}
+		return write(ctx, tx, page)
 	}
-	ours, err := accounts.Covered(ctx, h.a.DB, member.WorkspaceID.String(), hostname)
-	if err != nil || !ours {
-		return false, err
-	}
-	theirs, err := accounts.Covered(ctx, h.a.DB, holderWorkspace.String(), hostname)
-	return !theirs, err
 }
 
 // ensureHostDomain lists a new hostname under the workspace's domains, where
