@@ -502,6 +502,80 @@ func TestRefusesMoreThan16384LogRecordsOrSpansWith413(t *testing.T) {
 	})
 }
 
+// A few bytes on the wire become a whole message in memory, so a 4 MB body
+// of empty attributes, array values, events or links takes hundreds of MB to
+// decode.
+func TestRefusesABodyOfTinyAttributesWith413(t *testing.T) {
+	apptest.Each(t, func(t *testing.T, env *apptest.Env) {
+		h := newHarness(t, env)
+		src := h.source("api")
+		const many = 600_000
+		attributes := make([]*commonpb.KeyValue, many)
+		for i := range attributes {
+			attributes[i] = &commonpb.KeyValue{}
+		}
+		logs, err := proto.Marshal(&logscollector.ExportLogsServiceRequest{ResourceLogs: []*logspb.ResourceLogs{
+			{ScopeLogs: []*logspb.ScopeLogs{{LogRecords: []*logspb.LogRecord{{Attributes: attributes}}}}},
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		values := make([]*commonpb.AnyValue, many)
+		for i := range values {
+			values[i] = &commonpb.AnyValue{}
+		}
+		array := &commonpb.AnyValue{Value: &commonpb.AnyValue_ArrayValue{ArrayValue: &commonpb.ArrayValue{Values: values}}}
+		traces, err := proto.Marshal(&tracecollector.ExportTraceServiceRequest{ResourceSpans: []*tracepb.ResourceSpans{
+			{ScopeSpans: []*tracepb.ScopeSpans{{Spans: []*tracepb.Span{{Attributes: []*commonpb.KeyValue{{Key: "k", Value: array}}}}}}},
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		jsonAttributes := strings.TrimSuffix(strings.Repeat(`{"key":""},`, many), ",")
+		jsonLogs := []byte(`{"resourceLogs":[{"scopeLogs":[{"logRecords":[{"attributes":[` + jsonAttributes + `]}]}]}]}`)
+
+		for _, refused := range []hit{
+			h.otlp("logs", src.token, protobufType, logs),
+			h.otlp("traces", src.token, protobufType, traces),
+			h.otlp("logs", src.token, jsonType, jsonLogs),
+		} {
+			equal(t, refused.status, 413)
+		}
+		equal(t, h.count("SELECT COUNT(*) FROM logs WHERE source_id = $1", src.id), int64(0))
+		equal(t, h.count("SELECT COUNT(*) FROM spans WHERE source_id = $1", src.id), int64(0))
+	})
+}
+
+func TestAcceptsALargeBatchWithManyAttributes(t *testing.T) {
+	apptest.Each(t, func(t *testing.T, env *apptest.Env) {
+		h := newHarness(t, env)
+		src := h.source("api")
+		attributes := make([]*commonpb.KeyValue, telemetry.MaxAttributes)
+		var jsonAttributes []string
+		for i := range attributes {
+			key := fmt.Sprintf("app.attribute_%d", i)
+			attributes[i] = &commonpb.KeyValue{Key: key, Value: &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: "on"}}}
+			jsonAttributes = append(jsonAttributes, `{"key":"`+key+`","value":{"stringValue":"on"}}`)
+		}
+		records := make([]*logspb.LogRecord, 2048)
+		for i := range records {
+			records[i] = &logspb.LogRecord{TimeUnixNano: uint64(time.Now().UnixNano()), Attributes: attributes}
+		}
+		logs, err := proto.Marshal(&logscollector.ExportLogsServiceRequest{ResourceLogs: []*logspb.ResourceLogs{
+			{ScopeLogs: []*logspb.ScopeLogs{{LogRecords: records}}},
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		jsonRecord := `{"attributes":[` + strings.Join(jsonAttributes, ",") + `]}`
+		jsonLogs := []byte(`{"resourceLogs":[{"scopeLogs":[{"logRecords":[` + strings.TrimSuffix(strings.Repeat(jsonRecord+",", 1024), ",") + `]}]}]}`)
+
+		equal(t, h.otlp("logs", src.token, protobufType, logs).status, 200)
+		equal(t, h.otlp("logs", src.token, jsonType, jsonLogs).status, 200)
+		equal(t, h.count("SELECT COUNT(*) FROM logs WHERE source_id = $1", src.id), int64(2048+1024))
+	})
+}
+
 func TestOtherWorkspacesAndMembers(t *testing.T) {
 	apptest.Each(t, func(t *testing.T, env *apptest.Env) {
 		h := newHarness(t, env)

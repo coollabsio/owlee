@@ -108,6 +108,25 @@ const maxOTLPItems = 16_384
 
 var errTooManyItems = errors.New("the body holds more than " + strconv.Itoa(maxOTLPItems) + " log records or spans")
 
+// maxOTLPElements is the most protobuf messages, or JSON object members and
+// array items, one request can hold: attributes, values, events and links as
+// well as log records and spans. An empty attribute is 2 bytes on the wire
+// and about 120 bytes once decoded, so a 4 MB body of them took 250 MB in
+// protobuf and 1 GB in JSON. At 2^19 a decode allocates at most about 65 MB
+// in protobuf and 360 MB in JSON (100 MB live). Real data spends more than
+// 8 bytes on each element (a key of a few characters and its value), so a
+// body within the default 4 MB OWLEE_OTLP_MAX_BODY_BYTES does not reach it:
+// a batch of 2048 log records with 64 attributes each is about 270,000
+// messages.
+const maxOTLPElements = 1 << 19
+
+var errTooManyElements = errors.New("the body holds more than " + strconv.Itoa(maxOTLPElements) + " attributes, values, events, links or other elements")
+
+// tooLarge is an error that refuses the body with 413.
+func tooLarge(err error) bool {
+	return errors.Is(err, errTooManyItems) || errors.Is(err, errTooManyElements)
+}
+
 // otlpItem is a message that maxOTLPItems counts.
 func otlpItem(md protoreflect.MessageDescriptor) bool {
 	name := md.FullName()
@@ -115,14 +134,15 @@ func otlpItem(md protoreflect.MessageDescriptor) bool {
 }
 
 // decode reads the body into message. A body with more than maxOTLPItems
-// items is errTooManyItems, found before the message is built.
+// items or maxOTLPElements elements is errTooManyItems or
+// errTooManyElements, found before the message is built.
 func decode(body []byte, encoding Encoding, message proto.Message) error {
 	if encoding == Protobuf {
 		err := protoCheck(body, message.ProtoReflect().Descriptor())
 		if err == nil {
 			err = proto.Unmarshal(body, message)
 		}
-		if errors.Is(err, errTooManyItems) {
+		if tooLarge(err) {
 			return err
 		}
 		if err != nil {
@@ -130,7 +150,7 @@ func decode(body []byte, encoding Encoding, message proto.Message) error {
 		}
 		return nil
 	}
-	if err := decodeOTLPJSON(body, message); errors.Is(err, errTooManyItems) {
+	if err := decodeOTLPJSON(body, message); tooLarge(err) {
 		return err
 	} else if err != nil {
 		return errors.New("the body is not valid OTLP JSON: " + err.Error())

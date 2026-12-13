@@ -38,6 +38,9 @@ var jsonFlattened = map[protoreflect.Name]bool{
 }
 
 func decodeOTLPJSON(body []byte, message proto.Message) error {
+	if countJSONElements(body) > maxOTLPElements {
+		return errTooManyElements
+	}
 	root, err := strictjson.Parse(body)
 	if err != nil {
 		return err
@@ -47,6 +50,40 @@ func decodeOTLPJSON(body []byte, message proto.Message) error {
 	}
 	clearInvalidIDs(&root)
 	return decodeStruct(message.ProtoReflect(), root, false)
+}
+
+// countJSONElements counts the object members and array items in body, at
+// most one more than maxOTLPElements, without building the tree. An empty
+// array counts one item. It does not check the syntax.
+func countJSONElements(body []byte) int {
+	count := 0
+	var inArray []bool // the open containers
+	for i := 0; i < len(body) && count <= maxOTLPElements; i++ {
+		switch body[i] {
+		case '"':
+			for i++; i < len(body) && body[i] != '"'; i++ {
+				if body[i] == '\\' {
+					i++
+				}
+			}
+		case '{':
+			inArray = append(inArray, false)
+		case '[':
+			inArray = append(inArray, true)
+			count++
+		case '}', ']':
+			if len(inArray) > 0 {
+				inArray = inArray[:len(inArray)-1]
+			}
+		case ':':
+			count++
+		case ',':
+			if len(inArray) > 0 && inArray[len(inArray)-1] {
+				count++
+			}
+		}
+	}
+	return count
 }
 
 // countJSONItems counts the log records and spans in value, a message md as

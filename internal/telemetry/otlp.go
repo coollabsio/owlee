@@ -559,12 +559,12 @@ func readOTLPBody(a *app.App, r *http.Request) ([]byte, int) {
 	return body, 0
 }
 
-// refuseBody answers a body that does not decode: 413 for too many items,
-// else 400.
+// refuseBody answers a body that does not decode: 413 for too many items or
+// elements, else 400.
 func refuseBody(a *app.App, w http.ResponseWriter, key string, encoding Encoding, err error) {
 	a.TelemetryIntake.Dropped(key, app.DropMalformed)
 	status := http.StatusBadRequest
-	if errors.Is(err, errTooManyItems) {
+	if tooLarge(err) {
 		status = http.StatusRequestEntityTooLarge
 	}
 	otlpError(w, encoding, status, err.Error())
