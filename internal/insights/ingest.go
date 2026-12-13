@@ -348,7 +348,15 @@ func allowedHosts(ctx context.Context, db platform.Querier, siteID, domain strin
 	return hosts, err
 }
 
+// shortLink serves /go/{slug} only on the server's own host. Slugs are unique
+// across workspaces, so on another workspace's link host or status page it
+// would redirect that hostname to any workspace's destination.
 func (s *service) shortLink(w http.ResponseWriter, r *http.Request) error {
+	host, _ := accounts.CleanHost(hostHeader(r))
+	if own, ok := accounts.OriginHost(s.a.Config.PublicOrigin); !ok || own != host {
+		w.WriteHeader(http.StatusNotFound)
+		return nil
+	}
 	s.resolveSlug(w, r, nil, strings.Trim(r.PathValue("slug"), "/"))
 	return nil
 }

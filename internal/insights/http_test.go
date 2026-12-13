@@ -425,6 +425,26 @@ func TestAnotherWorkspaceCannotTakeAGoSlug(t *testing.T) {
 	})
 }
 
+func TestGoLinksAnswerOnlyOnTheServersOwnHost(t *testing.T) {
+	apptest.Each(t, func(t *testing.T, env *apptest.Env) {
+		victim := env.EditorSession(t)
+		attacker := env.EditorSession(t)
+		victimHost := unique("links") + ".test"
+		markVerified(t, env, createLinkHost(t, env, &victim, victimHost))
+		attackerHost := unique("go") + ".test"
+		slug := unique("login")
+		createLink(t, env, &attacker, attackerHost, slug)
+
+		for _, host := range []string{victimHost, attackerHost, "elsewhere.test"} {
+			if got := call(t, env, nil, "GET", "/go/"+slug, nil, "Host", host); got.status != 404 || got.header.Get("Location") != "" {
+				t.Fatalf("%s: %d %v", host, got.status, got.header)
+			}
+		}
+		expect(t, call(t, env, nil, "GET", "/go/"+slug, nil), 307)
+		expect(t, call(t, env, nil, "GET", "/"+slug, nil, "Host", attackerHost), 307)
+	})
+}
+
 func traffic(t *testing.T, env *apptest.Env, session *apptest.Session, siteID string) [2]string {
 	t.Helper()
 	detail := expect(t, call(t, env, session, "GET", "/api/sites/"+siteID, nil), 200).object(t)
