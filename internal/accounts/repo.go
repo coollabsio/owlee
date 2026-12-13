@@ -73,10 +73,24 @@ func revokeToken(ctx context.Context, db platform.Querier, tokenHash string, now
 	return err
 }
 
-func setPassword(ctx context.Context, db platform.Querier, userID platform.ID, passwordHash string, now platform.TimestampMillis) error {
-	_, err := db.ExecContext(ctx, "UPDATE users SET password_hash = $1, updated_at = $2 WHERE id = $3",
-		passwordHash, now.Millis(), userID.String())
-	return err
+// setPassword also uses up every recovery link of the user, so a link mailed
+// before the new password cannot replace it.
+func setPassword(ctx context.Context, db *platform.Database, userID platform.ID, passwordHash string, now platform.TimestampMillis) error {
+	tx, err := db.BeginImmediate(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, "UPDATE users SET password_hash = $1, updated_at = $2 WHERE id = $3",
+		passwordHash, now.Millis(), userID.String()); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx,
+		"UPDATE email_tokens SET used_at = $1 WHERE user_id = $2 AND purpose = $3 AND used_at IS NULL",
+		now.Millis(), userID.String(), string(purposeRecovery)); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 type session struct {

@@ -516,6 +516,38 @@ func TestAuthRecoverySetsThePasswordAndSignsOutEverySession(t *testing.T) {
 	})
 }
 
+func TestAuthANewPasswordEndsEveryEarlierRecoveryLink(t *testing.T) {
+	apptest.Each(t, func(t *testing.T, env *apptest.Env) {
+		authOpen(t, env)
+		email := authEmail("member")
+		_, cookie := authRegister(t, env, email)
+		recoveryLink := func() string {
+			authStatus(t, authCall(t, env, "POST", "/api/auth/recovery", map[string]any{"email": email}, ""),
+				http.StatusAccepted, "ask for a recovery link")
+			return authLinkToken(t, authLastMail(t, env).Text)
+		}
+
+		first, second := recoveryLink(), recoveryLink()
+		reset := authCall(t, env, "POST", "/api/auth/recovery/complete",
+			map[string]any{"token": second, "password": authNewPass}, "")
+		authStatus(t, reset, http.StatusOK, "the second link resets the password")
+		earlier := authCall(t, env, "POST", "/api/auth/recovery/complete",
+			map[string]any{"token": first, "password": "another-new-passphrase"}, "")
+		authStatus(t, earlier, http.StatusUnprocessableEntity, "the first link ends with the reset")
+		authString(t, authAt(earlier.body, "fields", "token"))
+
+		cookie = reset.cookie
+		beforeChange := recoveryLink()
+		changed := authCall(t, env, "POST", "/api/auth/password",
+			map[string]any{"current_password": authNewPass, "new_password": "another-new-passphrase"}, cookie)
+		authStatus(t, changed, http.StatusNoContent, "the password changes")
+		stale := authCall(t, env, "POST", "/api/auth/recovery/complete",
+			map[string]any{"token": beforeChange, "password": "a-third-new-passphrase"}, "")
+		authStatus(t, stale, http.StatusUnprocessableEntity, "a link from before the change ends with it")
+		authStatus(t, authLogin(t, env, email, "another-new-passphrase"), http.StatusOK, "the changed password stays")
+	})
+}
+
 func TestAuthChangingThePasswordKeepsThisSessionAndEndsTheOthers(t *testing.T) {
 	apptest.Each(t, func(t *testing.T, env *apptest.Env) {
 		authOpen(t, env)
@@ -760,6 +792,7 @@ func TestAuthADisabledAccountCannotSignInAndItsSessionsStopWorking(t *testing.T)
 
 func TestAuthAnAdminPasswordResetSignsOutEverySession(t *testing.T) {
 	apptest.Each(t, func(t *testing.T, env *apptest.Env) {
+		authOpen(t, env)
 		admin := authAdmin(t, env)
 		email := authEmail("made")
 		created := authCreateUser(t, env, admin, email)
@@ -767,6 +800,9 @@ func TestAuthAnAdminPasswordResetSignsOutEverySession(t *testing.T) {
 		uri := "/api/admin/users/" + authString(t, authAt(created.body, "id")) + "/password"
 		first := authLogin(t, env, email, authPassword).cookie
 		second := authLogin(t, env, email, authPassword).cookie
+		authStatus(t, authCall(t, env, "POST", "/api/auth/recovery", map[string]any{"email": email}, ""),
+			http.StatusAccepted, "ask for a recovery link")
+		link := authLinkToken(t, authLastMail(t, env).Text)
 
 		weak := authCall(t, env, "PUT", uri, map[string]any{"password": "short"}, admin)
 		authStatus(t, weak, http.StatusUnprocessableEntity, "a short password")
@@ -779,6 +815,9 @@ func TestAuthAnAdminPasswordResetSignsOutEverySession(t *testing.T) {
 		authStatus(t, authMe(t, env, second), http.StatusUnauthorized, "the second session ends")
 		authStatus(t, authLogin(t, env, email, authPassword), http.StatusUnauthorized, "the old password fails")
 		authStatus(t, authLogin(t, env, email, authNewPass), http.StatusOK, "the new password works")
+		stale := authCall(t, env, "POST", "/api/auth/recovery/complete",
+			map[string]any{"token": link, "password": "another-new-passphrase"}, "")
+		authStatus(t, stale, http.StatusUnprocessableEntity, "a recovery link from before the reset ends with it")
 	})
 }
 
