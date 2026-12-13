@@ -495,44 +495,54 @@ func listTraces(a *app.App) app.Handler {
 			app.WriteJSON(w, http.StatusOK, page{Items: []traceItem{}})
 			return nil
 		}
-		f := &filter{}
-		f.sources("s.source_id", sources)
-		start := f.int(saturatingMul(from, 1000))
-		end := f.int(saturatingAdd(saturatingMul(to, 1000), 999))
-		f.push("s.is_entry = 1 AND s.start_us >= " + start + " AND s.start_us <= " + end)
-		for _, t := range terms {
-			f.push(spanTerm(f, t))
-		}
 		startUs, id, ok, err := paging.IntAfter()
 		if err != nil {
 			return err
 		}
-		if ok {
-			if len(id) < 48 {
-				return app.BadRequest("The cursor is not valid for this list")
+		if ok && len(id) < 48 {
+			return app.BadRequest("The cursor is not valid for this list")
+		}
+		read := func(rows *sql.Rows) (traceItem, error) {
+			scanned, err := scanSpan(rows, sources)
+			return scanned.item, err
+		}
+		pages := make([]sourcePage[traceItem], 0, len(sources))
+		for sourceID := range sources {
+			f := &filter{}
+			f.push("s.source_id = " + f.text(sourceID))
+			start := f.int(saturatingMul(from, 1000))
+			end := f.int(saturatingAdd(saturatingMul(to, 1000), 999))
+			f.push("s.is_entry = 1 AND s.start_us >= " + start + " AND s.start_us <= " + end)
+			if ok {
+				start := f.int(startUs)
+				trace := f.text(id[:32])
+				span := f.text(id[32:48])
+				source := f.text(id[48:])
+				f.push("(s.start_us, s.trace_id, s.span_id, s.source_id) < (" + start + ", " + trace + ", " + span + ", " + source + ")")
 			}
-			start := f.int(startUs)
-			trace := f.text(id[:32])
-			span := f.text(id[32:48])
-			source := f.text(id[48:])
-			f.push("(s.start_us, s.trace_id, s.span_id, s.source_id) < (" + start + ", " + trace + ", " + span + ", " + source + ")")
-		}
-		items := []traceItem{}
-		if err := eachRow(r.Context(), a.DB, "SELECT "+spanColumns+" FROM spans s WHERE "+f.clause()+
-			" ORDER BY s.start_us DESC, s.trace_id DESC, s.span_id DESC, s.source_id DESC LIMIT "+strconv.FormatInt(paging.Fetch(), 10),
-			f.binds, func(rows *sql.Rows) error {
-				scanned, err := scanSpan(rows, sources)
-				items = append(items, scanned.item)
+			page, err := traceList.source(r.Context(), a.DB, f, terms, paging.Fetch(), read)
+			if err != nil {
 				return err
-			}); err != nil {
-			return err
+			}
+			pages = append(pages, page)
 		}
-		paged := app.Finish(paging, items, func(item traceItem) app.Cursor {
-			return app.IntCursor(item.startUs, item.TraceID+item.SpanID+item.SourceID)
+		paged := mergePages(paging, pages, func(item traceItem) listKey {
+			return listKey{item.startUs, item.TraceID + item.SpanID + item.SourceID}
 		})
 		app.WriteJSON(w, http.StatusOK, page{Items: paged.Items, NextCursor: paged.NextCursor})
 		return nil
 	}
+}
+
+// traceList reads a page of the trace list from one source. The trace and
+// span ids have a fixed length, so the id of the listKey sorts as they do.
+var traceList = list[traceItem]{
+	table:   "spans s",
+	alias:   "s",
+	columns: spanColumns,
+	key:     "s.start_us, s.trace_id || s.span_id || s.source_id",
+	order:   "s.start_us DESC, s.trace_id DESC, s.span_id DESC, s.source_id DESC",
+	term:    spanTerm,
 }
 
 type spanView struct {

@@ -2,6 +2,7 @@ package telemetry
 
 import (
 	"cmp"
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -120,14 +121,28 @@ func resolveLogScope(r *http.Request, a *app.App, member *app.Member, params log
 func (s *logScope) filter() *filter {
 	f := &filter{}
 	f.sources("l.source_id", s.sources)
-	f.push("l.time_ms >= " + f.int(s.from))
-	if s.to != nil {
-		f.push("l.time_ms <= " + f.int(*s.to))
-	}
+	s.timeRange(f)
 	for _, t := range s.terms {
 		f.push(logTerm(f, t))
 	}
 	return f
+}
+
+func (s *logScope) timeRange(f *filter) {
+	f.push("l.time_ms >= " + f.int(s.from))
+	if s.to != nil {
+		f.push("l.time_ms <= " + f.int(*s.to))
+	}
+}
+
+// logList reads a page of the log list from one source.
+var logList = list[logView]{
+	table:   "logs l",
+	alias:   "l",
+	columns: logColumns,
+	key:     "l.time_ms, l.id",
+	order:   "l.time_ms DESC, l.id DESC",
+	term:    logTerm,
 }
 
 func logTerm(f *filter, t term) string {
@@ -221,44 +236,19 @@ func searchLogs(a *app.App) app.Handler {
 			app.WriteJSON(w, http.StatusOK, logPageView{Items: []logView{}, TailCursor: startCursor})
 			return nil
 		}
-		f := scope.filter()
-		order := "l.time_ms DESC, l.id DESC"
-		var limit int64
 		if after != nil {
+			f := scope.filter()
 			// By id, the order rows were stored in, so the cursor never skips rows of a burst.
 			f.push("l.id > " + f.text(*after))
-			order = "l.id ASC"
-			limit = logPage + 1
-		} else {
-			timeMs, id, ok, err := paging.IntAfter()
-			if err != nil {
+			items := []logView{}
+			if err := eachRow(r.Context(), a.DB, "SELECT "+logColumns+" FROM logs l WHERE "+f.clause()+
+				" ORDER BY l.id ASC LIMIT "+strconv.Itoa(logPage+1), f.binds, func(rows *sql.Rows) error {
+				item, err := scanLog(rows, scope.sources)
+				items = append(items, item)
+				return err
+			}); err != nil {
 				return err
 			}
-			if ok {
-				time := f.int(timeMs)
-				id := f.text(id)
-				f.push("(l.time_ms < " + time + " OR (l.time_ms = " + time + " AND l.id < " + id + "))")
-			}
-			limit = paging.Fetch()
-		}
-		rows, err := a.DB.QueryContext(r.Context(), "SELECT "+logColumns+" FROM logs l WHERE "+f.clause()+
-			" ORDER BY "+order+" LIMIT "+strconv.FormatInt(limit, 10), f.binds...)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		items := []logView{}
-		for rows.Next() {
-			item, err := scanLog(rows, scope.sources)
-			if err != nil {
-				return err
-			}
-			items = append(items, item)
-		}
-		if err := rows.Err(); err != nil {
-			return err
-		}
-		if after != nil {
 			more := len(items) > logPage
 			if more {
 				items = items[:logPage]
@@ -271,11 +261,32 @@ func searchLogs(a *app.App) app.Handler {
 			app.WriteJSON(w, http.StatusOK, logPageView{Items: items, TailCursor: tailCursor, More: more})
 			return nil
 		}
+		timeMs, id, ok, err := paging.IntAfter()
+		if err != nil {
+			return err
+		}
+		read := func(rows *sql.Rows) (logView, error) { return scanLog(rows, scope.sources) }
+		pages := make([]sourcePage[logView], 0, len(scope.sources))
+		for source := range scope.sources {
+			f := &filter{}
+			f.push("l.source_id = " + f.text(source))
+			scope.timeRange(f)
+			if ok {
+				time := f.int(timeMs)
+				id := f.text(id)
+				f.push("(l.time_ms < " + time + " OR (l.time_ms = " + time + " AND l.id < " + id + "))")
+			}
+			page, err := logList.source(r.Context(), a.DB, f, scope.terms, paging.Fetch(), read)
+			if err != nil {
+				return err
+			}
+			pages = append(pages, page)
+		}
+		paged := mergePages(paging, pages, func(item logView) listKey { return listKey{item.TimeMs, item.ID} })
 		tailCursor := startCursor
-		for _, item := range items {
+		for _, item := range paged.Items {
 			tailCursor = max(tailCursor, item.ID)
 		}
-		paged := app.Finish(paging, items, func(item logView) app.Cursor { return app.IntCursor(item.TimeMs, item.ID) })
 		app.WriteJSON(w, http.StatusOK, logPageView{Items: paged.Items, NextCursor: paged.NextCursor, TailCursor: tailCursor})
 		return nil
 	}
@@ -283,7 +294,120 @@ func searchLogs(a *app.App) app.Handler {
 
 // newestFirst is the order of every log page.
 func newestFirst(a, b logView) int {
-	return cmp.Or(cmp.Compare(b.TimeMs, a.TimeMs), cmp.Compare(b.ID, a.ID))
+	return newerFirst(listKey{a.TimeMs, a.ID}, listKey{b.TimeMs, b.ID})
+}
+
+// scanRows bounds a text or attribute search, which no index serves: a list
+// page reads at most the newest scanRows rows of each source after its cursor
+// that match the other terms, as the facets count only facetRows. When the
+// bound cuts a source short, nextCursor is the last row it read, so a page can
+// have fewer rows than its limit, or none, and still name a next page.
+const scanRows = 10_000
+
+// listKey is where a row sorts in a list, newest first: a time, then an id.
+type listKey struct {
+	at int64
+	id string
+}
+
+func newerFirst(a, b listKey) int { return cmp.Or(cmp.Compare(b.at, a.at), cmp.Compare(b.id, a.id)) }
+
+// list is how a newest-first list reads one source. A list over many sources
+// reads each source alone, so each query walks an index of its source in
+// order and stops at the page's limit instead of sorting every row in range.
+type list[T any] struct {
+	// The table and its alias, as in FROM.
+	table, alias string
+	columns      string
+	// The listKey of a row, in SQL.
+	key   string
+	order string
+	term  func(*filter, term) string
+}
+
+// sourcePage is the rows of one source for a list page, newest first. cut is
+// the last row read when the scan bound stopped the search before it read every row.
+type sourcePage[T any] struct {
+	rows []T
+	cut  *listKey
+}
+
+// source reads fetch rows of one source. f holds the source, the range, and the cursor.
+func (l list[T]) source(ctx context.Context, db platform.Querier, f *filter, terms []term, fetch int64,
+	read func(*sql.Rows) (T, error)) (sourcePage[T], error) {
+	var scanned []term
+	for _, t := range terms {
+		if t.kind == termText || t.kind == termAttribute {
+			scanned = append(scanned, t)
+		} else {
+			f.push(l.term(f, t))
+		}
+	}
+	from, where := l.table, f.clause()
+	bounded, boundedBinds := where, len(f.binds)
+	if len(scanned) > 0 {
+		from = "(SELECT * FROM " + l.table + " WHERE " + where + " ORDER BY " + l.order +
+			" LIMIT " + strconv.Itoa(scanRows) + ") " + l.alias
+		f = &filter{binds: f.binds}
+		for _, t := range scanned {
+			f.push(l.term(f, t))
+		}
+		where = f.clause()
+	}
+	var page sourcePage[T]
+	if err := eachRow(ctx, db, "SELECT "+l.columns+" FROM "+from+" WHERE "+where+" ORDER BY "+l.order+
+		" LIMIT "+strconv.FormatInt(fetch, 10), f.binds, func(rows *sql.Rows) error {
+		row, err := read(rows)
+		page.rows = append(page.rows, row)
+		return err
+	}); err != nil {
+		return page, err
+	}
+	if len(scanned) == 0 || int64(len(page.rows)) == fetch {
+		return page, nil
+	}
+	// The last row read, and whether a row follows it.
+	var last []listKey
+	err := eachRow(ctx, db, "SELECT "+l.key+" FROM "+l.table+" WHERE "+bounded+" ORDER BY "+l.order+
+		" LIMIT 2 OFFSET "+strconv.Itoa(scanRows-1), f.binds[:boundedBinds], func(rows *sql.Rows) error {
+		var key listKey
+		err := rows.Scan(&key.at, &key.id)
+		last = append(last, key)
+		return err
+	})
+	if len(last) == 2 {
+		page.cut = &last[0]
+	}
+	return page, err
+}
+
+// mergePages makes one list page of the pages of its sources. Each source read
+// the newest limit + 1 rows after the cursor, so the newest of them all are the
+// page. A source that the scan bound cut has no rows known older than its
+// cut, so the page ends at the newest cut, and the next page starts there.
+func mergePages[T any](paging app.Paging, pages []sourcePage[T], key func(T) listKey) app.Paged[T] {
+	var rows []T
+	var cut *listKey
+	for _, page := range pages {
+		rows = append(rows, page.rows...)
+		if page.cut != nil && (cut == nil || newerFirst(*page.cut, *cut) < 0) {
+			cut = page.cut
+		}
+	}
+	slices.SortFunc(rows, func(a, b T) int { return newerFirst(key(a), key(b)) })
+	cursor := func(row T) app.Cursor { k := key(row); return app.IntCursor(k.at, k.id) }
+	if cut == nil {
+		return app.Finish(paging, rows, cursor)
+	}
+	known := 0
+	for known < len(rows) && newerFirst(key(rows[known]), *cut) <= 0 {
+		known++
+	}
+	if int64(known) > paging.Limit {
+		return app.Finish(paging, rows[:known], cursor)
+	}
+	next := app.IntCursor(cut.at, cut.id).Encode()
+	return app.Paged[T]{Items: append([]T{}, rows[:known]...), NextCursor: &next}
 }
 
 type levelCount struct {
