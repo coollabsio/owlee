@@ -1315,7 +1315,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-Go module golang.org/x/sys v0.50.0 (BSD-3-Clause)
+Go module golang.org/x/sys v0.51.0 (BSD-3-Clause)
 ================================================================================
 
 Copyright 2009 The Go Authors.
@@ -2159,7 +2159,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-npm package @fontsource-variable/geist 5.3.0 (OFL-1.1)
+npm package @fontsource-variable/geist 5.3.1 (OFL-1.1)
 ================================================================================
 
 Copyright 2024 The Geist Project Authors (https://github.com/vercel/geist-font) Geist-Italic[wght].ttf: Copyright 2024 The Geist Project Authors (https://github.com/vercel/geist-font)
@@ -2257,7 +2257,7 @@ FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 
 ================================================================================
-npm package @fontsource-variable/geist-mono 5.3.0 (OFL-1.1)
+npm package @fontsource-variable/geist-mono 5.3.1 (OFL-1.1)
 ================================================================================
 
 Copyright 2024 The Geist Project Authors (https://github.com/vercel/geist-font.git) GeistMono-Italic[wght].ttf: Copyright 2024 The Geist Project Authors (https://github.com/vercel/geist-font.git)
@@ -2355,31 +2355,31 @@ FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 
 ================================================================================
-npm package @rrweb/packer 2.3.1 (MIT)
+npm package @rrweb/packer 2.4.0 (MIT)
 ================================================================================
 
 The package has no license file. Its package.json names the license MIT.
 
 ================================================================================
-npm package @rrweb/replay 2.3.1 (MIT)
+npm package @rrweb/replay 2.4.0 (MIT)
 ================================================================================
 
 The package has no license file. Its package.json names the license MIT.
 
 ================================================================================
-npm package @rrweb/types 2.3.1 (MIT)
+npm package @rrweb/types 2.4.0 (MIT)
 ================================================================================
 
 The package has no license file. Its package.json names the license MIT.
 
 ================================================================================
-npm package @rrweb/utils 2.3.1 (MIT)
+npm package @rrweb/utils 2.4.0 (MIT)
 ================================================================================
 
 The package has no license file. Its package.json names the license MIT.
 
 ================================================================================
-npm package @tanstack/query-core 5.108.4 (MIT)
+npm package @tanstack/query-core 5.108.7 (MIT)
 ================================================================================
 
 MIT License
@@ -2405,7 +2405,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-npm package @tanstack/react-query 5.108.4 (MIT)
+npm package @tanstack/react-query 5.108.7 (MIT)
 ================================================================================
 
 MIT License
@@ -2781,31 +2781,31 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-npm package reicon-react 1.2.6 (MIT)
+npm package reicon-react 1.2.7 (MIT)
 ================================================================================
 
 The package has no license file. Its package.json names the license MIT.
 
 ================================================================================
-npm package rrdom 2.3.1 (MIT)
+npm package rrdom 2.4.0 (MIT)
 ================================================================================
 
 The package has no license file. Its package.json names the license MIT.
 
 ================================================================================
-npm package rrweb 2.3.1 (MIT)
+npm package rrweb 2.4.0 (MIT)
 ================================================================================
 
 The package has no license file. Its package.json names the license MIT.
 
 ================================================================================
-npm package rrweb-player 2.3.1 (MIT)
+npm package rrweb-player 2.4.0 (MIT)
 ================================================================================
 
 The package has no license file. Its package.json names the license MIT.
 
 ================================================================================
-npm package rrweb-snapshot 2.3.1 (MIT)
+npm package rrweb-snapshot 2.4.0 (MIT)
 ================================================================================
 
 The package has no license file. Its package.json names the license MIT.
