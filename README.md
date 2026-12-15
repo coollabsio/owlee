@@ -33,12 +33,6 @@ Owlee is a self-hosted uptime monitor, status page, incident desk, error tracker
 - `owlee backup` copies the database while Owlee runs. An S3 bucket can hold replays and source maps.
 - An update notice tells installation admins about a new release. Turn it off with `OWLEE_UPDATE_CHECK=false`.
 
-## Planned
-
-This feature is not built yet. The idea for metrics, logs, and traces comes from [DataCat](https://github.com/replit/datacat). Their design is in [docs/specs/2026-11-19-observability-design.md](docs/specs/2026-11-19-observability-design.md).
-
-- Metrics. Receive OpenTelemetry (OTLP/HTTP) metrics, show charts, and alert when a value crosses a line.
-
 ## Quick start
 
 ```bash
