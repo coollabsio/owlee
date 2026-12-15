@@ -1055,6 +1055,29 @@ html.dark:not([data-nav-items="flat"]) .menu-item.menu-item-active:hover .menu-i
   animation: modal-panel-in 200ms ease-out;
 }
 
+/* The monthly sponsor card in the bottom corner, styled like a dialog panel. */
+.sponsor-reminder {
+  position: fixed;
+  right: 1rem;
+  bottom: 1rem;
+  z-index: 40;
+  width: min(380px, calc(100vw - 2rem));
+  border-radius: 14px;
+  padding: 1rem;
+  background: var(--ui-panel);
+  color: var(--ui-fg);
+  box-shadow:
+    0 0 0 1px color-mix(in oklab, var(--ui-fg) 10%, transparent),
+    0 10px 30px -10px rgb(0 0 0 / 0.3);
+  animation: modal-panel-in 200ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sponsor-reminder {
+    animation: none;
+  }
+}
+
 @keyframes modal-panel-in {
   from {
     opacity: 0;

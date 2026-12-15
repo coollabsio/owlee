@@ -3,6 +3,7 @@ import { type SyntheticEvent, Suspense, useEffect, useState } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
 import { type Access, account, admin, allowed, home, manage, type NavLinkItem, type Product, products, settings } from "@/app/nav";
 import { NewVersionNotice } from "@/app/NewVersionNotice";
+import { SponsorReminder } from "@/app/SponsorReminder";
 import { CommandPalette, modKeyLabel } from "@/components/command-palette";
 import { ErrorBoundary } from "@/components/error-boundary";
 import { ShortcutHelp } from "@/components/shortcut-help";
@@ -406,6 +407,7 @@ export function Shell() {
       <CommandPalette open={searchOpen} onClose={() => setSearchOpen(false)} onShowShortcuts={showShortcuts} />
       <ShortcutHelp open={helpOpen} onClose={() => setHelpOpen(false)} />
       <IconTooltips />
+      <SponsorReminder />
       <NewVersionNotice />
     </div>
   );
