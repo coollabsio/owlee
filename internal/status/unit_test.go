@@ -284,6 +284,34 @@ func TestDiscordContentCannotMention(t *testing.T) {
 	}
 }
 
+func TestTelegramBodyIsPlainTextWithOptionalThread(t *testing.T) {
+	if got := string(telegramBody("-1001234", "", "a <b> & c")); got != `{"chat_id":"-1001234","text":"a <b> & c"}` {
+		t.Fatalf("telegram body = %s", got)
+	}
+	if got := string(telegramBody("@ops", "42", "hi")); got != `{"chat_id":"@ops","message_thread_id":42,"text":"hi"}` {
+		t.Fatalf("telegram body with thread = %s", got)
+	}
+	long := string(telegramBody("1", "", strings.Repeat("x", 5000)))
+	if want := `{"chat_id":"1","text":"` + strings.Repeat("x", 4000) + `"}`; long != want {
+		t.Fatalf("long telegram body has %d bytes", len(long))
+	}
+}
+
+func TestTelegramFailureHidesTheToken(t *testing.T) {
+	const token = "123456:ABC-def_789"
+	failed := telegramFailure(&failure{reason: "error sending request: Post https://api.telegram.org/bot" + token + "/sendMessage: EOF", transient: true}, token)
+	if strings.Contains(failed.reason, token) || !strings.Contains(failed.reason, "/bot<token>/sendMessage") || !failed.transient {
+		t.Fatalf("failure = %+v", failed)
+	}
+	failed = telegramFailure(httpFailure(http.StatusBadRequest, "Telegram"), token)
+	if failed.reason != "Telegram returned HTTP 400 Bad Request. Check the chat ID and the message thread ID." || failed.transient {
+		t.Fatalf("failure = %+v", failed)
+	}
+	if telegramFailure(nil, token) != nil {
+		t.Fatal("a sent message has no failure")
+	}
+}
+
 func TestPayloadJSONOmitsAbsentPartsAndKeepsNulls(t *testing.T) {
 	message := "down <now> & then "
 	payload := NotificationPayload{

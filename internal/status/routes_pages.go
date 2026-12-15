@@ -1302,8 +1302,8 @@ func validEmail(email string) bool {
 }
 
 // validateChannel returns the channel's name, provider, and config. Responses
-// never carry a channel's URL or secret, so on update an omitted or blank
-// `url` or `secret` keeps the saved one while the provider stays the same.
+// never carry a channel's URL, secret, or bot token, so on update an omitted or blank
+// `url`, `secret`, `token`, or `chat_id` keeps the saved one while the provider stays the same.
 func validateChannel(body *channelBody, existing *Channel, allowPrivate bool) (*Channel, error) {
 	name := strings.TrimSpace(body.Name)
 	if name == "" || utf8.RuneCountInString(name) > 80 {
@@ -1346,10 +1346,49 @@ func validateChannel(body *channelBody, existing *Channel, allowPrivate bool) (*
 			return nil, err
 		}
 		channel.Config = map[string]any{"url": target}
+	case "telegram":
+		token, chatID := field("token"), field("chat_id")
+		// A blank thread ID clears the saved one.
+		threadID := strings.TrimSpace(text(given, "thread_id"))
+		switch {
+		case !validTelegramToken(token):
+			return nil, app.Field("config", "Enter the bot token from @BotFather, as 123456:ABC-DEF.")
+		case !validTelegramChat(chatID):
+			return nil, app.Field("config", "Enter the chat ID as a number, such as -1001234567890, or a channel as @name.")
+		case threadID != "" && !allDigits(threadID, 18):
+			return nil, app.Field("config", "Enter the message thread ID as a number, or leave it blank.")
+		}
+		channel.Config = map[string]any{"token": token, "chat_id": chatID, "thread_id": threadID}
 	default:
-		return nil, app.Field("provider", "Use email, webhook, slack, or discord.")
+		return nil, app.Field("provider", "Use email, webhook, slack, discord, or telegram.")
 	}
 	return channel, nil
+}
+
+// validTelegramToken also keeps the token, which goes in the request path,
+// free of `/`, `?`, and other characters that would change the URL.
+func validTelegramToken(token string) bool {
+	id, secret, found := strings.Cut(token, ":")
+	return found && allDigits(id, 20) && secret != "" && len(secret) <= 100 &&
+		!strings.ContainsFunc(secret, func(r rune) bool {
+			return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_' || r == '-')
+		})
+}
+
+// validTelegramChat takes a user, group, or channel ID, which is negative for
+// groups and channels, or the `@name` of a public channel.
+func validTelegramChat(chat string) bool {
+	if name, ok := strings.CutPrefix(chat, "@"); ok {
+		return len(name) >= 4 && len(name) <= 32 &&
+			!strings.ContainsFunc(name, func(r rune) bool {
+				return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_')
+			})
+	}
+	return allDigits(strings.TrimPrefix(chat, "-"), 20)
+}
+
+func allDigits(value string, limit int) bool {
+	return value != "" && len(value) <= limit && !strings.ContainsFunc(value, func(r rune) bool { return r < '0' || r > '9' })
 }
 
 func requireHTTPURL(target string, allowPrivate bool) (string, error) {
