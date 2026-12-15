@@ -1,6 +1,6 @@
 # Conformance suite
 
-Black-box tests for the `owlee` binary. Each test starts the binary named by `OWLEE_BIN` as a subprocess on a free port with its own database, then drives it over HTTP and the CLI.
+Black-box tests for the `owlee` binary. Each test starts the binary named by `OWLEE_BIN` with its own database and drives it over HTTP and the CLI.
 
 ## Run
 
@@ -10,11 +10,9 @@ cd conformance
 OWLEE_BIN=$PWD/../bin/owlee go test ./...
 ```
 
-`./scripts/dev conformance` builds the binary and runs the suite.
+`./scripts/dev conformance` does the same. A full run takes about two minutes. Add `-short` to skip the slow agent test.
 
-The full run takes about two minutes. One test waits out the 120 second agent grace period. Add `-short` to skip it.
-
-To run on Postgres, also set `OWLEE_TEST_POSTGRES_URL` to a server URL whose user can create databases. Each test gets a fresh database, dropped when the test ends. Tests run in parallel and each server opens its own pool, so the default limit of 100 connections is too low. Start the server with a higher `max_connections`:
+To run on Postgres, also set `OWLEE_TEST_POSTGRES_URL` to a server whose user can create databases. Each test gets its own database. The default limit of 100 connections is too low, so raise `max_connections`:
 
 ```sh
 docker run --rm -d --name owlee-conformance-pg -p 127.0.0.1:25432:5432 \
@@ -23,11 +21,9 @@ OWLEE_TEST_POSTGRES_URL='postgres://owlee:owlee@127.0.0.1:25432/postgres?sslmode
 OWLEE_BIN=$PWD/../bin/owlee go test ./...
 ```
 
-The harness reads `/proc` to confirm that the started process owns its port, so another test's server never answers in its place. Off Linux it skips that check.
-
 ## Layout
 
-- `harness/` starts the server (`harness.Start`) and creates callers. `Owner` completes setup with the token from the `Initial setup URL` line on stderr. `Editor` and `Member` are invited accounts. `Editor` owns its own workspace and `Member` reads someone else's.
+- `harness/` starts the server (`harness.Start`) and creates callers: `Owner` completes setup, `Editor` owns its own workspace, and `Member` reads someone else's.
 - One package per area (`auth/`, `flow/`, `errors/`, and so on).
 
-Some behavior has no HTTP or CLI path, such as time passing or a scheduler tick. Those tests use environment variables, short real waits, or direct SQL on the test database. Each such place carries a `// hook:` comment, so `grep -rn '// hook:' conformance` lists them all.
+Behavior without an HTTP or CLI path, such as a scheduler tick, uses environment variables, short waits, or direct SQL. Each such place has a `// hook:` comment: `grep -rn '// hook:' conformance` lists them.

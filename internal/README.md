@@ -1,9 +1,8 @@
 # Go packages
 
-`go.mod`, `internal/platform`, `internal/app`, `internal/quota`, `internal/server`,
-`internal/apptest`, and `cmd/owlee` are the shared base: a change there reaches
-every package, so run all of `go test ./...` and the conformance suite after
-it. Read `CONVENTIONS.md` before you write code.
+Read `CONVENTIONS.md` before you write code. `go.mod`, `internal/platform`, `internal/app`, `internal/quota`,
+`internal/server`, `internal/apptest`, and `cmd/owlee` are the shared base: after a change there, run all of
+`go test ./...` and the conformance suite.
 
 ## Import order
 
@@ -20,7 +19,7 @@ A package may import the packages above it in this list, and no package below it
 9. `internal/ops`
 10. `internal/server`, `internal/apptest`, `cmd/owlee`
 
-A call that goes up this list is a field of `app.Hooks`. The owner sets it in `Register`.
+A call that goes up this list is a field of `app.Hooks`, which the owner sets in `Register`.
 
 | Hook | Set by | Called by |
 |---|---|---|
@@ -53,24 +52,14 @@ A call that goes up this list is a field of `app.Hooks`. The owner sets it in `R
 | `insights` | web analytics, PostHog intake, short links, bot and browser detection |
 | `errortrack` | Sentry-compatible error and replay intake, issues, source maps |
 | `telemetry` | OTLP logs and traces |
-| `ops` | dashboard, MCP, OpenAPI, retention, demo seed |
-| `storage` | the S3 client, bucket settings, `/admin/storage*`, the mover and the sweep (`storage.Tick`, which the `status` scheduler calls each tick), and `storage.Read` for blobs in `s3` |
+| `ops` | dashboard, MCP, OpenAPI (embedded through `openapi.V1`), retention, demo seed |
+| `storage` | the S3 client, bucket settings, `/admin/storage*`, the mover and the sweep (`storage.Tick`, called each scheduler tick), and `storage.Read` for blobs in `s3` |
 
-`errortrack/sourcemap` builds the lookup cache for a minified file and its
-source map, and finds the function name of a position with its own JavaScript
-lexer and parser (`scopes_parse*.go`). `TestScopesOracle` compares the names
-with the output of the reference implementation when `SCOPES_ORACLE` names that
-output.
-
-Notes on the split:
-
-- `status` sends channel mail through the SMTP transport that `accounts` exports.
-- `status` imports `accounts` for domain verification of status page hostnames. `accounts` also holds `CleanHost`, `DNSName` and `ClaimHost`, which status pages and short-link hosts share, so a hostname serves one of them only. Its proxy endpoints list the custom hostnames of both: `GET /api/tls-allowed` (Caddy on-demand TLS) and `GET /api/traefik` (Traefik HTTP provider).
-- `insights` imports `accounts` for domain verification.
-- `errortrack` imports `insights` for host and bot checks (`HostOf`, `IsBot`, `IsLocalHost`, `RequestHost`, `HostAllowed`), `ParseUserAgent`, and `HeaderText`. It imports `status` to deliver notifications and `telemetry` to check whether a trace has spans.
-- `ops` imports `status` for `PageBanner` and `WithoutSecrets` (the dashboard), and calls `App.AuthenticateToken` for MCP.
-- `internal/scrub` is called by `errortrack`, `telemetry`, and `insights`. Its four functions (`RawEvent`, `IsSensitive`, `Query`, `Text`) keep their signatures.
-- `ops` embeds the OpenAPI document through `openapi` (`openapi.V1`).
+- `accounts` holds `CleanHost`, `DNSName` and `ClaimHost`, which status pages and short links share, so a hostname
+  serves one of them only. Its `GET /api/tls-allowed` (Caddy) and `GET /api/traefik` list the custom hostnames of both.
+- `internal/scrub` keeps the signatures of `RawEvent`, `IsSensitive`, `Query`, and `Text`.
+- `errortrack/sourcemap` has its own JavaScript parser for function names. `TestScopesOracle` compares them with the
+  reference implementation's output when `SCOPES_ORACLE` names that output.
 
 ## Fixed entry points
 

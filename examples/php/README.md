@@ -8,4 +8,4 @@ composer install
 SENTRY_DSN='http://<public_key>@127.0.0.1:43123/<project_id>' php index.php
 ```
 
-The script captures one `RuntimeException` manually, then throws an uncaught `InvalidArgumentException`. Both should show up as issues in Owlee, with stack frames and context lines.
+The script sends a `RuntimeException` and an uncaught `InvalidArgumentException`. Both appear as issues in Owlee.

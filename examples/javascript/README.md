@@ -8,12 +8,12 @@ npm install
 SENTRY_DSN='http://<public_key>@127.0.0.1:43123/<project_id>' npm run node
 ```
 
-The Node script captures a handled `TypeError`, flushes it, then throws an uncaught `Error`.
+The Node script sends a handled `TypeError` and an uncaught `Error`.
 
-Browser page:
+For the browser SDK:
 
 ```bash
 SENTRY_DSN='http://<public_key>@127.0.0.1:43123/<project_id>' npm run browser
 ```
 
-Open the printed URL and click **Capture error** or **Throw error**.
+Open the printed URL and click `Capture error` or `Throw error`.

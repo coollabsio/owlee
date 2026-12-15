@@ -1,6 +1,6 @@
 # Configuration
 
-Owlee reads these environment variables. Production is `OWLEE_ENV` unset or `production`. The Docker image sets `OWLEE_ENV`, `OWLEE_BIND`, `OWLEE_PORT`, and `OWLEE_DATABASE_PATH`. [`.env.example`](../.env.example) has the same list with comments. A value that does not parse stops the start with an error that names the variable, except `OWLEE_LOG`, which then falls back to `info`.
+Owlee reads these environment variables. [`.env.example`](../.env.example) has the same list with comments. A value that does not parse stops the start with an error that names the variable.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
@@ -10,20 +10,20 @@ Owlee reads these environment variables. Production is `OWLEE_ENV` unset or `pro
 | `OWLEE_APP_KEY` | required in production | Encrypts saved secrets, base64 of 32 bytes |
 | `OWLEE_DATABASE_PATH` | `data/owlee.sqlite` (`/var/lib/owlee/owlee.sqlite` in the image) | SQLite file |
 | `OWLEE_DATABASE_URL` | none | `postgres://` URL. Selects Postgres ([Postgres](install.md#postgres)) |
-| `OWLEE_LOG` | `info` | Filters the server log: `level` and `target=level`, such as `info,platform/config=debug`. A target is the Go package and file, such as `platform` or `platform/config`. `OWLEE_LOG=info,server/access=debug` adds one line per request with its method, route, status, duration and size; query strings, headers and bodies are never logged. Keep `info,` in front: a value with only `server/access=debug` turns every other log line off |
+| `OWLEE_LOG` | `info` | Log filter: `level` and `target=level`, such as `info,platform/config=debug`. `info,server/access=debug` logs one line per request. Keep `info,` in front, or every other line turns off. An invalid value falls back to `info` |
 | `OWLEE_SMTP_HOST`, `OWLEE_SMTP_PORT`, `OWLEE_SMTP_USERNAME`, `OWLEE_SMTP_PASSWORD`, `OWLEE_SMTP_FROM` | none, port `587` | Mail server. `OWLEE_SMTP_FROM` is required with `OWLEE_SMTP_HOST` |
-| `OWLEE_S3_BUCKET`, `OWLEE_S3_ENDPOINT`, `OWLEE_S3_ACCESS_KEY_ID`, `OWLEE_S3_SECRET_ACCESS_KEY` | none | The bucket for replays and source maps ([Object storage](install.md#object-storage)). `OWLEE_S3_BUCKET` turns it on, and the other three are required with it. They replace the bucket saved in Admin |
-| `OWLEE_S3_REGION`, `OWLEE_S3_PREFIX`, `OWLEE_S3_PATH_STYLE` | `us-east-1`, none, `false` | Region, key prefix, and `endpoint/bucket/key` URLs for MinIO and other services that do not support bucket names in the hostname |
+| `OWLEE_S3_BUCKET`, `OWLEE_S3_ENDPOINT`, `OWLEE_S3_ACCESS_KEY_ID`, `OWLEE_S3_SECRET_ACCESS_KEY` | none | The bucket for replays and source maps ([Object storage](install.md#object-storage)). `OWLEE_S3_BUCKET` turns it on and requires the other three. They replace the bucket saved in Admin |
+| `OWLEE_S3_REGION`, `OWLEE_S3_PREFIX`, `OWLEE_S3_PATH_STYLE` | `us-east-1`, none, `false` | Region, key prefix, and path-style URLs (for MinIO and similar) |
 | `OWLEE_S3_BLOBS` | `true` | New replays and source maps move to the bucket. `false` moves every file back to the database |
 | `OWLEE_ARGON_MEMORY_KIB` | `19456` | Memory of each new password hash (Argon2id), in KiB. Production refuses less than `19456` |
 | `OWLEE_PROXY_HOPS` | `0` | Proxies in front of Owlee that add to `X-Forwarded-For` ([Reverse proxy and TLS](install.md#reverse-proxy-and-tls)) |
-| `OWLEE_TRAEFIK_TOKEN` | none | Turns on `GET /api/traefik`, the Traefik HTTP provider endpoint for custom hostnames. Traefik sends it as a bearer token. 32 or more characters ([Custom hostnames with Traefik](install.md#custom-hostnames-with-traefik)) |
+| `OWLEE_TRAEFIK_TOKEN` | none | Turns on `GET /api/traefik` for custom hostnames. Traefik sends it as a bearer token. 32 or more characters ([Custom hostnames with Traefik](install.md#custom-hostnames-with-traefik)) |
 | `OWLEE_TRAEFIK_UPSTREAM` | required with `OWLEE_TRAEFIK_TOKEN` | The URL at which Traefik reaches Owlee, such as `http://owlee:8080` |
-| `OWLEE_TRAEFIK_CERT_RESOLVER`, `OWLEE_TRAEFIK_HTTP_ENTRYPOINT`, `OWLEE_TRAEFIK_HTTPS_ENTRYPOINT` | `letsencrypt`, `http`, `https` (the Coolify names) | The certificate resolver and entry points of the routers that Owlee gives Traefik |
+| `OWLEE_TRAEFIK_CERT_RESOLVER`, `OWLEE_TRAEFIK_HTTP_ENTRYPOINT`, `OWLEE_TRAEFIK_HTTPS_ENTRYPOINT` | `letsencrypt`, `http`, `https` | Certificate resolver and entry points of the Traefik routers |
 | `OWLEE_TRUSTED_PROXIES` | loopback and private networks | Peers whose forwarding headers are read. `none` trusts no peer |
-| `OWLEE_CONNECTIVITY_TARGETS` | `1.1.1.1:443,8.8.8.8:443,9.9.9.9:443` | Hosts that prove the Owlee host has network, or `off` |
-| `OWLEE_ALLOW_PRIVATE_WEBHOOKS` | `true` in development, `false` in production | Webhook, Slack, and Discord channels may send to private addresses, but never to link-local or cloud metadata addresses |
-| `OWLEE_UPDATE_CHECK` | `true` | Asks the coolLabs CDN for the latest release ([Upgrading](install.md#upgrading)) |
+| `OWLEE_CONNECTIVITY_TARGETS` | `1.1.1.1:443,8.8.8.8:443,9.9.9.9:443` | Hosts that show the Owlee host has network, or `off` |
+| `OWLEE_ALLOW_PRIVATE_WEBHOOKS` | `true` in development, `false` in production | Webhook, Slack, and Discord channels may send to private addresses. Link-local and cloud metadata addresses stay blocked |
+| `OWLEE_UPDATE_CHECK` | `true` | Checks for a new release ([Upgrading](install.md#upgrading)) |
 | `OWLEE_GEOIP_PATH` | none | City `.mmdb` file for analytics locations |
 | `OWLEE_ANALYTICS_GEO` | `city` | Finest location stored: `city`, `region`, `country`, or `off` |
 | `OWLEE_DOMAIN_RECHECK_SECS` | `3600` | How often verified domains are checked again (60 or more) |
@@ -52,6 +52,6 @@ Owlee reads these environment variables. Production is `OWLEE_ENV` unset or `pro
 | `OWLEE_LOGIN_RATE_ACCOUNT_PER_MIN`, `OWLEE_LOGIN_RATE_ACCOUNT_BURST` | `1`, `5` | Failed passwords per account and client address |
 | `OWLEE_AGENT_SERVER`, `OWLEE_AGENT_TOKEN`, `OWLEE_AGENT_CONFIG` | none | `owlee agent`: the server URL, the token, and a TOML file ([Agents](usage.md#agents)) |
 | `OWLEE_AGENT_CHECK_<n>_<KEY>` | none | `owlee agent`: one check in the environment ([Agents](usage.md#agents)) |
-| `OWLEE_TEST_POSTGRES_URL`, `OWLEE_TEST_MYSQL_URL` | none | Tests only: the Postgres server for `go test` and the conformance suite, and a MySQL server for the MySQL probe test |
+| `OWLEE_TEST_POSTGRES_URL`, `OWLEE_TEST_MYSQL_URL` | none | Tests only: Postgres and MySQL servers ([Development](development.md#tests)) |
 
-`deploy/compose.yaml` also reads `OWLEE_IMAGE` and `OWLEE_DB_PASSWORD`. The binary does not.
+`deploy/compose.yaml` also reads `OWLEE_IMAGE` and `OWLEE_DB_PASSWORD`.
