@@ -34,7 +34,7 @@ An agent checks targets that the Owlee server cannot reach, for example a databa
 
 The checks are in environment variables or a config file on the agent host. The server cannot add or change agent checks, so a compromised dashboard cannot make an agent connect to other hosts. Passwords stay on the agent host. The agent judges each check and sends only the status, the status code, the latency, and the error. It never sends a response body.
 
-1. In the web app, open **Agents** and create an agent. Copy the token. The token is shown once.
+1. In the web app, open **Agents** and create an agent. Copy the token. The token is shown once. The dialog builds the Docker, Compose, or Linux (systemd) setup from the checks that you enter, with a `<password>` placeholder that you replace on the host, and shows when the agent connects.
 2. Start the agent. Set each check as `OWLEE_AGENT_CHECK_<n>_<KEY>` environment variables, where `<n>` is a number and `<KEY>` is a key from the table in upper case:
 
    ```bash

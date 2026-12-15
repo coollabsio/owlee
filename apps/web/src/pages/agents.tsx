@@ -1,9 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, Fragment, useState } from "react";
+import { Link } from "react-router";
+import { X } from "reicon-react";
 import { type Column, DataTable } from "@/components/data-table";
-import { Button, CopyButton, ConfirmDialog, Dialog, Empty, ErrorText, Field, FilterChips, FilterValue, Input, LayerCard, PageHeader, RowActions, Spinner, StatusBadge } from "@/components/ui";
+import { Button, CopyButton, ConfirmDialog, Dialog, Empty, ErrorText, Field, FilterChips, FilterValue, Input, LayerCard, PageHeader, RowActions, Segmented, Select, Spinner, StatusBadge, Switch } from "@/components/ui";
 import { ProjectField, ProjectTag } from "@/components/project";
 import { type Agent, ApiError, api, createAgent, type CreatedAgent, deleteAgent, renameAgent, rotateAgentToken } from "@/lib/api";
+import { type AgentCheckDraft, agentSnippet, CHECK_TYPES, type CheckType, type SetupFormat, usesPassword } from "@/lib/agent-setup";
 import { useCanEdit } from "@/lib/me";
 import { useListScope, useProjectChoice } from "@/lib/workspace";
 import { timeAgo } from "@/lib/utils";
@@ -99,7 +102,7 @@ export function AgentsPage() {
         description={created ? "Copy the token now. Owlee stores only its hash and cannot show it again." : "The name is shown as the check region."}
         onClose={closeNew}
       >
-        {created ? <AgentSetup token={created.token} onDone={closeNew} /> : open ? <NewAgentForm onCreated={setCreated} /> : null}
+        {created ? <AgentSetup token={created.token} connecting={created} onDone={closeNew} /> : open ? <NewAgentForm onCreated={setCreated} /> : null}
       </Dialog>
       <Dialog
         open={canEdit && viewing !== null}
@@ -159,16 +162,6 @@ function NewAgentForm({ onCreated }: { onCreated: (agent: CreatedAgent) => void 
     </form>
   );
 }
-
-const exampleChecks = [
-  "OWLEE_AGENT_CHECK_1_NAME='Main DB'",
-  "OWLEE_AGENT_CHECK_1_TYPE=postgres",
-  "OWLEE_AGENT_CHECK_1_TARGET=localhost:5432",
-  "OWLEE_AGENT_CHECK_1_USER=status",
-  "OWLEE_AGENT_CHECK_1_PASSWORD=...",
-  "OWLEE_AGENT_CHECK_1_DATABASE=app",
-  "OWLEE_AGENT_CHECK_1_INTERVAL=30",
-];
 
 function RenameAgentForm({ agent, onRenamed }: { agent: Agent; onRenamed: (agent: Agent) => void }) {
   const client = useQueryClient();
@@ -234,26 +227,118 @@ function AgentDetails({ agent, onRenamed, onDone }: { agent: Agent; onRenamed: (
   );
 }
 
-function AgentSetup({ token, onDone }: { token: string | null; onDone: () => void }) {
-  const origin = window.location.origin;
-  const shown = token ?? "<token>";
-  const docker = `docker run -d --name owlee-agent --restart unless-stopped --no-healthcheck -e OWLEE_AGENT_SERVER=${origin} -e OWLEE_AGENT_TOKEN=${shown} ${exampleChecks.map((variable) => `-e ${variable}`).join(" ")} ghcr.io/coollabsio/owlee:latest agent`;
-  const binary = [
-    "base=https://github.com/coollabsio/owlee/releases/latest/download",
-    'curl -fsSL -O "$base/owlee-$(uname -m)-linux" -O "$base/SHA256SUMS"',
-    "sha256sum -c --ignore-missing SHA256SUMS",
-    'mv "owlee-$(uname -m)-linux" owlee && chmod +x owlee',
-    `${exampleChecks.join(" ")} ./owlee agent --server ${origin} --token ${shown}`,
-  ].join("\n");
+const FORMATS: { value: SetupFormat; label: string }[] = [
+  { value: "docker", label: "Docker" },
+  { value: "compose", label: "Compose" },
+  { value: "systemd", label: "Linux (systemd)" },
+];
+
+const FORMAT_HINTS: Record<SetupFormat, string> = {
+  docker: "Replace <network> with the Docker network of the targets, and use their container names as targets.",
+  compose: "Paste it under services: of the compose file that runs the targets, and use their service names as targets.",
+  systemd: "Run it as root on the host.",
+};
+
+const TYPE_OPTIONS = (Object.keys(CHECK_TYPES) as CheckType[]).map((type) => ({ value: type, label: CHECK_TYPES[type].label }));
+
+function AgentSetup({ token, connecting, onDone }: { token: string | null; connecting?: Agent; onDone: () => void }) {
+  const [checks, setChecks] = useState<AgentCheckDraft[]>([{ name: "Main DB", type: "postgres", target: "localhost:5432", user: "status", database: "app", password: true }]);
+  const [format, setFormat] = useState<SetupFormat>("docker");
+  const snippet = agentSnippet(format, { server: window.location.origin, token: token ?? "<token>", checks });
+  const hasPassword = checks.some(usesPassword);
+
+  function update(index: number, change: Partial<AgentCheckDraft>) {
+    setChecks(checks.map((check, i) => (i === index ? { ...check, ...change } : check)));
+  }
+  function changeType(index: number, type: CheckType) {
+    const check = checks[index];
+    const spec = CHECK_TYPES[type];
+    update(index, {
+      type,
+      ...(check.target === CHECK_TYPES[check.type].target ? { target: spec.target } : {}),
+      ...(spec.user === "optional" ? { user: "" } : {}),
+    });
+  }
+
   return (
     <div className="flex flex-col gap-4">
       {token ? <Snippet label="Token" value={token} /> : null}
-      <p className="text-[0.75rem] text-[var(--ui-fg-faint)]">Each check is a set of OWLEE_AGENT_CHECK_&lt;n&gt;_&lt;KEY&gt; variables. TYPE is http, tcp, postgres, mysql, or redis. Add more checks with 2, 3, and so on. Passwords stay on the agent host.</p>
-      <Snippet label="Docker" value={docker} />
-      <Snippet label="Binary" value={binary} />
+      <div>
+        <div className="grid grid-cols-1 items-center gap-2 sm:grid-cols-[9rem_9rem_minmax(0,1fr)_7rem_7rem_2rem]">
+          {["Name", "Type", "Target", "User", "Database", ""].map((label) => (
+            <div key={label} className="field-label mb-0 hidden sm:block">{label}</div>
+          ))}
+          {checks.map((check, index) => {
+            const spec = CHECK_TYPES[check.type];
+            return (
+              <Fragment key={index}>
+                <Input value={check.name} onChange={(event) => update(index, { name: event.target.value })} placeholder="Name" aria-label={`Check ${index + 1} name`} />
+                <Select value={check.type} options={TYPE_OPTIONS} onChange={(type) => changeType(index, type)} aria-label={`Check ${index + 1} type`} />
+                <Input value={check.target} onChange={(event) => update(index, { target: event.target.value })} placeholder={spec.target} aria-label={`Check ${index + 1} target`} />
+                {spec.user ? (
+                  <Input value={check.user} onChange={(event) => update(index, { user: event.target.value })} placeholder={spec.user === "required" ? "User" : "Optional"} aria-label={`Check ${index + 1} user`} />
+                ) : <div className="hidden sm:block" />}
+                {spec.database ? (
+                  <Input value={check.database} onChange={(event) => update(index, { database: event.target.value })} placeholder="Database" aria-label={`Check ${index + 1} database`} />
+                ) : spec.password === "optional" ? (
+                  <label className="flex items-center gap-2 text-[0.75rem] text-[var(--ui-fg-dim)]">
+                    <Switch checked={check.password} onCheckedChange={(password) => update(index, { password })} aria-label={`Check ${index + 1} uses a password`} />
+                    Password
+                  </label>
+                ) : <div className="hidden sm:block" />}
+                {checks.length > 1 ? (
+                  <Button variant="ghost" aria-label={`Remove check ${index + 1}`} onClick={() => setChecks(checks.filter((_, i) => i !== index))}>
+                    <X className="size-3.5" />
+                  </Button>
+                ) : <div className="hidden sm:block" />}
+              </Fragment>
+            );
+          })}
+        </div>
+        <Button size="sm" className="mt-2" onClick={() => setChecks([...checks, { name: "", type: "http", target: CHECK_TYPES.http.target, user: "", database: "", password: true }])}>Add check</Button>
+      </div>
+      <div className="flex flex-col gap-2">
+        <div>
+          <Segmented aria-label="Setup method" value={format} options={FORMATS} onChange={setFormat} />
+        </div>
+        <Snippet label="Setup" value={snippet} />
+        <p className="text-[0.75rem] text-[var(--ui-fg-faint)]">
+          {hasPassword ? "Replace <password> on the host, so passwords never leave it. " : ""}
+          {FORMAT_HINTS[format]}
+        </p>
+      </div>
+      {connecting ? <ConnectStatus agent={connecting} /> : null}
       <div className="flex justify-end">
         <Button variant="highlighted" onClick={onDone}>Done</Button>
       </div>
+    </div>
+  );
+}
+
+function ConnectStatus({ agent }: { agent: Agent }) {
+  const query = useQuery({
+    queryKey: ["agents", "connect", agent.id],
+    queryFn: () => api<Agent[]>("/api/agents"),
+    // Polls until the first monitors exist too, because the heartbeat can arrive before the agent has sent its checks.
+    refetchInterval: (state) => {
+      const current = state.state.data?.find((item) => item.id === agent.id);
+      return current?.online && current.monitor_count > 0 ? false : 3000;
+    },
+  });
+  const current = query.data?.find((item) => item.id === agent.id);
+  return (
+    <div className="flex items-center gap-2 rounded-lg border border-[var(--ui-control-border)] p-2.5 text-[0.8125rem]" aria-live="polite">
+      {current?.online ? (
+        <>
+          <StatusBadge tone="success">Connected · {current.monitor_count} {current.monitor_count === 1 ? "monitor" : "monitors"}</StatusBadge>
+          <Link className="ml-auto text-[var(--ui-accent-light)]" to="/monitors">View monitors</Link>
+        </>
+      ) : (
+        <>
+          <Spinner />
+          <span className="text-[var(--ui-fg-dim)]">Waiting for {agent.name} to connect…</span>
+        </>
+      )}
     </div>
   );
 }
