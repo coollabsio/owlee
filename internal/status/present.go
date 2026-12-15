@@ -506,8 +506,9 @@ func presentChannel(channel *Channel, monitorIDs []platform.ID, deliveries []Del
 	return response
 }
 
-// maskedConfig shows editors the recipient, the URL's origin, and whether a
-// secret is set. Webhook URLs and signing secrets are credentials.
+// maskedConfig shows editors the recipient, the URL's origin, the Telegram
+// chat, and whether a secret is set. Webhook URLs, signing secrets, and bot
+// tokens are credentials.
 func maskedConfig(channel *Channel) map[string]any {
 	if channel.Config == nil {
 		return map[string]any{"unreadable": true}
@@ -521,6 +522,8 @@ func maskedConfig(channel *Channel) map[string]any {
 		return map[string]any{"to": text("to")}
 	case "webhook":
 		return map[string]any{"url_preview": urlPreview(text("url")), "has_secret": text("secret") != ""}
+	case "telegram":
+		return map[string]any{"chat_id": text("chat_id"), "thread_id": text("thread_id"), "has_token": text("token") != ""}
 	default:
 		return map[string]any{"url_preview": urlPreview(text("url"))}
 	}

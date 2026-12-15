@@ -7,7 +7,7 @@ import { useCanEdit } from "@/lib/me";
 import { useListScope } from "@/lib/workspace";
 import { formatTime, providerLabel } from "@/lib/utils";
 
-const providers = ["email", "webhook", "slack", "discord"] as const;
+const providers = ["email", "webhook", "slack", "discord", "telegram"] as const;
 
 export function NotificationsPage() {
   if (!useCanEdit()) {
@@ -54,7 +54,7 @@ function NotificationChannels() {
             <FilterValue active={providerFilter === channel.provider} label={providerLabel[channel.provider]} onToggle={() => setProviderFilter(providerFilter === channel.provider ? null : channel.provider)}>
               {providerLabel[channel.provider]}
             </FilterValue>{" "}
-            · {channel.config.unreadable ? "Settings unreadable, edit to re-enter" : channel.config.to || channel.config.url_preview}
+            · {channel.config.unreadable ? "Settings unreadable, edit to re-enter" : channel.config.to || channel.config.url_preview || (channel.config.chat_id && `chat ${channel.config.chat_id}`)}
           </div>
         </>
       ),
@@ -118,7 +118,7 @@ function NotificationChannels() {
 
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader title="Notifications" info="Email and webhooks ship today. Slack and Discord use the same incoming-webhook shape." />
+      <PageHeader title="Notifications" info="Email, webhooks, Slack, Discord, and Telegram. Slack and Discord use their incoming-webhook URL; Telegram uses a bot token and a chat ID." />
       <ErrorText error={test.error} />
       <LayerCard
         title="Channels"
@@ -171,6 +171,9 @@ function ChannelForm({ channel, onDone }: { channel?: Channel; onDone: () => voi
   const [provider, setProvider] = useState<(typeof providers)[number]>(channel?.provider ?? "email");
   const [target, setTarget] = useState(channel?.config.to ?? "");
   const [secret, setSecret] = useState("");
+  const [token, setToken] = useState("");
+  const [chatId, setChatId] = useState(channel?.config.chat_id ?? "");
+  const [threadId, setThreadId] = useState(channel?.config.thread_id ?? "");
   // The form picks one monitor. Keep a wider set made through the API until the user picks another.
   const initialMonitors = channel?.monitor_ids ?? [];
   const [monitorId, setMonitorId] = useState(initialMonitors.length > 1 ? keepMonitors : (initialMonitors[0] ?? ""));
@@ -180,6 +183,7 @@ function ChannelForm({ channel, onDone }: { channel?: Channel; onDone: () => voi
   // A blank URL or secret keeps the saved one while the provider stays the same.
   const saved = channel && channel.provider === provider && !channel.config.unreadable ? channel.config : undefined;
   const keepsUrl = provider !== "email" && saved?.url_preview !== undefined;
+  const keepsToken = saved?.has_token === true;
   const save = useMutation({
     mutationFn: () =>
       api<Channel>(channel ? `/api/notifications/${channel.id}` : "/api/notifications", {
@@ -187,7 +191,7 @@ function ChannelForm({ channel, onDone }: { channel?: Channel; onDone: () => voi
         body: JSON.stringify({
           name,
           provider,
-          config: provider === "email" ? { to: target } : { url: target, secret },
+          config: provider === "email" ? { to: target } : provider === "telegram" ? { token, chat_id: chatId, thread_id: threadId } : { url: target, secret },
           monitor_ids: monitorId === keepMonitors ? initialMonitors : monitorId ? [monitorId] : [],
           enabled,
           error_issues: errorIssues,
@@ -212,18 +216,32 @@ function ChannelForm({ channel, onDone }: { channel?: Channel; onDone: () => voi
       <Field label="Provider" error={fields.provider}>
         <Select value={provider} options={providers.map((item) => ({ value: item, label: providerLabel[item] }))} onChange={setProvider} aria-label="Provider" />
       </Field>
-      <Field
-        label={provider === "email" ? "Recipient" : "Webhook URL"}
-        hint={keepsUrl ? "Leave blank to keep the saved URL" : undefined}
-        error={fields.config}
-      >
-        <Input
-          value={target}
-          onChange={(event) => setTarget(event.target.value)}
-          placeholder={provider === "email" ? "ops@coollabs.io" : (saved?.url_preview ?? "https://")}
-          required={!keepsUrl}
-        />
-      </Field>
+      {provider === "telegram" ? (
+        <>
+          <Field label="Bot token" hint={keepsToken ? "Leave blank to keep the saved token" : "From @BotFather"} error={fields.config}>
+            <Input type="password" autoComplete="new-password" value={token} onChange={(event) => setToken(event.target.value)} placeholder="123456:ABC-DEF…" required={!keepsToken} />
+          </Field>
+          <Field label="Chat ID" hint="Negative for groups, or @channel">
+            <Input value={chatId} onChange={(event) => setChatId(event.target.value)} placeholder="-1001234567890" required />
+          </Field>
+          <Field label="Message thread ID" hint="optional, for a forum topic">
+            <Input value={threadId} onChange={(event) => setThreadId(event.target.value)} inputMode="numeric" />
+          </Field>
+        </>
+      ) : (
+        <Field
+          label={provider === "email" ? "Recipient" : "Webhook URL"}
+          hint={keepsUrl ? "Leave blank to keep the saved URL" : undefined}
+          error={fields.config}
+        >
+          <Input
+            value={target}
+            onChange={(event) => setTarget(event.target.value)}
+            placeholder={provider === "email" ? "ops@coollabs.io" : (saved?.url_preview ?? "https://")}
+            required={!keepsUrl}
+          />
+        </Field>
+      )}
       {provider === "webhook" ? (
         <Field label="Signing secret" hint={saved?.has_secret ? "Leave blank to keep the saved secret" : "optional"}>
           <Input type="password" autoComplete="new-password" value={secret} onChange={(event) => setSecret(event.target.value)} />

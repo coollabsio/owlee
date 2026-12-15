@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -187,6 +188,8 @@ func attempt(ctx context.Context, a *app.App, channel *Channel, payload *Notific
 type failure struct {
 	reason    string
 	transient bool
+	// The HTTP status of the response, 0 when no response came.
+	status int
 }
 
 func permanent(reason string) *failure { return &failure{reason: reason} }
@@ -195,6 +198,7 @@ func httpFailure(status int, what string) *failure {
 	return &failure{
 		reason:    fmt.Sprintf("%s returned HTTP %s", what, statusLine(status)),
 		transient: status >= 500 && status <= 599 || status == http.StatusTooManyRequests || status == http.StatusRequestTimeout,
+		status:    status,
 	}
 }
 
@@ -259,6 +263,13 @@ func send(ctx context.Context, a *app.App, channel *Channel, payload *Notificati
 			return "", problem
 		}
 		return "", post(ctx, a, target, http.Header{"Content-Type": {"application/json"}}, discordBody(text), "endpoint")
+	case "telegram":
+		token, _ := channel.configText("token")
+		chatID, _ := channel.configText("chat_id")
+		threadID, _ := channel.configText("thread_id")
+		target := "https://api.telegram.org/bot" + token + "/sendMessage"
+		failed := post(ctx, a, target, http.Header{"Content-Type": {"application/json"}}, telegramBody(chatID, threadID, text), "Telegram")
+		return "", telegramFailure(failed, token)
 	default:
 		return "", permanent("unknown provider " + channel.Provider)
 	}
@@ -311,6 +322,37 @@ func discordBody(text string) []byte {
 	return body
 }
 
+// telegramBody sends plain text, with no parse_mode, so names and error
+// messages need no escaping. Telegram takes up to 4096 characters.
+func telegramBody(chatID, threadID, text string) []byte {
+	body := map[string]any{"chat_id": chatID, "text": trimChars(text, 4000)}
+	if thread, err := strconv.ParseInt(threadID, 10, 64); err == nil {
+		body["message_thread_id"] = thread
+	}
+	encoded, _ := app.MarshalJSON(body)
+	return encoded
+}
+
+// telegramFailure removes the bot token, which is in the request path, from
+// the reason, and names what to check after the errors of a wrong setup.
+func telegramFailure(failed *failure, token string) *failure {
+	if failed == nil {
+		return nil
+	}
+	if token != "" {
+		failed.reason = strings.ReplaceAll(failed.reason, token, "<token>")
+	}
+	switch failed.status {
+	case http.StatusUnauthorized, http.StatusNotFound:
+		failed.reason += ". Check the bot token."
+	case http.StatusBadRequest:
+		failed.reason += ". Check the chat ID and the message thread ID."
+	case http.StatusForbidden:
+		failed.reason += ". Add the bot to the chat."
+	}
+	return failed
+}
+
 func webhookURL(a *app.App, channel *Channel) (string, *failure) {
 	target, _ := channel.configText("url")
 	if !(strings.HasPrefix(target, "https://") || strings.HasPrefix(target, "http://")) {
@@ -324,7 +366,7 @@ func webhookURL(a *app.App, channel *Channel) (string, *failure) {
 	return target, nil
 }
 
-// plain is the subject and the text of a payload for mail, Slack, and Discord.
+// plain is the subject and the text of a payload for mail, Slack, Discord, and Telegram.
 func plain(payload *NotificationPayload) (subject, text string) {
 	name := "Owlee"
 	if payload.Monitor != nil {

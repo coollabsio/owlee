@@ -5188,7 +5188,7 @@
         "properties": {
           "id": { "type": "string", "format": "uuid" },
           "name": { "type": "string" },
-          "provider": { "type": "string", "enum": ["email", "webhook", "slack", "discord"] },
+          "provider": { "type": "string", "enum": ["email", "webhook", "slack", "discord", "telegram"] },
           "config": {
             "description": "The masked config. URLs show only their origin, and secrets are never returned.",
             "oneOf": [
@@ -5214,6 +5214,17 @@
                 "type": "object",
                 "required": ["url_preview"],
                 "properties": { "url_preview": { "type": "string" } },
+                "additionalProperties": false
+              },
+              {
+                "description": "`telegram`",
+                "type": "object",
+                "required": ["chat_id", "thread_id", "has_token"],
+                "properties": {
+                  "chat_id": { "type": "string" },
+                  "thread_id": { "type": "string", "description": "Empty when messages go to the main chat." },
+                  "has_token": { "type": "boolean" }
+                },
                 "additionalProperties": false
               },
               {
@@ -5245,14 +5256,17 @@
         "required": ["name", "provider", "config", "monitor_ids"],
         "properties": {
           "name": { "type": "string", "description": "1 to 80 characters." },
-          "provider": { "type": "string", "enum": ["email", "webhook", "slack", "discord"] },
+          "provider": { "type": "string", "enum": ["email", "webhook", "slack", "discord", "telegram"] },
           "config": {
             "type": "object",
             "required": [],
             "properties": {
               "to": { "type": "string", "description": "`email`: the recipient." },
               "url": { "type": "string", "description": "`webhook`, `slack`, `discord`: an http(s) URL. Blank on update keeps the saved one." },
-              "secret": { "type": "string", "description": "`webhook`: the signing secret. Blank on update keeps the saved one." }
+              "secret": { "type": "string", "description": "`webhook`: the signing secret. Blank on update keeps the saved one." },
+              "token": { "type": "string", "description": "`telegram`: the bot token. Blank on update keeps the saved one." },
+              "chat_id": { "type": "string", "description": "`telegram`: a user, group, or channel ID, or `@channelname`. Blank on update keeps the saved one." },
+              "thread_id": { "type": "string", "description": "`telegram`: the message thread ID of a forum topic. Blank sends to the main chat." }
             },
             "additionalProperties": false
           },
