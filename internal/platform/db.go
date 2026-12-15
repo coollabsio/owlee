@@ -232,18 +232,67 @@ func (db *Database) BeginImmediate(ctx context.Context) (*Tx, error) {
 	if db.backend != SQLite {
 		return db.begin(ctx, "BEGIN")
 	}
-	select {
-	case db.writer <- struct{}{}:
-	case <-ctx.Done():
-		return nil, ctx.Err()
+	release, err := db.turn(ctx)
+	if err != nil {
+		return nil, err
 	}
 	tx, err := db.begin(ctx, "BEGIN IMMEDIATE")
 	if err != nil {
-		<-db.writer
+		release()
 		return nil, err
 	}
-	tx.release = func() { <-db.writer }
+	tx.release = release
 	return tx, nil
+}
+
+// turn waits for Database.writer on SQLite and returns the function that
+// gives it back. On Postgres it does not wait.
+func (db *Database) turn(ctx context.Context) (func(), error) {
+	if db.backend != SQLite {
+		return func() {}, nil
+	}
+	select {
+	case db.writer <- struct{}{}:
+		return func() { <-db.writer }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// Write runs one write statement in its turn on Database.writer. Retention
+// uses it: a statement outside the queue makes a queued writer wait in
+// busy_timeout, and a loop of them can keep it waiting past 5 seconds.
+func (db *Database) Write(ctx context.Context, query string, args ...any) (sql.Result, error) {
+	release, err := db.turn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	return db.ExecContext(ctx, query, args...)
+}
+
+// DeleteBatch is the LIMIT of a DeleteBatches query.
+const DeleteBatch = 500
+
+// DeleteBatches runs query, a DELETE of at most DeleteBatch rows, until it
+// deletes fewer, and returns the number of rows deleted. Each batch takes its
+// own turn on Database.writer, so other writers run between batches.
+func (db *Database) DeleteBatches(ctx context.Context, query string, args ...any) (uint64, error) {
+	var total uint64
+	for {
+		result, err := db.Write(ctx, query, args...)
+		if err != nil {
+			return total, err
+		}
+		deleted, err := result.RowsAffected()
+		if err != nil {
+			return total, err
+		}
+		total += uint64(deleted)
+		if deleted < DeleteBatch {
+			return total, nil
+		}
+	}
 }
 
 func (db *Database) begin(ctx context.Context, statement string) (*Tx, error) {
@@ -268,7 +317,9 @@ func (db *Database) Optimize(ctx context.Context) error {
 		return nil
 	}
 	// 0x10000 checks every table, not only the ones this connection queried.
-	if _, err := db.pool.ExecContext(ctx, "PRAGMA optimize = 0x10002"); err != nil {
+	// 0x10 limits the rows ANALYZE reads per index, so a large table does not
+	// hold the write lock for long.
+	if _, err := db.Write(ctx, "PRAGMA optimize = 0x10012"); err != nil {
 		return err
 	}
 	db.statistics.Add(1)
@@ -288,13 +339,44 @@ func (db *Database) Checkpoint(ctx context.Context) error {
 	return rows.Close()
 }
 
-// ReclaimFreePages returns free SQLite pages to the file system. It does
-// nothing on Postgres and on SQLite files created before incremental auto_vacuum.
+// vacuumStep is the number of free pages that one turn of ReclaimFreePages returns.
+const vacuumStep = 1000
+
+// ReclaimFreePages returns free SQLite pages to the file system, vacuumStep
+// pages per turn on Database.writer, so other writers run between steps. It
+// does nothing on Postgres and on SQLite files created before incremental auto_vacuum.
 func (db *Database) ReclaimFreePages(ctx context.Context) error {
 	if db.backend != SQLite {
 		return nil
 	}
-	rows, err := db.pool.QueryContext(ctx, "PRAGMA incremental_vacuum")
+	var free int64
+	if err := db.QueryRowContext(ctx, "PRAGMA freelist_count").Scan(&free); err != nil {
+		return err
+	}
+	for free > 0 {
+		if err := db.vacuumStep(ctx); err != nil {
+			return err
+		}
+		var left int64
+		if err := db.QueryRowContext(ctx, "PRAGMA freelist_count").Scan(&left); err != nil {
+			return err
+		}
+		// A file without incremental auto_vacuum keeps its free pages.
+		if left >= free {
+			return nil
+		}
+		free = left
+	}
+	return nil
+}
+
+func (db *Database) vacuumStep(ctx context.Context) error {
+	release, err := db.turn(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
+	rows, err := db.pool.QueryContext(ctx, fmt.Sprintf("PRAGMA incremental_vacuum(%d)", vacuumStep))
 	if err != nil {
 		return err
 	}

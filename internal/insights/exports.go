@@ -33,6 +33,6 @@ func LoadSalt(ctx context.Context, a *app.App, unix int64) (string, error) {
 // PruneAnalytics deletes raw analytics rows older than beforeUnix in batches
 // of 500: events, then visits, then the per-day visitor ids of sites and
 // links. It returns the number of events deleted. (the analytics half of retention::prune_before)
-func PruneAnalytics(ctx context.Context, db platform.Querier, beforeUnix int64) (uint64, error) {
+func PruneAnalytics(ctx context.Context, db *platform.Database, beforeUnix int64) (uint64, error) {
 	return pruneAnalytics(ctx, db, beforeUnix)
 }

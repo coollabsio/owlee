@@ -639,42 +639,24 @@ func deleteReplaysForUser(ctx context.Context, db platform.Querier, workspaceID 
 // the server clock, so a future client timestamp cannot keep one. Segments go
 // first in batches of 500, then the replay rows, whose URLs and user hashes
 // follow by cascade.
-func pruneReplays(ctx context.Context, db platform.Querier, beforeMs int64) (uint64, error) {
-	if _, err := deleteBatches(ctx, db,
+func pruneReplays(ctx context.Context, db *platform.Database, beforeMs int64) (uint64, error) {
+	if _, err := db.DeleteBatches(ctx,
 		"DELETE FROM replay_segments WHERE (app_id, replay_id, segment_id) IN "+
 			"(SELECT s.app_id, s.replay_id, s.segment_id FROM replay_segments s "+
 			"JOIN replays r ON r.app_id = s.app_id AND r.replay_id = s.replay_id "+
 			"WHERE r.last_received_ms < $1 LIMIT 500)", beforeMs); err != nil {
 		return 0, err
 	}
-	return deleteBatches(ctx, db,
+	return db.DeleteBatches(ctx,
 		"DELETE FROM replays WHERE (app_id, replay_id) IN "+
 			"(SELECT app_id, replay_id FROM replays WHERE last_received_ms < $1 LIMIT 500)", beforeMs)
 }
 
 // pruneReplayUsage deletes usage rows of days and hours that no cap reads anymore.
-func pruneReplayUsage(ctx context.Context, db platform.Querier, beforeUnix int64) error {
-	if _, err := db.ExecContext(ctx, "DELETE FROM replay_daily_usage WHERE day < $1", beforeUnix); err != nil {
+func pruneReplayUsage(ctx context.Context, db *platform.Database, beforeUnix int64) error {
+	if _, err := db.Write(ctx, "DELETE FROM replay_daily_usage WHERE day < $1", beforeUnix); err != nil {
 		return err
 	}
-	_, err := db.ExecContext(ctx, "DELETE FROM replay_hourly_usage WHERE hour < $1", beforeUnix)
+	_, err := db.Write(ctx, "DELETE FROM replay_hourly_usage WHERE hour < $1", beforeUnix)
 	return err
-}
-
-func deleteBatches(ctx context.Context, db platform.Querier, query string, before int64) (uint64, error) {
-	var total uint64
-	for {
-		result, err := db.ExecContext(ctx, query, before)
-		if err != nil {
-			return total, err
-		}
-		deleted, err := result.RowsAffected()
-		if err != nil {
-			return total, err
-		}
-		total += uint64(deleted)
-		if deleted < 500 {
-			return total, nil
-		}
-	}
 }

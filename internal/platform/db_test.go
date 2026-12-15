@@ -223,6 +223,98 @@ func TestSQLiteWritersWaitTheirTurn(t *testing.T) {
 	}
 }
 
+// Retention and maintenance wait in the writer queue, as BeginImmediate does,
+// so a long run of them cannot make a queued ingest write fail in busy_timeout.
+func TestMaintenanceWaitsItsTurn(t *testing.T) {
+	db := openSQLite(t, filepath.Join(t.TempDir(), "t.sqlite"))
+	ctx := context.Background()
+	for _, statement := range []string{
+		"CREATE TABLE notes (body TEXT)",
+		"INSERT INTO notes WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 99) SELECT 'x' FROM n",
+		"DELETE FROM notes",
+	} {
+		if _, err := db.ExecContext(ctx, statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tx, err := db.BeginImmediate(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	for name, run := range map[string]func(context.Context) error{
+		"Write": func(ctx context.Context) error {
+			_, err := db.Write(ctx, "INSERT INTO notes (body) VALUES ('x')")
+			return err
+		},
+		"DeleteBatches": func(ctx context.Context) error {
+			_, err := db.DeleteBatches(ctx, "DELETE FROM notes WHERE rowid IN (SELECT rowid FROM notes LIMIT 500)")
+			return err
+		},
+		"Optimize":         db.Optimize,
+		"ReclaimFreePages": db.ReclaimFreePages,
+	} {
+		waiting, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+		if err := run(waiting); !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("%s with the writer turn taken: %v", name, err)
+		}
+		cancel()
+	}
+}
+
+// ReclaimFreePages returns more free pages than one step frees, and ends on a
+// file without incremental auto_vacuum.
+func TestReclaimFreePagesInSteps(t *testing.T) {
+	ctx := context.Background()
+	freePages := func(db *platform.Database) int64 {
+		t.Helper()
+		var free int64
+		if err := db.QueryRowContext(ctx, "PRAGMA freelist_count").Scan(&free); err != nil {
+			t.Fatal(err)
+		}
+		return free
+	}
+	fill := func(db *platform.Database) {
+		t.Helper()
+		for _, statement := range []string{
+			"CREATE TABLE notes (body TEXT)",
+			"INSERT INTO notes WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 2999) " +
+				"SELECT zeroblob(4000) FROM n",
+			"DELETE FROM notes",
+		} {
+			if _, err := db.ExecContext(ctx, statement); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	db := openSQLite(t, filepath.Join(t.TempDir(), "t.sqlite"))
+	fill(db)
+	if free := freePages(db); free < 2500 {
+		t.Fatalf("%d free pages before the vacuum, want more than two steps", free)
+	}
+	if err := db.ReclaimFreePages(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if free := freePages(db); free != 0 {
+		t.Fatalf("%d free pages after ReclaimFreePages", free)
+	}
+
+	plain := openSQLite(t, filepath.Join(t.TempDir(), "plain.sqlite"))
+	for _, statement := range []string{"PRAGMA auto_vacuum = NONE", "VACUUM"} {
+		if _, err := plain.ExecContext(ctx, statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fill(plain)
+	before := freePages(plain)
+	if err := plain.ReclaimFreePages(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if free := freePages(plain); before == 0 || free != before {
+		t.Fatalf("free pages without auto_vacuum: %d before, %d after", before, free)
+	}
+}
+
 // Writes stay in the WAL until Checkpoint copies them to the database file.
 func TestCheckpointCopiesTheWAL(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "t.sqlite")

@@ -24,7 +24,7 @@ func TrySchedulerLock(ctx context.Context, db platform.Querier, owner string, no
 	return trySchedulerLock(ctx, db, owner, now)
 }
 
-func Prune(ctx context.Context, db platform.Querier, olderThan int64) error {
+func Prune(ctx context.Context, db *platform.Database, olderThan int64) error {
 	return prune(ctx, db, olderThan)
 }
 

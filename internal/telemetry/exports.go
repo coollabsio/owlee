@@ -32,8 +32,6 @@ type Cutoffs struct {
 	RollupsBeforeMinute int64
 }
 
-const pruneBatch = 500
-
 // Prune deletes old logs, spans, and rollups, and every row of a deleted
 // source and then the source itself, in batches of 500 so no statement holds
 // the database long.
@@ -80,28 +78,18 @@ func Prune(ctx context.Context, db *platform.Database, cutoffs Cutoffs) error {
 				"(SELECT source_id, service, operation, minute FROM span_rollups " +
 				"WHERE source_id = $1 AND minute < $2 LIMIT 500)", cutoffs.RollupsBeforeMinute},
 		} {
-			for {
-				result, err := db.ExecContext(ctx, step.sql, s.id, before(step.cutoff))
-				if err != nil {
-					return err
-				}
-				count, err := result.RowsAffected()
-				if err != nil {
-					return err
-				}
-				if count < pruneBatch {
-					break
-				}
+			if _, err := db.DeleteBatches(ctx, step.sql, s.id, before(step.cutoff)); err != nil {
+				return err
 			}
 		}
 		if s.deleted {
-			if _, err := db.ExecContext(ctx, "DELETE FROM telemetry_sources WHERE id = $1", s.id); err != nil {
+			if _, err := db.Write(ctx, "DELETE FROM telemetry_sources WHERE id = $1", s.id); err != nil {
 				return err
 			}
 			continue
 		}
 		// An operation with no rollup rows left frees its place under the cap of 200.
-		if _, err := db.ExecContext(ctx,
+		if _, err := db.Write(ctx,
 			"DELETE FROM span_operations WHERE source_id = $1 AND NOT EXISTS "+
 				"(SELECT 1 FROM span_rollups r WHERE r.source_id = span_operations.source_id "+
 				"AND r.service = span_operations.service AND r.operation = span_operations.operation)",
