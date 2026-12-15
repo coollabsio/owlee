@@ -221,7 +221,7 @@ function ChannelForm({ channel, onDone }: { channel?: Channel; onDone: () => voi
           <Field label="Bot token" hint={keepsToken ? "Leave blank to keep the saved token" : "From @BotFather"} error={fields.config}>
             <Input type="password" autoComplete="new-password" value={token} onChange={(event) => setToken(event.target.value)} placeholder="123456:ABC-DEF…" required={!keepsToken} />
           </Field>
-          <Field label="Chat ID" hint="A user or group ID, negative for groups, or @channelname. Add the bot to the group or channel first.">
+          <Field label="Chat ID" hint="Negative for groups, or @channel">
             <Input value={chatId} onChange={(event) => setChatId(event.target.value)} placeholder="-1001234567890" required />
           </Field>
           <Field label="Message thread ID" hint="optional, for a forum topic">
