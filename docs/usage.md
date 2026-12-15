@@ -28,6 +28,13 @@ export OWLEE_SMTP_FROM=status@example.com
 
 Webhook channels can set a secret. The body is posted as JSON with `X-Owlee-Signature: sha256=<hmac-sha256>`.
 
+Telegram channels send through a bot:
+
+1. Create a bot with [@BotFather](https://t.me/BotFather) and copy its token.
+2. Add the bot to the group or channel. In a channel, make it an admin.
+3. Find the chat ID. A group ID is a negative number. A public channel can use `@channelname`. For a forum topic in a supergroup, also set the message thread ID.
+4. Use `Send test` on the channel. A wrong chat ID, or a bot that is not in the chat, shows in the delivery error.
+
 In production, webhook, Slack, and Discord channels refuse private and other non-public addresses. To send to a receiver on your own network, set `OWLEE_ALLOW_PRIVATE_WEBHOOKS=true`.
 
 ## Agents
