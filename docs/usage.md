@@ -2,6 +2,8 @@
 
 ## Monitors
 
+An `https://` monitor fails when the TLS certificate is not valid, for example expired, self-signed, or for a different hostname. To get an alert before the certificate expires, set `Certificate expiry` to a number of days. The check then fails when fewer days are left, and Owlee opens an incident and notifies your channels. With the API, add the assertion `{"type": "certificate", "compare": "gte", "target": 14}`. Owlee checks the certificate of the last response, after redirects.
+
 When a check cannot connect, Owlee first tries to reach `1.1.1.1:443`, `8.8.8.8:443` and `9.9.9.9:443`. If none of them answer, the Owlee host has no network, so Owlee does not record the check and sends no alert. If the host cannot reach the internet by design, set hosts that it can always reach, or turn the check off:
 
 ```bash
@@ -78,6 +80,7 @@ The checks live on the agent host, in environment variables or a config file. Th
    | `degraded_after_ms` | all | none |
    | `user`, `password` (env only), `password_env`, `database` | postgres, mysql (`user` required); redis (`user` and password optional) | none |
    | `expected_status`, `body_contains` | http | 2xx, none |
+   | `certificate_days` (the check fails when fewer days are left before the TLS certificate expires) | http with an `https://` target | none |
 
    A `postgres` or `mysql` check logs in and runs `SELECT 1`. A `redis` check sends `AUTH` when a password is set, then `PING`. Redis over TLS is not supported.
 3. Optional: put checks in a TOML file instead, and pass it with `--config` or `OWLEE_AGENT_CONFIG`. The agent uses the checks from the file and from the environment together.

@@ -47,10 +47,11 @@ type checkConfig struct {
 	Database         *string `toml:"database"`
 	ExpectedStatus   *int64  `toml:"expected_status"`
 	BodyContains     *string `toml:"body_contains"`
+	CertificateDays  *int64  `toml:"certificate_days"`
 }
 
 const checkKeys = "`name`, `type`, `target`, `interval`, `timeout`, `failure_threshold`, `degraded_after_ms`, " +
-	"`user`, `password_env`, `database`, `expected_status`, `body_contains`"
+	"`user`, `password_env`, `database`, `expected_status`, `body_contains`, `certificate_days`"
 
 func (c *checkConfig) text(field string) **string {
 	switch field {
@@ -84,6 +85,8 @@ func (c *checkConfig) number(field string) **int64 {
 		return &c.DegradedAfterMs
 	case "expected_status":
 		return &c.ExpectedStatus
+	case "certificate_days":
+		return &c.CertificateDays
 	}
 	return nil
 }
@@ -273,6 +276,12 @@ func resolveCheck(config *checkConfig, env func(string) (string, bool)) (agentCh
 	}
 	if config.BodyContains != nil {
 		check.Rules.Assertions = []Assertion{{Type: AssertBody, Compare: string(StrContains), Text: *config.BodyContains}}
+	}
+	if days := config.CertificateDays; days != nil {
+		if checkType != CheckHTTP || !strings.HasPrefix(*config.Target, "https://") {
+			return agentCheck{}, fmt.Errorf("check \"%s\": certificate_days needs an http check with an https target", name)
+		}
+		check.Rules.Assertions = append(check.Rules.Assertions, Assertion{Type: AssertCertificate, Compare: string(NumGte), Number: *days})
 	}
 	var password *string
 	if config.PasswordEnv != nil {

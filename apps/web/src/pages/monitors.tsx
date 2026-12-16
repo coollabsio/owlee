@@ -29,6 +29,8 @@ type Draft = {
   degraded_after_ms: string;
   failure_threshold: string;
   body_contains: string;
+  /** Days before the TLS certificate expires at which the check fails. Blank = no check. */
+  certificate_days: string;
   /** `saved` rows have a value on the server. A blank value keeps it. */
   headers: { name: string; value: string; saved: boolean }[];
   /** Blank keeps the saved body unless `clear_body` is set. */
@@ -51,6 +53,7 @@ const emptyDraft: Draft = {
   degraded_after_ms: "",
   failure_threshold: "3",
   body_contains: "",
+  certificate_days: "",
   headers: [],
   body: "",
   clear_body: false,
@@ -59,6 +62,7 @@ const emptyDraft: Draft = {
 
 function draftFrom(monitor: Monitor): Draft {
   const body = monitor.assertions.find((assertion) => assertion.type === "body" && assertion.compare === "contains");
+  const certificate = monitor.assertions.find((assertion) => assertion.type === "certificate" && assertion.compare === "gte");
   return {
     name: monitor.name,
     name_edited: true,
@@ -73,6 +77,7 @@ function draftFrom(monitor: Monitor): Draft {
     degraded_after_ms: monitor.degraded_after_ms == null ? "" : String(monitor.degraded_after_ms),
     failure_threshold: String(monitor.failure_threshold),
     body_contains: typeof body?.target === "string" ? body.target : "",
+    certificate_days: typeof certificate?.target === "number" ? String(certificate.target) : "",
     headers: monitor.headers.map((header) => ({ name: header.name, value: "", saved: header.has_value })),
     body: "",
     clear_body: false,
@@ -92,6 +97,9 @@ function payload(draft: Draft) {
   const assertions: Assertion[] = [];
   if (job_type === "http" && draft.body_contains.trim()) {
     assertions.push({ type: "body", compare: "contains", target: draft.body_contains.trim() });
+  }
+  if (job_type === "http" && url.startsWith("https://") && draft.certificate_days.trim()) {
+    assertions.push({ type: "certificate", compare: "gte", target: Number(draft.certificate_days) });
   }
   return {
     name,
@@ -814,6 +822,11 @@ function MonitorDialog({ open, onClose, monitor }: { open: boolean; onClose: () 
             {target.job_type === "http" ? (
               <Field label="Body contains" error={fields.assertions}>
                 <Input value={draft.body_contains} onChange={(event) => update({ body_contains: event.target.value })} placeholder="optional assertion" />
+              </Field>
+            ) : null}
+            {target.job_type === "http" && target.url.startsWith("https://") ? (
+              <Field label="Certificate expiry" hint="fail when fewer days are left">
+                <Input value={draft.certificate_days} onChange={(event) => update({ certificate_days: event.target.value })} inputMode="numeric" placeholder="for example 14" />
               </Field>
             ) : null}
             <Field label="Description">

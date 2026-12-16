@@ -4664,6 +4664,19 @@
               "target": { "type": "integer", "description": "Milliseconds." }
             },
             "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": ["type", "compare", "target"],
+            "properties": {
+              "type": { "const": "certificate" },
+              "compare": { "type": "string", "enum": ["eq", "not_eq", "gt", "gte", "lt", "lte"] },
+              "target": {
+                "type": "integer",
+                "description": "Whole days until the TLS certificate of the response expires. Needs an https URL."
+              }
+            },
+            "additionalProperties": false
           }
         ]
       },

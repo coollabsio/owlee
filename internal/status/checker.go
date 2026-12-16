@@ -3,6 +3,7 @@ package status
 import (
 	"bufio"
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -131,11 +132,22 @@ func httpProbe(ctx context.Context, clients app.HTTPClients, j *job, timeout tim
 		return probe
 	}
 	return Probe{
-		StatusCode: &statusCode,
-		Headers:    headers,
-		Body:       strings.ToValidUTF8(string(content), "�"),
-		LatencyMs:  elapsedMs(started),
+		StatusCode:      &statusCode,
+		Headers:         headers,
+		Body:            strings.ToValidUTF8(string(content), "�"),
+		LatencyMs:       elapsedMs(started),
+		CertificateDays: certificateDays(response.TLS, time.Now()),
 	}
+}
+
+// certificateDays are the whole days until the leaf certificate expires. With
+// redirects followed, the leaf is the one of the last response.
+func certificateDays(state *tls.ConnectionState, now time.Time) *int64 {
+	if state == nil || len(state.PeerCertificates) == 0 {
+		return nil
+	}
+	days := int64(state.PeerCertificates[0].NotAfter.Sub(now) / (24 * time.Hour))
+	return &days
 }
 
 func timedOut(timeout time.Duration) *string {

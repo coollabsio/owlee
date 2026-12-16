@@ -154,6 +154,46 @@ func TestAssertionsAndExpectedStatus(t *testing.T) {
 	}
 }
 
+func TestCertificateAssertionFailsBeforeExpiry(t *testing.T) {
+	rules := Rules{JobType: JobHTTP, Assertions: []Assertion{{Type: AssertCertificate, Compare: string(NumGte), Number: 14}}}
+	probe := httpProbeOf(200, "", 10)
+	for _, c := range []struct {
+		days *int64
+		want string
+	}{
+		{new(int64(30)), ""},
+		{new(int64(14)), ""},
+		{new(int64(9)), "certificate days left expected 9 Gte 14"},
+		{nil, "certificate missing, the response did not use TLS"},
+	} {
+		probe.CertificateDays = c.days
+		got := Judge(&rules, &probe)
+		if c.want == "" && got.Status != CheckSuccess || c.want != "" && (got.Status != CheckFailure || *got.Error != c.want) {
+			t.Errorf("days %v = %+v", c.days, got)
+		}
+	}
+	input := sampleInput()
+	input.Assertions = rules.Assertions
+	if fields := ValidateMonitor(&input); fields != nil {
+		t.Fatalf("https certificate assertion: %v", fields)
+	}
+	input.URL = "http://example.com"
+	if fields := ValidateMonitor(&input); fields["assertions"] != "A certificate assertion needs an https URL." {
+		t.Fatalf("http certificate assertion: %v", fields)
+	}
+}
+
+func TestHTTPProbeReadsTheCertificateExpiry(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	defer server.Close()
+	j := &job{JobType: JobHTTP, URL: server.URL, Method: http.MethodGet, TimeoutMs: 5_000}
+	probe := runProbe(context.Background(), app.HTTPClients{Direct: server.Client()}, j)
+	want := int64(server.Certificate().NotAfter.Sub(time.Now()) / (24 * time.Hour))
+	if probe.TransportError != nil || probe.CertificateDays == nil || *probe.CertificateDays != want {
+		t.Fatalf("probe = %+v, want %d days", probe, want)
+	}
+}
+
 func TestTransportErrorsFailClosed(t *testing.T) {
 	refused := "connection refused"
 	got := Judge(&Rules{JobType: JobTCP}, &Probe{TransportError: &refused})
@@ -164,7 +204,7 @@ func TestTransportErrorsFailClosed(t *testing.T) {
 
 func TestAssertionJSONKeepsTheStoredBytes(t *testing.T) {
 	stored := `[{"type":"status","compare":"eq","target":200},{"type":"body","compare":"not_contains","target":"<err>"},` +
-		`{"type":"header","key":"X-A","compare":"empty","target":""},{"type":"latency","compare":"lte","target":900}]`
+		`{"type":"header","key":"X-A","compare":"empty","target":""},{"type":"latency","compare":"lte","target":900},{"type":"certificate","compare":"gte","target":14}]`
 	var assertions []Assertion
 	if err := unmarshalStrict(stored, &assertions); err != nil {
 		t.Fatal(err)
@@ -616,6 +656,10 @@ func TestReadsChecksFromEnvironmentVariablesOnly(t *testing.T) {
 		"OWLEE_AGENT_CHECK_2_TYPE=http",
 		"OWLEE_AGENT_CHECK_2_TARGET=http://api.internal/health",
 		"OWLEE_AGENT_CHECK_2_EXPECTED_STATUS=204",
+		"OWLEE_AGENT_CHECK_3_NAME=Site",
+		"OWLEE_AGENT_CHECK_3_TYPE=http",
+		"OWLEE_AGENT_CHECK_3_TARGET=https://site.internal",
+		"OWLEE_AGENT_CHECK_3_CERTIFICATE_DAYS=14",
 		"OWLEE_AGENT_CHECK_1_NAME=Main DB",
 		"OWLEE_AGENT_CHECK_1_TYPE=postgres",
 		"OWLEE_AGENT_CHECK_1_TARGET=localhost:5432",
@@ -635,6 +679,10 @@ func TestReadsChecksFromEnvironmentVariablesOnly(t *testing.T) {
 	}
 	if checks[1].Name != "API" || *checks[1].Rules.ExpectedStatus != 204 {
 		t.Fatalf("second check = %+v", checks[1])
+	}
+	want := []Assertion{{Type: AssertCertificate, Compare: "gte", Number: 14}}
+	if !reflect.DeepEqual(checks[2].Rules.Assertions, want) {
+		t.Fatalf("third check assertions = %+v", checks[2].Rules.Assertions)
 	}
 }
 
@@ -660,6 +708,10 @@ func TestRejectsBadCheckVariables(t *testing.T) {
 	}
 	if got := message("OWLEE_AGENT_CHECK_1_PASSWORD=a", "OWLEE_AGENT_CHECK_1_PASSWORD_ENV=B"); !strings.HasSuffix(got, "sets a key that another variable already sets") {
 		t.Errorf("two passwords: %s", got)
+	}
+	if got := message("OWLEE_AGENT_CHECK_1_NAME=api", "OWLEE_AGENT_CHECK_1_TYPE=http", "OWLEE_AGENT_CHECK_1_TARGET=http://api.internal",
+		"OWLEE_AGENT_CHECK_1_CERTIFICATE_DAYS=14"); got != `check "api": certificate_days needs an http check with an https target` {
+		t.Errorf("certificate_days without https: %s", got)
 	}
 	if got := message("OWLEE_AGENT_CHECK_1_NAME=db", "OWLEE_AGENT_CHECK_1_TYPE=mysql", "OWLEE_AGENT_CHECK_1_TARGET=db:3306"); got != `check "db": set user for a mysql check` {
 		t.Errorf("mysql without user: %s", got)

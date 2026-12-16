@@ -232,9 +232,12 @@ const (
 	AssertBody    AssertionType = "body"
 	AssertHeader  AssertionType = "header"
 	AssertLatency AssertionType = "latency"
+	// AssertCertificate compares the whole days until the TLS certificate of
+	// an https target expires.
+	AssertCertificate AssertionType = "certificate"
 )
 
-// Assertion is a response assertion. Status and latency compare Number with
+// Assertion is a response assertion. Status, latency and certificate compare Number with
 // a NumCompare. Body and header compare Text with a StrCompare.
 type Assertion struct {
 	Type    AssertionType
@@ -265,7 +268,12 @@ func (Assertion) BodyTag() (string, []app.TaggedVariant) {
 		{Name: "body", Fields: text{}},
 		{Name: "header", Fields: header{}},
 		{Name: "latency", Fields: number{}},
+		{Name: "certificate", Fields: number{}},
 	}
+}
+
+func (a Assertion) isNumber() bool {
+	return a.Type == AssertStatus || a.Type == AssertLatency || a.Type == AssertCertificate
 }
 
 func (a Assertion) MarshalJSON() ([]byte, error) {
@@ -283,7 +291,7 @@ func (a Assertion) MarshalJSON() ([]byte, error) {
 	out.WriteString(`,"compare":`)
 	text(a.Compare)
 	out.WriteString(`,"target":`)
-	if a.Type == AssertStatus || a.Type == AssertLatency {
+	if a.isNumber() {
 		out.WriteString(strconv.FormatInt(a.Number, 10))
 	} else {
 		text(a.Text)
@@ -313,7 +321,7 @@ func (a *Assertion) UnmarshalJSON(data []byte) error {
 	}
 	out := Assertion{Type: AssertionType(*raw.Type), Compare: *raw.Compare}
 	switch out.Type {
-	case AssertStatus, AssertLatency:
+	case AssertStatus, AssertLatency, AssertCertificate:
 		switch NumCompare(out.Compare) {
 		case NumEq, NumNotEq, NumGt, NumGte, NumLt, NumLte:
 		default:
@@ -359,6 +367,9 @@ type Probe struct {
 	Body           string
 	LatencyMs      int64
 	TransportError *string
+	// CertificateDays are the whole days until the TLS certificate of the
+	// response expires, nil without TLS.
+	CertificateDays *int64
 }
 
 // Rules are what a monitor contributes to a judgement.
@@ -434,6 +445,12 @@ func evaluate(assertion Assertion, probe *Probe) (string, bool) {
 		}
 		reason, failed := compareString(strings.Join(values, ", "), StrCompare(assertion.Compare), assertion.Text)
 		return "header " + assertion.Key + " " + reason, failed
+	case AssertCertificate:
+		if probe.CertificateDays == nil {
+			return "certificate missing, the response did not use TLS", true
+		}
+		reason, failed := compareNumber(*probe.CertificateDays, NumCompare(assertion.Compare), assertion.Number)
+		return "certificate days left " + reason, failed
 	default:
 		reason, failed := compareNumber(probe.LatencyMs, NumCompare(assertion.Compare), assertion.Number)
 		return "latency " + reason, failed
@@ -550,6 +567,11 @@ func ValidateMonitor(input *MonitorInput) map[string]string {
 	}
 	if len(input.Assertions) > 20 {
 		fields["assertions"] = "A monitor can have at most 20 assertions."
+	}
+	for _, assertion := range input.Assertions {
+		if assertion.Type == AssertCertificate && !(input.JobType == JobHTTP && strings.HasPrefix(input.URL, "https://")) {
+			fields["assertions"] = "A certificate assertion needs an https URL."
+		}
 	}
 	if len(input.Headers) > 40 {
 		fields["headers"] = "A monitor can send at most 40 headers."
