@@ -1,6 +1,6 @@
 # Owlee
 
-Owlee is a self-hosted uptime monitor, status page, error tracker, log and trace store, web analytics tool, and link shortener from [coolLabs](https://github.com/coollabsio), the team behind [Coolify](https://github.com/coollabsio/coolify). It is one Go binary with SQLite by default, or Postgres.
+Owlee is a self-hosted uptime monitor, status page, error tracker, log and trace store, web analytics tool, and link shortener from [coolLabs](https://github.com/coollabsio), the team behind [Coolify](https://github.com/coollabsio/coolify). It is one Go binary with SQLite by default, or Postgres. The website is [owlee.io](https://owlee.io).
 
 > [!WARNING]
 > Owlee is early software, and 0.1.0 is its first release. Each release migrates the database forward, and there is no downgrade. Back up before you upgrade, and pin a version tag such as `ghcr.io/coollabsio/owlee:0.1.0` instead of `latest`. See [Upgrading](docs/install.md#upgrading).
