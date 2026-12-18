@@ -342,7 +342,12 @@ func parseExceptions(event map[string]any) []exceptionInfo {
 	if !ok {
 		return exceptions
 	}
-	if values, ok := getArray(exception, "values"); ok {
+	// sentry-go sends `exception` as a list. Most SDKs wrap it in `values`.
+	values, isList := exception.([]any)
+	if !isList {
+		values, isList = getArray(exception, "values")
+	}
+	if isList {
 		for _, value := range values {
 			exceptions = append(exceptions, parseException(value))
 		}
