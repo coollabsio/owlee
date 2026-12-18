@@ -40,7 +40,11 @@ func limitRawEvent(raw map[string]any) {
 }
 
 func clipException(exception any) {
-	if values, ok := getArray(exception, "values"); ok {
+	values, ok := exception.([]any)
+	if !ok {
+		values, ok = getArray(exception, "values")
+	}
+	if ok {
 		for _, value := range values {
 			clipField(value, "value", maxMessage)
 			clipFrames(get(value, "stacktrace"))

@@ -184,6 +184,54 @@ func fingerprintHex(material string) string {
 	return fingerprintOf(map[string]any{"fingerprint": []any{material}}, nil, nil)
 }
 
+// sentry-go 0.50 sends `exception` as a list, including the unwrap chain of
+// `fmt.Errorf("%w")`. The `{values: [...]}` and single-object forms stay valid.
+func TestSentryGoListExceptionKeepsTypeValueAndStack(t *testing.T) {
+	event := normalizeEvent(mustValue(t, `{
+		"event_id": "3d2efac98c7640f79433f6441636b087",
+		"level": "error",
+		"platform": "go",
+		"sdk": {"name": "sentry.go", "version": "0.50.0", "packages": [{"name": "sentry-go", "version": "0.50.0"}]},
+		"contexts": {
+			"os": {"name": "linux"},
+			"runtime": {"name": "go", "version": "go1.27.5"}
+		},
+		"exception": [
+			{
+				"type": "*errors.errorString",
+				"value": "payment declined",
+				"mechanism": {"type": "chained", "source": "unwrap", "parent_id": 0, "exception_id": 1}
+			},
+			{
+				"type": "*fmt.wrapError",
+				"value": "checkout failed: payment declined",
+				"stacktrace": {"frames": [
+					{"function": "checkout", "module": "shop", "filename": "pay.go", "abs_path": "/app/pay.go", "lineno": 18, "in_app": true},
+					{"function": "main.main", "module": "main", "filename": "main.go", "abs_path": "/app/main.go", "lineno": 32, "in_app": true}
+				]},
+				"mechanism": {"type": "generic", "exception_id": 0}
+			}
+		]
+	}`))
+	equal(t, len(event.Exceptions), 2)
+	equal(t, str(event.Exceptions[0].Type), "*errors.errorString")
+	equal(t, str(event.Exceptions[0].Value), "payment declined")
+	equal(t, str(event.Exceptions[0].Mechanism), "chained")
+	equal(t, str(event.Exceptions[1].Type), "*fmt.wrapError")
+	equal(t, str(event.Exceptions[1].Value), "checkout failed: payment declined")
+	equal(t, len(event.Exceptions[1].Frames), 2)
+	equal(t, str(event.Exceptions[1].Frames[1].Function), "main.main")
+	equal(t, event.Title, "*fmt.wrapError: checkout failed: payment declined")
+	equal(t, str(event.Culprit), "main.main")
+	equal(t, event.SDK.Name, "sentry.go")
+
+	values := normalizeEvent(mustValue(t, `{"exception": {"values": [{"type": "*fmt.wrapError", "value": "checkout failed: payment declined"}]}}`))
+	equal(t, values.Title, event.Title)
+	single := normalizeEvent(mustValue(t, `{"exception": {"type": "*fmt.wrapError", "value": "checkout failed: payment declined"}}`))
+	equal(t, single.Title, event.Title)
+	equal(t, len(single.Exceptions), 1)
+}
+
 func TestTheEventPrintsWithSortedKeys(t *testing.T) {
 	event := normalizeEvent(mustValue(t, `{"event_id":"9ec79c33ec9942ab8353589fcb2e04dc","timestamp":"2026-01-02T03:04:05Z","message":"boom","tags":[["b",2],["a",null]]}`))
 	equal(t, marshalValue(event.sorted()), `{"breadcrumbs":[],"contexts":{},"culprit":null,"environment":null,`+
@@ -363,6 +411,24 @@ func TestTruncatesStacksBreadcrumbsTagsAndMessages(t *testing.T) {
 		t.Fatal("key30 sorts after the 30 kept tags")
 	}
 	equal(t, utf8.RuneCountInString(exception["value"].(string)), maxMessage)
+
+	var listFrames []any
+	for index := range 80 {
+		listFrames = append(listFrames, map[string]any{
+			"filename": fmt.Sprintf("/app/file%d.go", index),
+			"function": "run",
+		})
+	}
+	listed := map[string]any{
+		"exception": []any{map[string]any{
+			"type": "*fmt.wrapError", "value": strings.Repeat("e", 20_000),
+			"stacktrace": map[string]any{"frames": listFrames},
+		}},
+	}
+	limitRawEvent(listed)
+	listedException := listed["exception"].([]any)[0].(map[string]any)
+	equal(t, utf8.RuneCountInString(listedException["value"].(string)), maxMessage)
+	equal(t, len(listedException["stacktrace"].(map[string]any)["frames"].([]any)), maxFrames)
 }
 
 func TestClipsDepthArraysAndKeys(t *testing.T) {
