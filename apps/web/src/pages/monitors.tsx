@@ -4,7 +4,7 @@ import { Link, useLocation, useNavigate, useNavigationType, useParams, useSearch
 import { Search4 as Search } from "reicon-react";
 import { LatencyChart, UptimeBars } from "@/components/charts";
 import { type Column, DataTable, nextSort, type SortState, sortRows } from "@/components/data-table";
-import { Button, CardText, Collapsible, ConfirmDialog, Dialog, Empty, ErrorText, Field, Input, LayerCard, NotFound, PageHeader, Select, Skeleton, Spinner, StatusBadge, Switch, Textarea } from "@/components/ui";
+import { Button, CardText, Collapsible, ConfirmDialog, CopyInput, Dialog, Empty, ErrorText, Field, Input, LayerCard, NotFound, PageHeader, Select, Skeleton, Spinner, StatusBadge, Switch, Textarea } from "@/components/ui";
 import { ProjectField, ProjectTag } from "@/components/project";
 import { ApiError, type Agent, api, type Assertion, type CheckOutcome, type Monitor, type Check, type MonitorDetail } from "@/lib/api";
 import { useCanEdit } from "@/lib/me";
@@ -28,6 +28,8 @@ type Draft = {
   expected_status: string;
   degraded_after_ms: string;
   failure_threshold: string;
+  grace_seconds: string;
+  slug: string;
   body_contains: string;
   /** Days before the TLS certificate expires at which the check fails. Blank = no check. */
   certificate_days: string;
@@ -52,6 +54,8 @@ const emptyDraft: Draft = {
   expected_status: "",
   degraded_after_ms: "",
   failure_threshold: "3",
+  grace_seconds: "60",
+  slug: "",
   body_contains: "",
   certificate_days: "",
   headers: [],
@@ -76,6 +80,8 @@ function draftFrom(monitor: Monitor): Draft {
     expected_status: monitor.expected_status == null ? "" : String(monitor.expected_status),
     degraded_after_ms: monitor.degraded_after_ms == null ? "" : String(monitor.degraded_after_ms),
     failure_threshold: String(monitor.failure_threshold),
+    grace_seconds: String(monitor.grace_seconds ?? 60),
+    slug: monitor.slug ?? "",
     body_contains: typeof body?.target === "string" ? body.target : "",
     certificate_days: typeof certificate?.target === "number" ? String(certificate.target) : "",
     headers: monitor.headers.map((header) => ({ name: header.name, value: "", saved: header.has_value })),
@@ -87,9 +93,10 @@ function draftFrom(monitor: Monitor): Draft {
 
 /** What the draft checks once the type, target, and name are filled in from the URL. */
 function resolved(draft: Draft) {
-  const job_type = draft.type_edited ? draft.job_type : inferType(draft.url);
+  const job_type = draft.type_edited || draft.job_type === "heartbeat" ? draft.job_type : inferType(draft.url);
   const url = normalizeTarget(job_type, draft.url);
-  return { job_type, url, name: draft.name_edited ? draft.name : hostOf(job_type, url) };
+  const name = draft.name_edited || job_type === "heartbeat" ? draft.name : hostOf(job_type, url);
+  return { job_type, url, name };
 }
 
 function payload(draft: Draft) {
@@ -111,13 +118,15 @@ function payload(draft: Draft) {
     timeout_ms: Number(draft.timeout_seconds) * 1000,
     expected_status: draft.expected_status ? Number(draft.expected_status) : null,
     degraded_after_ms: draft.degraded_after_ms ? Number(draft.degraded_after_ms) : null,
-    failure_threshold: Number(draft.failure_threshold),
+    failure_threshold: job_type === "heartbeat" ? 1 : Number(draft.failure_threshold),
     assertions,
     follow_redirects: true,
     active: draft.active,
     headers: draft.headers.filter((header) => header.name.trim()).map(({ name, value }) => ({ name, value })),
     body: draft.body,
     clear_body: draft.clear_body,
+    slug: job_type === "heartbeat" ? draft.slug : undefined,
+    grace_seconds: job_type === "heartbeat" ? Number(draft.grace_seconds) : undefined,
   };
 }
 
@@ -243,10 +252,10 @@ export function MonitorsPage() {
     <div className="flex flex-col gap-6">
       <PageHeader
         title="Monitors"
-        info="HTTP and TCP checks from this server. Agents add checks from their own config files."
+        info="HTTP and TCP checks from this server. Heartbeat monitors wait for a ping. Agents add checks from their own config files."
       />
       {all.length === 0 && !query.isLoading ? (
-        <Empty title="No monitors" body="Paste a URL or a host:port. Owlee checks it as soon as you save." action={canEdit ? <Button variant="primary" onClick={() => setOpen(true)}>New monitor</Button> : undefined} />
+        <Empty title="No monitors" body="Paste a URL or a host:port, or create a heartbeat monitor that waits for a ping." action={canEdit ? <Button variant="primary" onClick={() => setOpen(true)}>New monitor</Button> : undefined} />
       ) : (
         <LayerCard
           title="All monitors"
@@ -369,7 +378,7 @@ export function MonitorDetailPage() {
             <StatusBadge tone={stateTone[state]}>{stateLabel[state]}</StatusBadge>
             {canEdit ? (
               <>
-                {monitor.agent_id ? null : <Button variant="primary" onClick={() => run.mutate()} disabled={run.isPending}>{run.isPending ? <><Spinner />Checking…</> : "Run check"}</Button>}
+                {monitor.agent_id || monitor.job_type === "heartbeat" ? null : <Button variant="primary" onClick={() => run.mutate()} disabled={run.isPending}>{run.isPending ? <><Spinner />Checking…</> : "Run check"}</Button>}
                 <Button onClick={() => pause.mutate(!monitor.active)}>{monitor.active ? "Pause" : "Resume"}</Button>
                 {monitor.agent_id ? null : <Button onClick={() => setEditing(true)}>Edit</Button>}
                 <Button variant="danger" onClick={() => setDeleting(true)}>Delete</Button>
@@ -385,6 +394,7 @@ export function MonitorDetailPage() {
           <p className="text-[0.8125rem] text-[var(--ui-fg-dim)]">This check is defined in the agent's config file. Change it there and restart the agent.</p>
         </LayerCard>
       ) : null}
+      {monitor.job_type === "heartbeat" ? <HeartbeatCard monitor={monitor} /> : null}
       <SetupCard monitor={monitor} canEdit={canEdit} bannerShown={problem} />
       <LayerCard title="Uptime" description="Last 90 days">
         <div className="grid grid-cols-3 gap-4 sm:grid-cols-6">
@@ -414,7 +424,7 @@ export function MonitorDetailPage() {
           failuresOnly ? (
             <CardText title="No failed checks" body={`None of the last ${monitor.recent?.length ?? 0} checks failed or was degraded.`} />
           ) : (
-            <CardText title="No checks yet" body={monitor.active ? "The first result appears here in a few seconds." : canEdit ? "Resume the monitor to run checks." : "An editor can resume the monitor to run checks."} />
+            <CardText title="No checks yet" body={monitor.job_type === "heartbeat" ? (monitor.active ? "The first ping appears here." : canEdit ? "Resume the monitor to accept pings." : "An editor can resume the monitor to accept pings.") : monitor.active ? "The first result appears here in a few seconds." : canEdit ? "Resume the monitor to run checks." : "An editor can resume the monitor to run checks."} />
           )
         ) : (
           <DataTable
@@ -631,11 +641,23 @@ function SetupItem({ tone, label, title, action, children }: { tone: Tone; label
   );
 }
 
+function HeartbeatCard({ monitor }: { monitor: MonitorDetail }) {
+  return (
+    <LayerCard title="Ping" info="The job calls this URL when it finishes. A late or failed ping opens an incident.">
+      {monitor.ping_url ? <CopyInput value={monitor.ping_url} label="Copy ping URL" /> : <p className="text-[0.8125rem] text-[var(--ui-fg-dim)]">The ping URL is shown to editors.</p>}
+      <p className="mt-2 text-[0.8125rem] text-[var(--ui-fg-dim)]">
+        Expect a ping every {monitor.interval_seconds}s, with {monitor.grace_seconds ?? 0}s of grace.
+        {monitor.slug ? <> Sentry check-ins use slug <span className="font-mono">{monitor.slug}</span>.</> : null}
+      </p>
+    </LayerCard>
+  );
+}
+
 function useMonitorLabel() {
   const scope = useListScope({ allProjects: true });
   const agents = useQuery({ queryKey: scope.key("agents"), queryFn: () => api<Agent[]>(scope.path("/api/agents")) });
   return (monitor: Monitor) => {
-    const base = `${monitor.check_type.toUpperCase()} · ${monitor.url}`;
+    const base = monitor.job_type === "heartbeat" ? `HEARTBEAT · ${monitor.slug || monitor.url}` : `${monitor.check_type.toUpperCase()} · ${monitor.url}`;
     if (!monitor.agent_id) return base;
     const agent = agents.data?.find((agent) => agent.id === monitor.agent_id)?.name ?? "unknown";
     return `${base} · agent ${agent}`;
@@ -655,6 +677,7 @@ const intervals = [15, 30, 60, 300, 600, 1800, 3600].map((seconds) => ({
   value: String(seconds),
   label: seconds < 60 ? `${seconds}s` : `${seconds / 60} min`,
 }));
+const heartbeatIntervals = [...intervals, { value: "86400", label: "24 h" }];
 const methods = ["GET", "POST", "HEAD", "PUT", "PATCH", "DELETE"].map((method) => ({ value: method, label: method }));
 
 const advancedFields = ["method", "headers", "body", "expected_status", "timeout_ms", "degraded_after_ms", "failure_threshold", "assertions", "description"];
@@ -721,39 +744,55 @@ function MonitorDialog({ open, onClose, monitor }: { open: boolean; onClose: () 
 
   const fieldError = Object.keys(fields).length > 0;
   return (
-    <Dialog open={open} onClose={close} title={monitor ? "Edit monitor" : "New monitor"} description="Paste what to check. Owlee fills in the rest.">
+    <Dialog open={open} onClose={close} title={monitor ? "Edit monitor" : "New monitor"} description={target.job_type === "heartbeat" ? "A job pings a unique URL on a schedule." : "Paste what to check. Owlee fills in the rest."}>
       <form className="space-y-3" onSubmit={submit}>
-        <Field label="URL or host:port" error={fields.url}>
-          <Input
-            value={draft.url}
-            onChange={(event) => update({ url: event.target.value })}
-            placeholder="example.com or db.internal:5432"
-            autoFocus={!monitor}
-            required
-          />
-        </Field>
-        {target.url && target.url !== draft.url.trim() ? (
-          <p className="-mt-1 text-[0.75rem] text-[var(--ui-fg-faint)]">Checks {target.url}</p>
-        ) : null}
+        {target.job_type === "heartbeat" ? null : (
+          <>
+            <Field label="URL or host:port" error={fields.url}>
+              <Input
+                value={draft.url}
+                onChange={(event) => update({ url: event.target.value })}
+                placeholder="example.com or db.internal:5432"
+                autoFocus={!monitor}
+                required
+              />
+            </Field>
+            {target.url && target.url !== draft.url.trim() ? (
+              <p className="-mt-1 text-[0.75rem] text-[var(--ui-fg-faint)]">Checks {target.url}</p>
+            ) : null}
+          </>
+        )}
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="Name" error={fields.name}>
-            <Input value={target.name} onChange={(event) => update({ name: event.target.value, name_edited: true })} placeholder="Taken from the URL" required />
+            <Input value={target.name} onChange={(event) => update({ name: event.target.value, name_edited: true })} placeholder={target.job_type === "heartbeat" ? "Nightly backup" : "Taken from the URL"} required autoFocus={!monitor && target.job_type === "heartbeat"} />
           </Field>
           <Field label="Type">
             <Select
               value={target.job_type}
-              options={[{ value: "http", label: "HTTP" }, { value: "tcp", label: "TCP" }]}
-              onChange={(job_type) => update({ job_type, type_edited: true, url: normalizeTarget(job_type, draft.url) })}
+              options={[{ value: "http", label: "HTTP" }, { value: "tcp", label: "TCP" }, { value: "heartbeat", label: "Heartbeat" }]}
+              onChange={(job_type) => update({ job_type, type_edited: true, url: normalizeTarget(job_type, draft.url), name_edited: job_type === "heartbeat" ? true : draft.name_edited })}
               aria-label="Type"
             />
           </Field>
         </div>
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="Interval">
-            <Select value={draft.interval_seconds} options={intervals} onChange={(interval_seconds) => update({ interval_seconds })} aria-label="Interval" />
+            <Select value={draft.interval_seconds} options={target.job_type === "heartbeat" ? heartbeatIntervals : intervals} onChange={(interval_seconds) => update({ interval_seconds })} aria-label="Interval" />
           </Field>
-          {monitor ? null : <ProjectField value={projectId} onChange={setProjectId} error={fields.project_id} />}
+          {target.job_type === "heartbeat" ? (
+            <Field label="Grace" hint="seconds" error={fields.grace_seconds}>
+              <Input value={draft.grace_seconds} onChange={(event) => update({ grace_seconds: event.target.value })} inputMode="numeric" />
+            </Field>
+          ) : monitor ? null : <ProjectField value={projectId} onChange={setProjectId} error={fields.project_id} />}
         </div>
+        {target.job_type === "heartbeat" ? (
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Slug" hint="Sentry monitor_slug" error={fields.slug}>
+              <Input value={draft.slug} onChange={(event) => update({ slug: event.target.value })} placeholder="Taken from the name" />
+            </Field>
+            {monitor ? null : <ProjectField value={projectId} onChange={setProjectId} error={fields.project_id} />}
+          </div>
+        ) : null}
         <Collapsible title="Advanced" open={advanced} onOpenChange={setAdvanced}>
           <div className="space-y-3">
             {target.job_type === "http" ? (
@@ -838,9 +877,11 @@ function MonitorDialog({ open, onClose, monitor }: { open: boolean; onClose: () 
         <ErrorText error={fieldError ? null : save.error || test.error} />
         <div className="flex justify-end gap-2 pt-2">
           <Button type="button" onClick={close}>Cancel</Button>
-          <Button type="button" onClick={() => { setFields({}); test.mutate(); }} disabled={!draft.url.trim() || test.isPending}>
-            {test.isPending ? <><Spinner />Testing…</> : "Test"}
-          </Button>
+          {target.job_type === "heartbeat" ? null : (
+            <Button type="button" onClick={() => { setFields({}); test.mutate(); }} disabled={!draft.url.trim() || test.isPending}>
+              {test.isPending ? <><Spinner />Testing…</> : "Test"}
+            </Button>
+          )}
           <Button type="submit" variant="primary" disabled={save.isPending}>{save.isPending ? <><Spinner />Saving…</> : "Save monitor"}</Button>
         </div>
       </form>

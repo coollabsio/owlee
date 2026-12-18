@@ -30,6 +30,9 @@ func Register(r *app.Routes, a *app.App) {
 	status("POST /monitors/{id}/checks", h.runCheck)
 	status("POST /monitors/{id}/active", h.setActive)
 
+	r.Open("GET /heartbeat/{token}", h.heartbeatPing)
+	r.Open("POST /heartbeat/{token}", h.heartbeatPing)
+
 	status("GET /pages", h.listPages)
 	status("POST /pages", h.createPage)
 	status("GET /pages/{id}", h.getPage)
@@ -211,6 +214,12 @@ func (s *scheduler) tick(ctx context.Context, a *app.App, at platform.TimestampM
 			continue
 		}
 		id := monitor.ID
+		if monitor.JobType == JobHeartbeat {
+			if err := missHeartbeat(ctx, a, id, at); err != nil && !app.Is(err, app.KindBusy) && !app.Is(err, app.KindNotFound) {
+				slog.Error("heartbeat miss failed", "error", err, "id", id.String())
+			}
+			continue
+		}
 		app.Go("monitor check", func() {
 			detached, cancel := app.Detached(ctx, probeLimit)
 			defer cancel()
