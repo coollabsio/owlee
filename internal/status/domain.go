@@ -20,15 +20,16 @@ import (
 type CheckType string
 
 const (
-	CheckHTTP     CheckType = "http"
-	CheckTCP      CheckType = "tcp"
-	CheckPostgres CheckType = "postgres"
-	CheckMySQL    CheckType = "mysql"
-	CheckRedis    CheckType = "redis"
+	CheckHTTP      CheckType = "http"
+	CheckTCP       CheckType = "tcp"
+	CheckPostgres  CheckType = "postgres"
+	CheckMySQL     CheckType = "mysql"
+	CheckRedis     CheckType = "redis"
+	CheckHeartbeat CheckType = "heartbeat"
 )
 
 // checkTypes are the variants in the order an unknown variant error lists them.
-var checkTypes = []CheckType{CheckHTTP, CheckTCP, CheckPostgres, CheckMySQL, CheckRedis}
+var checkTypes = []CheckType{CheckHTTP, CheckTCP, CheckPostgres, CheckMySQL, CheckRedis, CheckHeartbeat}
 
 func ParseCheckType(value string) (CheckType, bool) { return parseVariant(value, checkTypes) }
 
@@ -48,12 +49,13 @@ func (c *CheckType) UnmarshalJSON(data []byte) error {
 type JobType string
 
 const (
-	JobHTTP JobType = "http"
-	JobTCP  JobType = "tcp"
+	JobHTTP      JobType = "http"
+	JobTCP       JobType = "tcp"
+	JobHeartbeat JobType = "heartbeat"
 )
 
 // jobTypes are the variants in the order an unknown variant error lists them.
-var jobTypes = []JobType{JobHTTP, JobTCP}
+var jobTypes = []JobType{JobHTTP, JobTCP, JobHeartbeat}
 
 func ParseJobType(value string) (JobType, bool) { return parseVariant(value, jobTypes) }
 
@@ -522,6 +524,12 @@ type MonitorInput struct {
 	FollowRedirects  bool
 	FailureThreshold int32
 	Active           bool
+	// Heartbeat monitors only.
+	Slug              string
+	GraceSeconds      int64
+	MaxRuntimeSeconds int64
+	Crontab           string
+	Timezone          string
 }
 
 // ValidateMonitor returns the field errors, nil when the input is valid.
@@ -534,16 +542,46 @@ func ValidateMonitor(input *MonitorInput) map[string]string {
 	if utf8.RuneCountInString(input.Description) > 2_000 {
 		fields["description"] = "Keep the description under 2000 characters."
 	}
-	if input.TimeoutMs < 1_000 || input.TimeoutMs > 120_000 {
+	if input.JobType != JobHeartbeat && (input.TimeoutMs < 1_000 || input.TimeoutMs > 120_000) {
 		fields["timeout_ms"] = "Timeout must be between 1 and 120 seconds."
 	}
-	if input.IntervalSeconds < 15 || input.IntervalSeconds > 86_400 {
-		fields["interval_seconds"] = "Interval must be between 15 seconds and 24 hours."
+	maxInterval := int64(86_400)
+	if input.JobType == JobHeartbeat {
+		maxInterval = 604_800
+	}
+	if input.IntervalSeconds < 15 || input.IntervalSeconds > maxInterval {
+		if input.JobType == JobHeartbeat {
+			fields["interval_seconds"] = "Interval must be between 15 seconds and 7 days."
+		} else {
+			fields["interval_seconds"] = "Interval must be between 15 seconds and 24 hours."
+		}
 	}
 	if input.FailureThreshold < 1 || input.FailureThreshold > 20 {
 		fields["failure_threshold"] = "Failure threshold must be between 1 and 20."
 	}
 	switch input.JobType {
+	case JobHeartbeat:
+		if input.GraceSeconds < 0 || input.GraceSeconds > 86_400 {
+			fields["grace_seconds"] = "Grace must be between 0 seconds and 24 hours."
+		}
+		if input.MaxRuntimeSeconds < 0 || input.MaxRuntimeSeconds > 604_800 {
+			fields["max_runtime_seconds"] = "Maximum run time must be between 0 seconds and 7 days."
+		}
+		if slug := strings.TrimSpace(input.Slug); slug != "" {
+			if err := ValidateSlug(slug); err != nil {
+				fields["slug"] = "Use 1 to 64 lowercase letters, numbers, and single hyphens."
+			}
+		}
+		if crontab := strings.TrimSpace(input.Crontab); crontab != "" {
+			if err := validCrontab(crontab); err != nil {
+				fields["crontab"] = "Enter a 5 field crontab, for example 0 * * * *."
+			}
+		}
+		if tz := strings.TrimSpace(input.Timezone); tz != "" {
+			if _, err := loadTimezone(tz); err != nil {
+				fields["timezone"] = "Enter a time zone name, for example UTC or Europe/Berlin."
+			}
+		}
 	case JobHTTP:
 		if !(strings.HasPrefix(input.URL, "http://") || strings.HasPrefix(input.URL, "https://")) ||
 			utf8.RuneCountInString(input.URL) > 2_048 {

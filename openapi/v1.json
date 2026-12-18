@@ -4770,7 +4770,7 @@
           "project_id": { "type": "string", "format": "uuid" },
           "name": { "type": "string" },
           "description": { "type": "string" },
-          "job_type": { "type": "string", "enum": ["http", "tcp"] },
+          "job_type": { "type": "string", "enum": ["http", "tcp", "heartbeat"] },
           "url": { "type": "string", "description": "For a token, the URL without credentials and query string." },
           "method": { "type": "string" },
           "headers": {
@@ -4803,7 +4803,13 @@
             "description": "The agent that runs the check, or `null` for this server."
           },
           "agent_offline": { "type": "boolean", "description": "The monitor is down because its agent is silent." },
-          "check_type": { "type": "string", "enum": ["http", "tcp", "postgres", "mysql", "redis"] },
+          "check_type": { "type": "string", "enum": ["http", "tcp", "postgres", "mysql", "redis", "heartbeat"] },
+          "slug": { "type": "string", "description": "Heartbeat monitors only. Sentry check-ins match this slug." },
+          "grace_seconds": { "type": "integer", "description": "Heartbeat monitors only. Extra wait after the interval before a missing ping is late." },
+          "max_runtime_seconds": { "type": "integer", "description": "Heartbeat monitors only. An in_progress check-in that stays open this long fails." },
+          "crontab": { "type": "string", "description": "Heartbeat monitors only. A 5 field crontab, used instead of the interval when set." },
+          "timezone": { "type": "string", "description": "Heartbeat monitors only. Time zone of the crontab." },
+          "ping_url": { "type": "string", "description": "Heartbeat monitors only. Editors see the ping URL." },
           "uptime_24h": { "type": ["number", "null"] },
           "uptime_30d": { "type": ["number", "null"] },
           "uptime_90d": { "type": ["number", "null"] },
@@ -4866,7 +4872,7 @@
           "project_id": { "type": "string", "format": "uuid" },
           "name": { "type": "string" },
           "description": { "type": "string" },
-          "job_type": { "type": "string", "enum": ["http", "tcp"] },
+          "job_type": { "type": "string", "enum": ["http", "tcp", "heartbeat"] },
           "url": { "type": "string", "description": "An http(s) URL, or `host:port` for `tcp`. Without credentials; send them in a header." },
           "method": { "type": "string", "description": "Default `GET`." },
           "headers": {
@@ -4897,7 +4903,12 @@
           },
           "follow_redirects": { "type": "boolean", "description": "Default true." },
           "failure_threshold": { "type": "integer", "description": "Failed checks in a row before the monitor is down. Default 3." },
-          "active": { "type": "boolean", "description": "Default true." }
+          "active": { "type": "boolean", "description": "Default true." },
+          "slug": { "type": "string", "description": "Heartbeat monitors only. Taken from the name when omitted." },
+          "grace_seconds": { "type": "integer", "description": "Heartbeat monitors only. Default 60." },
+          "max_runtime_seconds": { "type": "integer", "description": "Heartbeat monitors only. Default 0, which turns the timeout off." },
+          "crontab": { "type": "string", "description": "Heartbeat monitors only. A 5 field crontab." },
+          "timezone": { "type": "string", "description": "Heartbeat monitors only. Default UTC." }
         },
         "additionalProperties": false
       },
@@ -4908,7 +4919,7 @@
         "properties": {
           "name": { "type": "string" },
           "description": { "type": "string" },
-          "job_type": { "type": "string", "enum": ["http", "tcp"] },
+          "job_type": { "type": "string", "enum": ["http", "tcp", "heartbeat"] },
           "url": { "type": "string", "description": "Sending the URL as a token reads it keeps the saved credentials and query string." },
           "method": { "type": "string", "description": "Default `GET`." },
           "headers": {
@@ -4939,7 +4950,12 @@
           },
           "follow_redirects": { "type": "boolean", "description": "Default true." },
           "failure_threshold": { "type": "integer", "description": "Failed checks in a row before the monitor is down. Default 3." },
-          "active": { "type": "boolean", "description": "Default true." }
+          "active": { "type": "boolean", "description": "Default true." },
+          "slug": { "type": "string", "description": "Heartbeat monitors only. Taken from the name when omitted." },
+          "grace_seconds": { "type": "integer", "description": "Heartbeat monitors only. Default 60." },
+          "max_runtime_seconds": { "type": "integer", "description": "Heartbeat monitors only. Default 0, which turns the timeout off." },
+          "crontab": { "type": "string", "description": "Heartbeat monitors only. A 5 field crontab." },
+          "timezone": { "type": "string", "description": "Heartbeat monitors only. Default UTC." }
         },
         "additionalProperties": false
       },
@@ -6328,7 +6344,7 @@
           "monitor_id": { "type": "string", "format": "uuid", "description": "A saved monitor whose headers and body fill in what this body leaves blank." },
           "name": { "type": "string" },
           "description": { "type": "string" },
-          "job_type": { "type": "string", "enum": ["http", "tcp"] },
+          "job_type": { "type": "string", "enum": ["http", "tcp", "heartbeat"] },
           "url": { "type": "string", "description": "An http(s) URL, or `host:port` for `tcp`. Without credentials; send them in a header." },
           "method": { "type": "string", "description": "Default `GET`." },
           "headers": {
@@ -6358,7 +6374,12 @@
           },
           "follow_redirects": { "type": "boolean", "description": "Default true." },
           "failure_threshold": { "type": "integer" },
-          "active": { "type": "boolean" }
+          "active": { "type": "boolean" },
+          "slug": { "type": "string" },
+          "grace_seconds": { "type": "integer" },
+          "max_runtime_seconds": { "type": "integer" },
+          "crontab": { "type": "string" },
+          "timezone": { "type": "string" }
         },
         "additionalProperties": false
       },

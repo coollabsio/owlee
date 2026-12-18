@@ -4,6 +4,10 @@
 
 An `https://` monitor fails when the TLS certificate is not valid, for example expired, self-signed, or for a different hostname. To get an alert before the certificate expires, set `Certificate expiry` to a number of days. The check then fails when fewer days are left, and Owlee opens an incident and notifies your channels. With the API, add the assertion `{"type": "certificate", "compare": "gte", "target": 14}`. Owlee checks the certificate of the last response, after redirects.
 
+A heartbeat monitor waits for a ping instead of probing a target. Create one, copy its ping URL, and have the job call `GET` or `POST` that URL when it finishes. Owlee expects a ping every interval, plus the grace period. A late ping, or a ping with `?status=fail`, marks the monitor down, opens an incident, and notifies the same channels as the other monitors. The next successful ping resolves the incident.
+
+Sentry SDKs can send cron check-ins (`in_progress`, `ok`, `error`, and `missed`) to the error app DSN. Owlee matches `monitor_slug` to a heartbeat monitor in the same project. A check-in that includes `monitor_config` creates the monitor when the slug is new.
+
 When a check cannot connect, Owlee first tries to reach `1.1.1.1:443`, `8.8.8.8:443` and `9.9.9.9:443`. If none of them answer, the Owlee host has no network, so Owlee does not record the check and sends no alert. If the host cannot reach the internet by design, set hosts that it can always reach, or turn the check off:
 
 ```bash
@@ -155,7 +159,7 @@ Owlee has no SDK of its own. It accepts the Sentry SDKs for errors and replays, 
 | Mobile app | [PostHog mobile SDK](#posthog-sdks) | PostHog mobile SDK or Sentry mobile SDK | Not supported | PostHog mobile SDK for logs, or OpenTelemetry |
 | Server | PostHog server SDK | Sentry server SDK or posthog-node | - | OpenTelemetry SDK or Collector |
 
-- From the Sentry SDKs, Owlee stores only errors and browser replays. It ignores transactions and spans, logs, cron check-ins, user feedback, sessions, and attachments, and still answers `200`. Send traces and logs with OpenTelemetry.
+- From the Sentry SDKs, Owlee stores errors, browser replays, and cron check-ins. It ignores transactions and spans, logs, user feedback, sessions, and attachments, and still answers `200`. Send traces and logs with OpenTelemetry. Check-ins feed [heartbeat monitors](#monitors).
 - Owlee reads ProGuard and R8 mappings, but not dSYMs, so frames of a stripped iOS build show addresses only.
 - If you use both a Sentry and a PostHog SDK, turn on error capture in one of them only, or each error is stored twice.
 

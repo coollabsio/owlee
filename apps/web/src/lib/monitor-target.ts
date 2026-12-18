@@ -1,4 +1,4 @@
-export type JobType = "http" | "tcp";
+export type JobType = "http" | "tcp" | "heartbeat";
 
 const httpPorts = new Set(["80", "8000", "8080"]);
 const httpsPorts = new Set(["443", "8443"]);
@@ -19,6 +19,7 @@ export function inferType(raw: string): JobType {
 /** The target the server checks for what the user typed. */
 export function normalizeTarget(jobType: JobType, raw: string) {
   const value = raw.trim();
+  if (jobType === "heartbeat") return "";
   if (jobType === "http") {
     if (!value || value.includes("://")) return value;
     const port = portOf(value);
@@ -34,6 +35,7 @@ export function normalizeTarget(jobType: JobType, raw: string) {
 }
 
 export function hostOf(jobType: JobType, target: string) {
+  if (jobType === "heartbeat") return "";
   if (jobType === "tcp") return target.replace(/:\d*$/, "").replace(/^\[(.*)\]$/, "$1");
   try {
     return new URL(target).hostname;

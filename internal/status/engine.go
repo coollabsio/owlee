@@ -52,6 +52,9 @@ func execute(ctx context.Context, a *app.App, id platform.ID) error {
 	if err != nil {
 		return err
 	}
+	if monitor.JobType == JobHeartbeat {
+		return app.Conflict(heartbeatNotProbed)
+	}
 	release, ok := a.Inflight.TryAcquire(id.String())
 	if !ok {
 		return app.Busy()
@@ -178,6 +181,11 @@ func record(ctx context.Context, a *app.App, monitor *Monitor, outcome Outcome, 
 		CheckedAt:  now,
 	}
 	next := now.Millis() + saturatingMul(monitor.IntervalSeconds, 1000)
+	if monitor.JobType == JobHeartbeat {
+		if outcome.Status == CheckSuccess || outcome.Status == CheckDegraded {
+			next = heartbeatDeadline(monitor, now).Millis()
+		}
+	}
 	tx, err := a.DB.Begin(ctx)
 	if err != nil {
 		return err

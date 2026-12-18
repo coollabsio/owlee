@@ -78,8 +78,14 @@ export type Monitor = {
   project_id: string;
   name: string;
   description: string;
-  job_type: "http" | "tcp";
-  check_type: "http" | "tcp" | "postgres" | "mysql" | "redis";
+  job_type: "http" | "tcp" | "heartbeat";
+  check_type: "http" | "tcp" | "postgres" | "mysql" | "redis" | "heartbeat";
+  slug?: string;
+  grace_seconds?: number;
+  max_runtime_seconds?: number;
+  crontab?: string;
+  timezone?: string;
+  ping_url?: string;
   url: string;
   method: string;
   headers: SavedHeader[];

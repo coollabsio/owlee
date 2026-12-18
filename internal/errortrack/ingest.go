@@ -124,6 +124,18 @@ func (h *handlers) ingestEnvelope(w http.ResponseWriter, r *http.Request) error 
 		}
 		response = accepted.response(r)
 	}
+	seenCheckIn := false
+	for _, item := range parsed.items {
+		if item.itemType != "check_in" {
+			continue
+		}
+		if seenCheckIn {
+			slog.Warn("dropped extra check-in item in envelope")
+			continue
+		}
+		seenCheckIn = true
+		h.acceptCheckIn(r, target, item.payload)
+	}
 	var replayRefusal *replayLimit
 	if !replay.empty() {
 		replayRefusal = h.replayIntake(ctx, target, replay, hasEvent, ipKey)
