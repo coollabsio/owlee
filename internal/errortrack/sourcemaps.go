@@ -146,8 +146,11 @@ func (h *handlers) chunkOptions(w http.ResponseWriter, r *http.Request) error {
 		"concurrency":      4,
 		"hashAlgorithm":    "sha1",
 		"compression":      []string{"gzip"},
-		// sentry-cli 2.x uploads ProGuard mappings in chunks only with `proguard`.
-		"accept": []string{"artifact_bundles", "artifact_bundles_v2", "proguard"},
+		// sentry-cli 2.x uploads source maps in chunks only with `release_files`:
+		// without it, a `--release` upload lists the release's files, which
+		// Owlee does not serve. It uploads ProGuard mappings in chunks only
+		// with `proguard`.
+		"accept": []string{"release_files", "artifact_bundles", "artifact_bundles_v2", "proguard"},
 	})
 	return nil
 }

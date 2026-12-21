@@ -130,6 +130,14 @@ jobs:
         run: cd apps/web && bun install --frozen-lockfile && bun run build
       - name: Build
         run: CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/owlee" ./cmd/owlee
+      # The source map test uploads with this sentry-cli, the version that the
+      # Sentry bundler plugins ship.
+      - name: Install sentry-cli
+        run: |
+          npm install --no-save --ignore-scripts --prefix "$RUNNER_TEMP/sentry-cli" @sentry/cli-linux-x64@2.58.6
+          cli="$RUNNER_TEMP/sentry-cli/node_modules/@sentry/cli-linux-x64/bin/sentry-cli"
+          echo "36b689311b399d9332950d84f4299aee682d2d290a770a77372b30a74f7e7add  $cli" | sha256sum -c -
+          echo "SENTRY_CLI=$cli" >> "$GITHUB_ENV"
       - name: Conformance
         working-directory: conformance
         run: OWLEE_BIN="$RUNNER_TEMP/owlee" go test $SHORT ./...

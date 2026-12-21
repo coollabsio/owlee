@@ -121,7 +121,7 @@ Chunk options:
   "concurrency": 4,
   "hashAlgorithm": "sha1",
   "compression": ["gzip"],
-  "accept": ["artifact_bundles", "artifact_bundles_v2"]
+  "accept": ["release_files", "artifact_bundles", "artifact_bundles_v2", "proguard"]
 }
 ```
 
