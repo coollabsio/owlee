@@ -22,6 +22,7 @@
   import ScopeSwitcher from "@/svelte/components/scope-switcher/ScopeSwitcher.svelte";
   import NavItems from "./NavItems.svelte";
   import Logo from "./Logo.svelte";
+  import AlphaLink from "./AlphaLink.svelte";
   let { children }: { children: Snippet } = $props();
 
   const location = route;
@@ -131,7 +132,7 @@
       </a><ScopeSwitcher topbar />
     </div>
     <div class="flex shrink-0 items-center gap-1">
-      <ProfileMenu user={me.data} onLogout={logout} compact /><button
+      <AlphaLink /><ProfileMenu user={me.data} onLogout={logout} compact /><button
         type="button"
         class="icon-button mobile-drawer-toggle"
         onclick={() => (open = true)}
@@ -176,7 +177,7 @@
       {@render searchButton()}{@render nav()}
     </nav>
     <div class={cn("sidebar-footer flex shrink-0 items-center gap-1 px-3 py-2", collapsed && "flex-col")}>
-      <ProfileMenu user={me.data} onLogout={logout} /><button
+      <ProfileMenu user={me.data} onLogout={logout} /><AlphaLink /><button
         type="button"
         class="menu-item sidebar-toggle"
         title={collapsed ? "Expand sidebar" : "Collapse sidebar"}

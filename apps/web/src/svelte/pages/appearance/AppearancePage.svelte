@@ -1,6 +1,7 @@
 <script lang="ts">
   import { defaultCustomColors, setAppearance } from "@/lib/appearance";
   import { useAppearance } from "@/svelte/lib/shared.svelte";
+  import { chooseInterface, currentInterface, interfaceNote, interfaceOptions, issuesUrl } from "@/lib/interface";
   import { cn } from "@/lib/utils";
   import Activity from "reicon-svelte/icons/Activity";
   import ChartLine from "reicon-svelte/icons/ChartLine";
@@ -201,6 +202,20 @@
         </div>
       {/snippet}
     </ChoiceGrid>
+  </LayerCard>
+  <LayerCard title="Interface" info="Choose the interface of Owlee in this browser.">
+    <ChoiceGrid value={currentInterface()} onChange={chooseInterface} options={interfaceOptions}>
+      {#snippet preview(value: string)}
+        <div class="flex h-full items-center justify-center gap-2 text-sm font-semibold text-[var(--ui-fg)]">
+          {value === "svelte" ? "Svelte" : "React"}
+          {#if value === "svelte"}<span class="alpha-badge">Alpha</span>{/if}
+        </div>
+      {/snippet}
+    </ChoiceGrid>
+    <p class="mt-3 text-xs leading-5 text-[var(--ui-fg-faint)]">
+      {interfaceNote}
+      <a class="row-link" href={issuesUrl} target="_blank" rel="noopener noreferrer">Report problems on GitHub</a>.
+    </p>
   </LayerCard>
   {#if dialogOpen}
     <CustomThemeDialog {appearance} onClose={() => (dialogOpen = false)} />

@@ -50,17 +50,20 @@ Runs within two minutes of a successful run skip the new batch. Sample activity 
 
 ### Compare React and Svelte
 
-Open the Vite URL from `OWLEE_PUBLIC_ORIGIN` in two tabs. Add `?ui=react` to one URL and `?ui=svelte` to the other.
-Use `&ui=svelte` if the page already has a query string. Vite loads the selected UI, removes the switch from
-the URL, and keeps the choice for that tab across reloads. Both tabs use the same API and cookies. A change to
-workspace data in either tab affects both.
+The release build ships both UIs. React (Classic) is the default. A user picks the new Svelte UI (alpha) in
+`Profile` > `Appearance` > `Interface`, which keeps the choice in this browser.
+
+To compare them, open the Vite URL from `OWLEE_PUBLIC_ORIGIN` in two tabs. Add `?ui=react` to one URL and
+`?ui=svelte` to the other. Use `&ui=svelte` if the page already has a query string. Owlee loads the selected UI,
+removes the switch from the URL, and keeps the choice for that tab across reloads. It overrides the choice in
+Appearance for that tab. Both tabs use the same API and cookies. A change to workspace data in either tab affects
+both.
 
 Run these commands from `apps/web` after `bun install`.
 
 ```bash
 bun run check:svelte
-bun run build:svelte             # separate output in dist-svelte/
-bun run build                    # React in dist/ for the embedded UI
+bun run build                    # both UIs in dist/ for the embedded UI
 bun run compare:ui               # seeded development server on http://127.0.0.1:43123
 ```
 

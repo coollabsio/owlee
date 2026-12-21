@@ -5,8 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 43123 --strictPort",
-    "build": "tsc --noEmit && vite build",
-    "build:svelte": "vite build --mode svelte --outDir dist-svelte",
+    "build": "tsc --noEmit && svelte-check --tsconfig ./tsconfig.svelte.json && vite build",
     "check:svelte": "svelte-check --tsconfig ./tsconfig.svelte.json",
     "compare:ui": "bun scripts/compare-ui.ts",
     "preview": "vite preview",
