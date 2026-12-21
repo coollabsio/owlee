@@ -122,7 +122,7 @@ func (s *Server) Backend() string {
 	return "sqlite"
 }
 
-// SetupToken is the token from the "Initial setup URL" line of the first start.
+// SetupToken is the token from the "Initial setup URL" line of the current start.
 // The line can reach the log reader after /api/health/ready answers, so wait briefly.
 func (s *Server) SetupToken() string {
 	deadline := time.Now().Add(3 * time.Second)
@@ -192,6 +192,9 @@ func (s *Server) spawn() error {
 	if err := cmd.Start(); err != nil {
 		return err
 	}
+	s.mu.Lock()
+	s.setupToken = ""
+	s.mu.Unlock()
 	exited := make(chan struct{})
 	go func() {
 		scanner := bufio.NewScanner(out)

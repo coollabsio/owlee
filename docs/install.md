@@ -33,24 +33,7 @@ Without `OWLEE_IMAGE`, Compose builds `owlee:local` from the repository.
 
 On a fresh volume the container prints `Initial setup URL`. Read it from the container logs (`docker logs owlee` or `docker compose -f deploy/compose.yaml logs owlee`), open it in a browser, and create the owner. Set `OWLEE_PUBLIC_ORIGIN` before the first start so the link uses the right host.
 
-If you miss the URL, stop the container and issue another. With Postgres, Owlee can keep running.
-
-```bash
-docker stop owlee
-docker run --rm -v owlee-data:/var/lib/owlee \
-  -e OWLEE_PUBLIC_ORIGIN=https://status.example.com \
-  -e OWLEE_APP_KEY="$OWLEE_APP_KEY" \
-  ghcr.io/coollabsio/owlee:0.1.0 setup-token rotate
-docker start owlee
-```
-
-With Compose, with the same variables set:
-
-```bash
-docker compose -f deploy/compose.yaml stop owlee
-docker compose -f deploy/compose.yaml run --rm owlee setup-token rotate
-docker compose -f deploy/compose.yaml start owlee
-```
+Until the owner exists, each start prints a new URL and the previous one stops working. If you miss the URL or it expires, restart the container (`docker restart owlee`, `docker compose -f deploy/compose.yaml restart owlee`, or `Restart` in Coolify) and read the logs again.
 
 ### Reverse proxy and TLS
 
@@ -172,7 +155,7 @@ A new database has no open sign-up. On first start the server prints one line to
 Initial setup URL: https://status.example.com/setup?token=...
 ```
 
-Open that URL and create the owner account, which is the root user. The token expires after 30 minutes. If it is lost or expired, run `owlee setup-token rotate` (on SQLite, stop Owlee first). `--origin https://status.example.com` sets the host of the URL. After the owner exists, setup cannot run again.
+Open that URL and create the owner account, which is the root user. The token expires after 30 minutes. If it is lost or expired, restart Owlee: until the owner exists, each start prints a new URL and the old one stops working. With Postgres, `owlee setup-token rotate` prints a new URL while Owlee runs. `--origin https://status.example.com` sets the host of the URL. After the owner exists, setup cannot run again.
 
 Open the dashboard at exactly `OWLEE_PUBLIC_ORIGIN`. Changes from another origin get `403`, and `127.0.0.1` and `localhost` are different origins.
 

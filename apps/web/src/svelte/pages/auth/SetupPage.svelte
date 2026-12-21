@@ -9,7 +9,7 @@
 {#if !token}
   <AuthShell title="Set up Owlee" subtitle="The first account becomes the owner of this install.">
     <p class="text-sm text-[var(--ui-fg-faint)]">
-      Open the one-time setup link printed by the server. The account you create there becomes the owner.
+      Open the setup link in the server logs. Restart the server to print a new one. The account you create there becomes the owner.
     </p>
     {#snippet footer()}Already set up? <a data-route class="auth-text-link" href="/login">Sign in</a>{/snippet}
   </AuthShell>

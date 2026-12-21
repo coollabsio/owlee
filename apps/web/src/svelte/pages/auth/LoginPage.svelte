@@ -10,5 +10,5 @@
 </script>
 
 {#snippet signupLink()}Need an account? <a data-route class="auth-text-link" href="/register">Create one</a>{/snippet}
-{#snippet setupHint()}Open the one-time setup URL printed when the server started.{/snippet}
+{#snippet setupHint()}Open the setup URL in the server logs. Restart the server to print a new one.{/snippet}
 <AuthShell title="Sign in" subtitle="Status pages and uptime for the coolLabs stack." {footer}><LoginForm /></AuthShell>

@@ -21,7 +21,7 @@ export function LoginPage() {
       Need an account? <Link className="auth-text-link" to="/register">Create one</Link>
     </>
   ) : meta.data && !meta.data.setup_complete ? (
-    <>Open the one-time setup URL printed when the server started.</>
+    <>Open the setup URL in the server logs. Restart the server to print a new one.</>
   ) : null;
   return (
     <AuthShell
@@ -186,7 +186,7 @@ export function SetupPage() {
         }
       >
         <p className="text-sm text-[var(--ui-fg-faint)]">
-          Open the one-time setup link printed by the server. The account you create there becomes the owner.
+          Open the setup link in the server logs. Restart the server to print a new one. The account you create there becomes the owner.
         </p>
       </AuthShell>
     );
