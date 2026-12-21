@@ -171,7 +171,7 @@ function LogsView({
         actions={<TailButton tail={tail} disabled={range.kind === "custom" || !firstPage} onStart={startTail} onStop={() => setTail({ status: "off" })} />}
       >
         <div className="flex flex-col gap-3 border-b border-[var(--ui-divider)] p-3">
-          <div className="flex flex-col gap-2 lg:flex-row lg:items-start">
+          <div className="flex flex-wrap items-start gap-2">
             <SearchBox q={q} error={fields.q} label="Search logs" placeholder="timeout service:api level:>=warn -env:dev" help={HELP} onSubmit={(next) => (next === q ? setAnchor(Date.now()) : update((params) => (next ? params.set("q", next) : params.delete("q"))))} />
             <RangePicker range={range} error={fields.to ?? fields.from} onChange={(next) => update((params) => writeRange(params, next))} />
           </div>
@@ -226,7 +226,7 @@ export function SearchBox({
     onSubmit(draft.trim());
   }
   return (
-    <form className="flex min-w-0 flex-1 flex-col gap-1" onSubmit={submit} role="search">
+    <form className="flex min-w-0 flex-[1_1_20rem] flex-col gap-1" onSubmit={submit} role="search">
       <div className="flex gap-2">
         <Input
           className="font-mono text-[0.8125rem]"
@@ -291,10 +291,10 @@ export function RangePicker({
   const toMs = new Date(to).getTime();
   const invalid = customRangeError(fromMs, toMs, options);
   return (
-    <div className="flex flex-col gap-1">
+    <div className="flex min-w-0 flex-col gap-1 max-sm:w-full">
       <div className="flex flex-wrap items-center gap-2">
         <Select
-          className="w-44"
+          className="sm:w-36!"
           aria-label="Time range"
           value={custom ? "custom" : range.kind === "preset" ? range.preset : "custom"}
           options={[...options.presets.map((item) => ({ value: item.id, label: item.label })), { value: "custom", label: "Custom range" }]}
@@ -306,8 +306,8 @@ export function RangePicker({
         />
         {custom ? (
           <>
-            <Input type="datetime-local" aria-label="From" className="w-48" value={from} onChange={(event) => setFrom(event.target.value)} />
-            <Input type="datetime-local" aria-label="To" className="w-48" value={to} onChange={(event) => setTo(event.target.value)} />
+            <Input type="datetime-local" aria-label="From" className="sm:w-52!" value={from} onChange={(event) => setFrom(event.target.value)} />
+            <Input type="datetime-local" aria-label="To" className="sm:w-52!" value={to} onChange={(event) => setTo(event.target.value)} />
             <Button disabled={invalid !== null} onClick={() => onChange({ kind: "custom", from: fromMs, to: toMs })}>Apply</Button>
           </>
         ) : null}

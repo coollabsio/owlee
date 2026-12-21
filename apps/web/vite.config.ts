@@ -1,3 +1,4 @@
+import { svelte } from "@sveltejs/vite-plugin-svelte";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { createHash } from "node:crypto";
@@ -40,13 +41,27 @@ const buildManifest: Plugin = {
   },
 };
 
-export default defineConfig({
+// Keep the normal entry and the replay player unchanged in release builds.
+function uiEntry(entry: string): Plugin {
+  return {
+    name: "owlee-ui-entry",
+    transformIndexHtml: {
+      order: "pre",
+      handler: (html) => html.replace("/src/main.tsx", entry),
+    },
+  };
+}
+
+export default defineConfig(({ mode, command }) => ({
   resolve: {
     alias: {
       "@": fileURLToPath(new URL("./src", import.meta.url)),
     },
   },
-  plugins: [react(), tailwindcss(), sonnerNoRuntimeCss, buildManifest],
+  plugins: [
+    command === "serve" ? uiEntry("/src/entry.ts") : mode === "svelte" && uiEntry("/src/svelte/main.ts"),
+    svelte(), react(), tailwindcss(), sonnerNoRuntimeCss, buildManifest,
+  ],
   build: {
     rollupOptions: {
       // The replay player is its own page, so rrweb never loads in the main bundle.
@@ -65,4 +80,5 @@ export default defineConfig({
       "/otlp": process.env.VITE_API_PROXY ?? "http://127.0.0.1:43124",
     },
   },
-});
+
+}));

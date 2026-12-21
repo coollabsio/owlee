@@ -1,6 +1,6 @@
 import { queryClient } from "@/lib/query-client";
 import type { ReplaySettings } from "@/lib/replay";
-import { currentWorkspaceId } from "@/lib/workspace";
+import { currentWorkspaceId } from "@/lib/selection";
 
 export class ApiError extends Error {
   status: number;

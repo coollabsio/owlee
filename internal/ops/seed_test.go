@@ -112,3 +112,43 @@ func TestSeedCreatesTheDemoOnceAndTheDashboardShowsIt(t *testing.T) {
 		t.Fatalf("open incidents %v", open)
 	}
 }
+
+func TestSampleActivity(t *testing.T) {
+	env := apptest.New(t)
+	ctx := context.Background()
+	if err := ops.SampleActivity(ctx, env.App); err == nil {
+		t.Fatal("accepted a database without a demo owner")
+	}
+	if _, err := ops.Seed(ctx, env.App); err != nil {
+		t.Fatal(err)
+	}
+	env.App.Config.Environment = platform.Production
+	if err := ops.SampleActivity(ctx, env.App); err == nil {
+		t.Fatal("accepted production")
+	}
+	env.App.Config.Environment = platform.Development
+	for range 2 {
+		if err := ops.SampleActivity(ctx, env.App); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for query, want := range map[string]int64{
+		"SELECT COUNT(*) FROM logs":                      48,
+		"SELECT COUNT(*) FROM spans":                     48,
+		"SELECT COUNT(*) FROM replays WHERE has_start=1": 1,
+		`SELECT COUNT(*) FROM events e
+		 JOIN replays r ON e.replay_id = r.replay_id AND e.app_id = r.app_id
+		 JOIN spans s ON s.trace_id = e.trace_id
+		 JOIN logs l ON l.trace_id = s.trace_id AND l.span_id = s.span_id
+		 WHERE l.level = 'error'`: 1,
+		"SELECT COUNT(*) FROM replay_segments WHERE encoding = 'identity'":               1,
+		"SELECT COUNT(*) FROM ingest_usage WHERE kind IN ('log', 'span') AND count = 48": 2,
+		"SELECT COUNT(*) FROM ingest_usage WHERE kind = 'analytics' AND count = 18":      1,
+		"SELECT COUNT(*) FROM insight_flags":                                             1,
+		"SELECT COUNT(*) FROM api_tokens WHERE paused_at IS NOT NULL":                    1,
+	} {
+		if got := count(t, env, query); got != want {
+			t.Errorf("%s: got %d want %d", query, got, want)
+		}
+	}
+}

@@ -2,6 +2,7 @@ package insights
 
 import (
 	"context"
+	"strconv"
 
 	"github.com/coollabsio/owlee/internal/app"
 	"github.com/coollabsio/owlee/internal/platform"
@@ -133,3 +134,70 @@ func seedLink(ctx context.Context, db *platform.Database, projectID platform.ID,
 }
 
 func ptr[T any](value T) *T { return &value }
+
+// SampleTraffic adds live visitors and conversions to the existing demo site.
+func SampleTraffic(ctx context.Context, a *app.App, site, link string, now platform.TimestampMillis) error {
+	at := now.Millis() / 1000
+	salt, err := saltOf(a).forTime(ctx, a.DB, at)
+	if err != nil {
+		return err
+	}
+	intake := &intakeSite{id: site}
+	if err := a.DB.QueryRowContext(ctx, "SELECT daily_quota FROM insight_sites WHERE id=$1", site).Scan(&intake.dailyQuota); err != nil {
+		return err
+	}
+	var events []incoming
+	for i, path := range []string{"/", "/pricing", "/docs", "/checkout", "/docs/installation"} {
+		ts := at - int64(20+i*32)
+		browser := []string{"Firefox", "Safari", "Chrome"}[i%3]
+		ip := "192.0.2." + strconv.Itoa(1+i)
+		session := sessionID(salt, site, ip, browser, ts)
+		event := incoming{siteID: &site, timestamp: ts, eventType: "pageview", sessionID: &session, pathname: &path,
+			title: ptr("Demo " + path), hostname: ptr("coolify.io"), browser: &browser, country: ptr([]string{"DE", "US", "JP"}[i%3]),
+			device: ptr("Desktop"), os: ptr("macOS"), language: ptr("en-US"), referrer: ptr("github.com"), screen: ptr("1440x900")}
+		events = append(events, event)
+		event.eventType = "performance"
+		event.timestamp++
+		event.vitals = vitals{LCP: ptr(1200 + float64(i)*260), INP: ptr(96.0), CLS: ptr(0.03), FCP: ptr(800.0), TTFB: ptr(105.0)}
+		events = append(events, event)
+		event.vitals = vitals{}
+		event.eventType = "signup"
+		event.timestamp += 8
+		event.metadata = ptr(`{"plan":"pro"}`)
+		event.data = []dataValue{{key: "plan", stringValue: "pro", dataType: typeString}}
+		events = append(events, event)
+		clickSession := sessionID(salt, link, ip, browser, ts)
+		if _, err := record(ctx, a.DB, incoming{linkID: &link, timestamp: ts, eventType: "click", sessionID: &clickSession, referrer: event.referrer, country: event.country, browser: &browser, os: event.os, device: event.device}); err != nil {
+			return err
+		}
+	}
+	results, err := recordAll(ctx, a.DB, intake, events)
+	if err != nil {
+		return err
+	}
+	for _, result := range results {
+		if result.err != nil {
+			return result.err
+		}
+	}
+	_, err = a.DB.ExecContext(ctx, `INSERT INTO insight_flags (id,site_id,key,description,active,rules,created_at,updated_at)
+ VALUES ($1,$2,'demo-checkout','Preview the new checkout',1,$3,$4,$4) ON CONFLICT (site_id,key) DO NOTHING`,
+		platform.NewID(), site, `{"conditions":[{"rollout_percentage":50}]}`, at)
+	if err != nil {
+		return err
+	}
+	var calls []flagCall
+	for _, value := range []string{"true", "false", "true"} {
+		calls = append(calls, flagCall{siteID: site, key: "demo-checkout", value: value, at: at})
+	}
+	results, err = recordFlagCalls(ctx, a.DB, intake, calls)
+	if err != nil {
+		return err
+	}
+	for _, result := range results {
+		if result.err != nil {
+			return result.err
+		}
+	}
+	return nil
+}

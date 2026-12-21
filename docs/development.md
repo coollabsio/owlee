@@ -32,6 +32,45 @@ To keep variables in a file, copy `.env.example` to `.env.local`. `./scripts/dev
 
 `scripts/dev` sets `OWLEE_ENV=development` unless it is already set. Vite proxies `/api` to the Go process. Run `./scripts/dev` without a command for the list.
 
+### Sample activity
+
+Run `./scripts/dev samples` from the repository root after the first `./scripts/dev run`.
+Select the `coolLabs` workspace and `All projects`. Both UIs read the same development database.
+The command requires the original demo owner, website, short link and Checkout app.
+It leaves existing accounts and configuration in place. The command creates a paused API token and
+a demo agent. It discards their credentials.
+
+Open `Logs`, `Traces` or `Services` to follow checkout and payment requests.
+Open the payment timeout under `Errors` to see its trace and replay.
+The demo site has recent visitors, signups, performance data and a feature flag.
+The public reports are at `/share/sites/coollabs` and `/share/links/coolify-link`.
+
+Run `./scripts/dev samples` again to add a fresh batch when the realtime window expires.
+Runs within two minutes of a successful run skip the new batch. Sample activity counts toward development quotas.
+
+### Compare React and Svelte
+
+Open the Vite URL from `OWLEE_PUBLIC_ORIGIN` in two tabs. Add `?ui=react` to one URL and `?ui=svelte` to the other.
+Use `&ui=svelte` if the page already has a query string. Vite loads the selected UI, removes the switch from
+the URL, and keeps the choice for that tab across reloads. Both tabs use the same API and cookies. A change to
+workspace data in either tab affects both.
+
+Run these commands from `apps/web` after `bun install`.
+
+```bash
+bun run check:svelte
+bun run build:svelte             # separate output in dist-svelte/
+bun run build                    # React in dist/ for the embedded UI
+bun run compare:ui               # seeded development server on http://127.0.0.1:43123
+```
+
+For a custom origin, pass its full Vite URL as the last argument to `bun run compare:ui`.
+The comparison needs `agent-browser` on PATH or its executable path in `AGENT_BROWSER`. It signs in with the
+prefilled development account in two isolated browser sessions. It compares page titles, headings, text, local
+links, control types and content dimensions for each Svelte route and an unknown path. It reports browser
+errors and exits with a nonzero status on differences. Use stable seed data because live values can change between
+reads. A `missing record` result compares the fallback screens. Check those routes with valid links separately.
+
 ## Tests
 
 ```bash
@@ -74,7 +113,7 @@ internal        API, scheduler, checker, error ingest, analytics, short links, r
 migrations      SQL migrations for SQLite and Postgres
 openapi         The OpenAPI document of the token API
 conformance     Black-box test suite that runs the binary
-apps/web        React dashboard, public status page, and public share pages
+apps/web        React and Svelte versions of the dashboard, public status page, and public share pages
 deploy          Docker Compose
 docs            Install, configuration, usage and development guides, design specs, README screenshots
 examples        PHP, JavaScript, and Rust programs that send errors
