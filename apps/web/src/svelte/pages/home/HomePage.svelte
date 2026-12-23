@@ -29,7 +29,9 @@
     queryKey: scope.key("telemetry-sources"),
     queryFn: () => api<TelemetrySource[]>(scope.path("/api/telemetry-sources")),
   }));
-  const data = $derived(sources.isPending ? undefined : home.data);
+  // Read `home.data` first: a query only reports changes to the fields that were read, so it would stay undefined when
+  // `sources` loads last.
+  const data = $derived(home.data && !sources.isPending ? home.data : undefined);
   const sourceList = $derived(sources.data ?? []);
   const used = $derived(inUse(data!, sourceList));
 </script>
