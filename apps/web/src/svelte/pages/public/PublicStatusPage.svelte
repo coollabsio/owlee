@@ -2,7 +2,7 @@
   import { createInfiniteQuery, createQuery } from "@tanstack/svelte-query";
   import { api, flattenPages, withCursor } from "@/lib/api";
   import type { Paged, PublicIncident, PublicPage } from "@/lib/api";
-  import { formatTime, percent, stateLabel } from "@/lib/utils";
+  import { formatTime, formatWindow, percent, stateLabel } from "@/lib/utils";
   import { route } from "@/svelte/lib/router.svelte";
   import { bannerCopy, tone, notFound } from "./helpers.svelte";
   import UptimeBars from "@/svelte/components/charts/UptimeBars.svelte";
@@ -113,7 +113,7 @@
                   {#if item.message}<p class="mt-1 text-[0.8125rem] text-[var(--ui-fg-dim)]">{item.message}</p>
                   {/if}
                   <p class="mt-1 text-[0.6875rem] text-[var(--ui-fg-faint)]">
-                    {formatTime(item.starts_at)} - {formatTime(item.ends_at)}
+                    {formatWindow(item)}
                   </p>
                 </li>
               {/each}

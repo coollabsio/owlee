@@ -206,9 +206,12 @@ export type Maintenance = {
   message: string;
   starts_at: string;
   ends_at: string;
+  repeat: MaintenanceRepeat;
   monitor_ids: string[];
   active: boolean;
 };
+
+export type MaintenanceRepeat = "none" | "daily" | "weekly";
 
 export type Delivery = {
   id: string;
