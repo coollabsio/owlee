@@ -7,6 +7,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -1308,8 +1309,9 @@ func validEmail(email string) bool {
 }
 
 // validateChannel returns the channel's name, provider, and config. Responses
-// never carry a channel's URL, secret, or bot token, so on update an omitted or blank
-// `url`, `secret`, `token`, or `chat_id` keeps the saved one while the provider stays the same.
+// never carry a channel's URL, secret, or token, so on update an omitted or blank
+// `url`, `secret`, `token`, `chat_id`, `server_url`, or `topic` keeps the saved one
+// while the provider stays the same. An ntfy token is kept only for the same server.
 func validateChannel(body *channelBody, existing *Channel, allowPrivate bool) (*Channel, error) {
 	name := strings.TrimSpace(body.Name)
 	if name == "" || utf8.RuneCountInString(name) > 80 {
@@ -1365,8 +1367,31 @@ func validateChannel(body *channelBody, existing *Channel, allowPrivate bool) (*
 			return nil, app.Field("config", "Enter the message thread ID as a number, or leave it blank.")
 		}
 		channel.Config = map[string]any{"token": token, "chat_id": chatID, "thread_id": threadID}
+	case "ntfy":
+		server := field("server_url")
+		if server == "" {
+			server = "https://ntfy.sh"
+		}
+		server, err := ntfyServer(server, allowPrivate)
+		if err != nil {
+			return nil, err
+		}
+		topic := field("topic")
+		token := strings.TrimSpace(text(given, "token"))
+		// The saved token goes only to the server it was saved for, so a new
+		// server URL cannot take it to another host.
+		if token == "" && existing != nil && existing.Provider == provider && text(existing.Config, "server_url") == server {
+			token = text(existing.Config, "token")
+		}
+		switch {
+		case !validNtfyTopic(topic):
+			return nil, app.Field("config", "Enter the topic with up to 64 letters, digits, dashes, or underscores.")
+		case token != "" && !validNtfyToken(token):
+			return nil, app.Field("config", "Enter the access token as tk_ followed by letters and digits, or leave it blank.")
+		}
+		channel.Config = map[string]any{"server_url": server, "topic": topic, "token": token}
 	default:
-		return nil, app.Field("provider", "Use email, webhook, slack, discord, or telegram.")
+		return nil, app.Field("provider", "Use email, webhook, slack, discord, telegram, or ntfy.")
 	}
 	return channel, nil
 }
@@ -1391,6 +1416,33 @@ func validTelegramChat(chat string) bool {
 			})
 	}
 	return allDigits(strings.TrimPrefix(chat, "-"), 20)
+}
+
+// ntfyServer returns the server URL with no trailing slash. It may have a
+// path, for a server behind a proxy, but no credentials, query, or fragment.
+func ntfyServer(server string, allowPrivate bool) (string, error) {
+	server, err := requireHTTPURL(strings.TrimRight(server, "/"), allowPrivate)
+	if err != nil {
+		return "", err
+	}
+	parsed, err := url.Parse(server)
+	if err != nil || parsed.Host == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" || strings.HasSuffix(server, "?") || strings.HasSuffix(server, "#") {
+		return "", app.Field("config", "Enter the server URL as https://ntfy.sh or the address of your server, with no user name, query, or fragment.")
+	}
+	return server, nil
+}
+
+func validNtfyTopic(topic string) bool {
+	return topic != "" && len(topic) <= 64 && !strings.ContainsFunc(topic, func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_' || r == '-')
+	})
+}
+
+func validNtfyToken(token string) bool {
+	secret, found := strings.CutPrefix(token, "tk_")
+	return found && secret != "" && len(secret) <= 64 && !strings.ContainsFunc(secret, func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9')
+	})
 }
 
 func allDigits(value string, limit int) bool {

@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
-import { Link, useParams } from "react-router";
+import { Link, useNavigate, useParams } from "react-router";
 import { BarList, DailyBars, Stat } from "@/components/charts";
 import { type Column, DataTable } from "@/components/data-table";
 import { Button, ConfirmDialog, Dialog, ErrorText, Field, Input, LayerCard, PageHeader, Select, Skeleton, Spinner, StatusBadge } from "@/components/ui";
@@ -220,7 +220,40 @@ export function LinkDetailPage() {
       <LayerCard title="Referrers" flush>
         <BarList rows={referrers.data?.rows ?? []} empty="No referrers in the last 30 days." />
       </LayerCard>
+      {item ? <LinkDangerCard link={item} /> : null}
     </div>
+  );
+}
+
+function LinkDangerCard({ link }: { link: InsightLink }) {
+  const client = useQueryClient();
+  const navigate = useNavigate();
+  const canEdit = useCanEdit();
+  const [confirming, setConfirming] = useState(false);
+  const remove = useMutation({
+    mutationFn: () => api(`/api/links/${link.id}`, { method: "DELETE" }),
+    onSuccess: async () => {
+      navigate("/links");
+      await client.invalidateQueries({ queryKey: ["links"] });
+    },
+  });
+  if (!canEdit) return null;
+  return (
+    <LayerCard title="Danger zone" info="This cannot be undone.">
+      <div className="flex flex-wrap gap-3">
+        <Button variant="danger" onClick={() => { remove.reset(); setConfirming(true); }}>Delete link</Button>
+      </div>
+      <ConfirmDialog
+        open={confirming}
+        title="Delete link?"
+        description={`/${link.slug} and its click history are deleted. Visitors who open it get a 404. This cannot be undone.`}
+        confirmLabel="Delete link"
+        pending={remove.isPending}
+        error={remove.error}
+        onConfirm={() => remove.mutate()}
+        onClose={() => setConfirming(false)}
+      />
+    </LayerCard>
   );
 }
 

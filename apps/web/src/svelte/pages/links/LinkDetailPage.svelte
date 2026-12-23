@@ -10,6 +10,7 @@
   import LayerCard from "@/svelte/components/ui/LayerCard.svelte";
   import PageHeader from "@/svelte/components/ui/PageHeader.svelte";
   import Skeleton from "@/svelte/components/ui/Skeleton.svelte";
+  import LinkDangerCard from "./LinkDangerCard.svelte";
 
   const { linkId } = $derived(route.params);
   let to = $state((() => Math.floor(Date.now() / 1000))());
@@ -57,5 +58,6 @@
     </LayerCard><LayerCard title="Referrers" flush>
       <BarList rows={referrers.data?.rows ?? []} empty="No referrers in the last 30 days." />
     </LayerCard>
+    {#if item}<LinkDangerCard link={item} />{/if}
   </div>
 {/if}

@@ -2,6 +2,7 @@ package status
 
 import (
 	"context"
+	"encoding/json"
 	"math"
 	"net"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/coollabsio/owlee/internal/app"
 	"github.com/coollabsio/owlee/internal/platform"
@@ -290,7 +292,7 @@ func TestFillsGapsAndExcludesMaintenanceFromTheRatio(t *testing.T) {
 		{Day: 10, Success: 9, Degraded: 1, Maintenance: 4, LatencySum: 1000, LatencyCount: 10},
 		{Day: 11, Failure: 2, LatencySum: 40, LatencyCount: 2},
 	}
-	window := Summarize(stats, 12, 3)
+	window := Summarize(stats, 12, 3, false)
 	if len(window.Days) != 3 || window.Days[0].Status != DayDegraded || window.Days[1].Status != DayDown || window.Days[2].Status != DayEmpty {
 		t.Fatalf("days = %+v", window.Days)
 	}
@@ -302,8 +304,43 @@ func TestFillsGapsAndExcludesMaintenanceFromTheRatio(t *testing.T) {
 	}
 }
 
+func TestDayWithSomeFailedChecksIsAPartialOutage(t *testing.T) {
+	stats := []DailyCount{
+		{Day: 10, Success: 1438, Failure: 2},
+		{Day: 11, Degraded: 5, Failure: 1},
+		{Day: 12, Failure: 3, Maintenance: 2},
+	}
+	window := Summarize(stats, 13, 4, false)
+	want := []DayStatus{DayPartial, DayPartial, DayDown, DayEmpty}
+	for index, day := range window.Days {
+		if day.Status != want[index] {
+			t.Fatalf("day %d = %s, want %s", day.Day, day.Status, want[index])
+		}
+	}
+}
+
+func TestTodayIsDownOnlyWhileTheMonitorIsDown(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		today   DailyCount
+		downNow bool
+		want    DayStatus
+	}{
+		{"down after some good checks", DailyCount{Day: 5, Success: 30, Failure: 4}, true, DayDown},
+		{"recovered", DailyCount{Day: 5, Success: 30, Failure: 4}, false, DayPartial},
+		{"failed but not down yet", DailyCount{Day: 5, Failure: 1}, false, DayPartial},
+		{"down without a check today", DailyCount{Day: 5, Maintenance: 3}, true, DayMaintenance},
+		{"up", DailyCount{Day: 5, Success: 30}, false, DayUp},
+	} {
+		got := Summarize([]DailyCount{test.today}, 5, 1, test.downNow).Days[0].Status
+		if got != test.want {
+			t.Errorf("%s: today = %s, want %s", test.name, got, test.want)
+		}
+	}
+}
+
 func TestMaintenanceOnlyDayHasNoRatio(t *testing.T) {
-	window := Summarize([]DailyCount{{Day: 1, Maintenance: 8}}, 1, 1)
+	window := Summarize([]DailyCount{{Day: 1, Maintenance: 8}}, 1, 1, false)
 	if window.Days[0].Status != DayMaintenance || window.UptimeRatio != nil {
 		t.Fatalf("window = %+v", window)
 	}
@@ -350,6 +387,78 @@ func TestTelegramFailureHidesTheToken(t *testing.T) {
 	}
 	if telegramFailure(nil, token) != nil {
 		t.Fatal("a sent message has no failure")
+	}
+}
+
+func TestNtfyBodyMapsTheEventToPriorityTagsAndClick(t *testing.T) {
+	down := &NotificationPayload{Event: EventMonitorDown, Monitor: &PayloadMonitor{ID: "m1", Name: "API", URL: "https://api.example.com", State: StateDown}}
+	want := `{"click":"https://owlee.example.com/monitors/m1","message":"Monitor: API (https://api.example.com)\nState: down","priority":5,"tags":["rotating_light"],"title":"[Owlee] API is down","topic":"alerts"}`
+	if got := string(ntfyBody("alerts", "https://owlee.example.com/monitors/m1", down)); got != want {
+		t.Fatalf("down body = %s", got)
+	}
+	recovered := &NotificationPayload{Event: EventMonitorRecovered, Monitor: down.Monitor}
+	if got := string(ntfyBody("alerts", "", recovered)); !strings.Contains(got, `"priority":3,"tags":["white_check_mark"]`) || strings.Contains(got, "click") {
+		t.Fatalf("recovered body = %s", got)
+	}
+	// With no details, the message repeats the title: ntfy sends "triggered" for an empty one.
+	if got := string(ntfyBody("alerts", "", &NotificationPayload{Event: EventIncidentUpdated})); !strings.Contains(got, `"message":"[Owlee] Incident update: Owlee","priority":4,`) {
+		t.Fatalf("incident body = %s", got)
+	}
+	long := strings.Repeat("é", 3000)
+	var body struct{ Title, Message string }
+	if err := json.Unmarshal(ntfyBody("alerts", "", &NotificationPayload{Event: EventTest, Message: &long}), &body); err != nil {
+		t.Fatal(err)
+	}
+	if len(body.Message) != 4000 || !utf8.ValidString(body.Message) {
+		t.Fatalf("long message has %d bytes, valid %v", len(body.Message), utf8.ValidString(body.Message))
+	}
+	// An issue title of 300 emoji is 1200 bytes, and ntfy rejects a title over 1024 bytes.
+	issue := &NotificationPayload{Event: EventIssueNew, Issue: &PayloadIssue{ShortID: "WEB-1", Title: strings.Repeat("🔥", 300)}}
+	if err := json.Unmarshal(ntfyBody("alerts", "", issue), &body); err != nil {
+		t.Fatal(err)
+	}
+	if len(body.Title) > 1024 || len(body.Title) < 1021 || !utf8.ValidString(body.Title) {
+		t.Fatalf("long title has %d bytes, valid %v", len(body.Title), utf8.ValidString(body.Title))
+	}
+}
+
+func TestNtfyFailureNamesWhatToCheck(t *testing.T) {
+	for status, want := range map[int]string{
+		http.StatusUnauthorized: "ntfy returned HTTP 401 Unauthorized. Check the access token and the access rules of the topic.",
+		http.StatusNotFound:     "ntfy returned HTTP 404 Not Found. Check the server URL.",
+		http.StatusBadRequest:   "ntfy returned HTTP 400 Bad Request",
+	} {
+		if failed := ntfyFailure(httpFailure(status, "ntfy")); failed.reason != want {
+			t.Errorf("%d: %q", status, failed.reason)
+		}
+	}
+	if ntfyFailure(nil) != nil {
+		t.Fatal("a sent message has no failure")
+	}
+}
+
+func TestValidateNtfyChannel(t *testing.T) {
+	validate := func(config string) (*Channel, error) {
+		return validateChannel(&channelBody{Name: "Push", Provider: "ntfy", Config: []byte(config)}, nil, false)
+	}
+	channel, err := validate(`{"topic":"owlee-alerts"}`)
+	if err != nil || channel.Config["server_url"] != "https://ntfy.sh" || channel.Config["token"] != "" {
+		t.Fatalf("default server: %v %v", channel, err)
+	}
+	for _, config := range []string{
+		`{"topic":"has space"}`,
+		`{"topic":"` + strings.Repeat("a", 65) + `"}`,
+		`{"topic":"a","token":"abc"}`,
+		`{"topic":"a","token":"tk_a/b"}`,
+		`{"topic":"a","server_url":"ftp://ntfy.sh"}`,
+		`{"topic":"a","server_url":"https://user:pw@ntfy.sh"}`,
+		`{"topic":"a","server_url":"https://ntfy.sh/?auth=x"}`,
+		`{"topic":"a","server_url":"https://ntfy.sh#x"}`,
+		`{"topic":"a","server_url":"http://127.0.0.1"}`,
+	} {
+		if _, err := validate(config); err == nil {
+			t.Errorf("%s was accepted", config)
+		}
 	}
 }
 
