@@ -321,6 +321,11 @@ func updateMonitor(ctx context.Context, db platform.Querier, monitor *Monitor) e
 		nullInt(monitor.DegradedAfterMs), nullInt(monitor.ExpectedStatus), assertionsJSON(monitor.Assertions),
 		platform.Bit(monitor.FollowRedirects), int64(monitor.FailureThreshold), platform.Bit(monitor.Active),
 		monitor.NextCheckAt.Millis(), monitor.UpdatedAt.Millis(), monitor.ID.String())
+	if err != nil {
+		return err
+	}
+	// Status pages show the component name, which starts as the monitor name.
+	_, err = db.ExecContext(ctx, "UPDATE page_components SET name = $1 WHERE monitor_id = $2", monitor.Name, monitor.ID.String())
 	return err
 }
 

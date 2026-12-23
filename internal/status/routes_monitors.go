@@ -241,7 +241,15 @@ func (h handlers) updateMonitor(w http.ResponseWriter, r *http.Request) error {
 	if monitor.Active && !existing.Active {
 		monitor.NextCheckAt = now
 	}
-	if err := updateMonitor(ctx, h.a.DB, monitor); err != nil {
+	tx, err := h.a.DB.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := updateMonitor(ctx, tx, monitor); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
 		return err
 	}
 	app.Audit(ctx, h.a.DB, member, "monitor.updated", "monitor", &id, now)
