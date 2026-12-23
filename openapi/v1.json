@@ -4695,7 +4695,7 @@
           "day": { "type": "string", "format": "date" },
           "status": {
             "type": "string",
-            "enum": ["up", "degraded", "down", "maintenance", "empty"]
+            "enum": ["up", "degraded", "partial", "down", "maintenance", "empty"]
           },
           "uptime_ratio": { "type": ["number", "null"] },
           "total": { "type": "integer", "description": "Checks on this day." },

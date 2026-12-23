@@ -754,6 +754,7 @@ type DayStatus string
 const (
 	DayUp          DayStatus = "up"
 	DayDegraded    DayStatus = "degraded"
+	DayPartial     DayStatus = "partial"
 	DayDown        DayStatus = "down"
 	DayMaintenance DayStatus = "maintenance"
 	DayEmpty       DayStatus = "empty"
@@ -773,7 +774,9 @@ type WindowStats struct {
 	Days         []DayBucket
 }
 
-func Summarize(stats []DailyCount, today, windowDays int64) WindowStats {
+// Summarize marks today down only while the monitor is down now: earlier
+// failures today count as a partial outage once it recovers.
+func Summarize(stats []DailyCount, today, windowDays int64, downNow bool) WindowStats {
 	windowDays = max(windowDays, 1)
 	start := today - (windowDays - 1)
 	merged := map[int64]DailyCount{}
@@ -801,7 +804,11 @@ func Summarize(stats []DailyCount, today, windowDays int64) WindowStats {
 		total.Failure += count.Failure
 		total.LatencySum += count.LatencySum
 		total.LatencyCount += count.LatencyCount
-		days = append(days, bucket(count))
+		fullyDown := count.Success+count.Degraded == 0
+		if day == today {
+			fullyDown = downNow
+		}
+		days = append(days, bucket(count, fullyDown))
 	}
 	return WindowStats{
 		UptimeRatio:  ratio(total.Success, total.Degraded, total.Failure),
@@ -810,11 +817,13 @@ func Summarize(stats []DailyCount, today, windowDays int64) WindowStats {
 	}
 }
 
-func bucket(count DailyCount) DayBucket {
+func bucket(count DailyCount, fullyDown bool) DayBucket {
 	status := DayEmpty
 	switch {
-	case count.Failure > 0:
+	case count.Failure > 0 && fullyDown:
 		status = DayDown
+	case count.Failure > 0:
+		status = DayPartial
 	case count.Degraded > 0:
 		status = DayDegraded
 	case count.Success > 0:
