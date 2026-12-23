@@ -340,20 +340,22 @@ func emptyToNil(value string) *string {
 	return &value
 }
 
+// updateMonitor saves the settings of a monitor. The next check stays as it is,
+// because a ping or a check can move it during the edit. See setNextCheck.
 func updateMonitor(ctx context.Context, db platform.Querier, monitor *Monitor) error {
 	_, err := db.ExecContext(ctx,
 		"UPDATE monitors SET name = $1, description = $2, job_type = $3, url = $4, method = $5, "+
 			"headers_json = $6, body = $7, timeout_ms = $8, interval_seconds = $9, degraded_after_ms = $10, "+
 			"expected_status = $11, assertions_json = $12, follow_redirects = $13, failure_threshold = $14, "+
 			"state_changed_at = CASE WHEN active != $15 THEN $17 ELSE state_changed_at END, "+
-			"active = $15, next_check_at = $16, updated_at = $17, heartbeat_slug = $19, "+
-			"grace_seconds = $20, max_runtime_seconds = $21, crontab = $22, timezone = $23, "+
-			"heartbeat_environment = $24 WHERE id = $18",
+			"active = $15, updated_at = $17, heartbeat_slug = $18, "+
+			"grace_seconds = $19, max_runtime_seconds = $20, crontab = $21, timezone = $22, "+
+			"heartbeat_environment = $23 WHERE id = $16",
 		monitor.Name, monitor.Description, string(monitor.JobType), monitor.URL, monitor.Method,
 		monitor.Request.headersJSON, monitor.Request.body, monitor.TimeoutMs, monitor.IntervalSeconds,
 		nullInt(monitor.DegradedAfterMs), nullInt(monitor.ExpectedStatus), assertionsJSON(monitor.Assertions),
 		platform.Bit(monitor.FollowRedirects), int64(monitor.FailureThreshold), platform.Bit(monitor.Active),
-		monitor.NextCheckAt.Millis(), monitor.UpdatedAt.Millis(), monitor.ID.String(),
+		monitor.ID.String(), monitor.UpdatedAt.Millis(),
 		nullText(emptyToNil(monitor.HeartbeatSlug)), monitor.GraceSeconds, monitor.MaxRuntimeSeconds,
 		monitor.Crontab, monitor.Timezone, nullText(emptyToNil(monitor.HeartbeatEnvironment)))
 	if err != nil {
@@ -418,8 +420,8 @@ func setHeartbeatSchedule(ctx context.Context, db platform.Querier, id platform.
 	return err
 }
 
-func setHeartbeatDeadline(ctx context.Context, db platform.Querier, id platform.ID, deadline int64) error {
-	_, err := db.ExecContext(ctx, "UPDATE monitors SET next_check_at = $1 WHERE id = $2", deadline, id.String())
+func setNextCheck(ctx context.Context, db platform.Querier, id platform.ID, next int64) error {
+	_, err := db.ExecContext(ctx, "UPDATE monitors SET next_check_at = $1 WHERE id = $2", next, id.String())
 	return err
 }
 
@@ -438,11 +440,11 @@ func setHeartbeatEnded(ctx context.Context, db platform.Querier, id platform.ID,
 	return err
 }
 
-func setActive(ctx context.Context, db platform.Querier, id platform.ID, active bool, nextCheckAt, now int64) error {
+func setActive(ctx context.Context, db platform.Querier, id platform.ID, active bool, now int64) error {
 	_, err := db.ExecContext(ctx,
-		"UPDATE monitors SET state_changed_at = CASE WHEN active != $1 THEN $3 ELSE state_changed_at END, "+
-			"active = $1, next_check_at = $2, updated_at = $3 WHERE id = $4",
-		platform.Bit(active), nextCheckAt, now, id.String())
+		"UPDATE monitors SET state_changed_at = CASE WHEN active != $1 THEN $2 ELSE state_changed_at END, "+
+			"active = $1, updated_at = $2 WHERE id = $3",
+		platform.Bit(active), now, id.String())
 	return err
 }
 
@@ -612,7 +614,7 @@ func syncAgentChecks(ctx context.Context, db platform.Querier, key platform.AppK
 			listed = listed || check.Name == monitor.Name
 		}
 		if monitor.Active && !listed {
-			if err := setActive(ctx, db, monitor.ID, false, monitor.NextCheckAt.Millis(), now.Millis()); err != nil {
+			if err := setActive(ctx, db, monitor.ID, false, now.Millis()); err != nil {
 				return nil, err
 			}
 		}

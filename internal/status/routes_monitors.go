@@ -263,9 +263,6 @@ func (h handlers) updateMonitor(w http.ResponseWriter, r *http.Request) error {
 	}
 	now := platform.Now()
 	monitor := h.materialize(id, existing.ProjectID, input, now, existing)
-	if monitor.Active && !existing.Active {
-		monitor.NextCheckAt = now
-	}
 	tx, err := h.a.DB.BeginImmediate(ctx)
 	if err != nil {
 		return err
@@ -273,6 +270,10 @@ func (h handlers) updateMonitor(w http.ResponseWriter, r *http.Request) error {
 	defer tx.Rollback()
 	if monitor.JobType == JobHeartbeat {
 		if err := rescheduleHeartbeat(ctx, tx, monitor, now); err != nil {
+			return err
+		}
+	} else if monitor.Active && !existing.Active {
+		if err := setNextCheck(ctx, tx, id, now.Millis()); err != nil {
 			return err
 		}
 	}
@@ -766,18 +767,36 @@ func (h handlers) setActive(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	now := platform.Now()
-	next := monitor.NextCheckAt.Millis()
+	tx, err := h.a.DB.BeginImmediate(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if monitor.JobType == JobHeartbeat {
+		if monitor, err = lockHeartbeat(ctx, tx, id); err != nil {
+			return err
+		}
+		if monitor == nil {
+			return app.NotFound()
+		}
+	}
 	if body.Active {
-		next = now.Millis()
+		next := now.Millis()
 		if monitor.JobType == JobHeartbeat {
 			next = deadlineAfterPing(monitor, next)
 			// The end of a run that was in progress may have been ignored.
-			if err := setHeartbeatEnded(ctx, h.a.DB, id, nil); err != nil {
+			if err := setHeartbeatEnded(ctx, tx, id, nil); err != nil {
 				return err
 			}
 		}
+		if err := setNextCheck(ctx, tx, id, next); err != nil {
+			return err
+		}
 	}
-	if err := setActive(ctx, h.a.DB, id, body.Active, next, now.Millis()); err != nil {
+	if err := setActive(ctx, tx, id, body.Active, now.Millis()); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
 		return err
 	}
 	action := "monitor.paused"

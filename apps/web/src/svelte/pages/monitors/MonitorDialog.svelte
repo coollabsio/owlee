@@ -129,7 +129,7 @@
               ...typeDefaults(target.job_type, job_type),
               job_type,
               type_edited: true,
-              url: normalizeTarget(job_type, draft.url),
+              url: job_type === "heartbeat" ? draft.url : normalizeTarget(job_type, draft.url),
               name_edited: job_type === "heartbeat" ? true : draft.name_edited,
             })}
           aria-label="Type"

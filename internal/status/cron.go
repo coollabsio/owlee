@@ -132,8 +132,9 @@ func (c *crontab) onDay(day time.Time) bool {
 // clock change skips does not count, and one that it repeats counts once.
 func (c *crontab) next(after time.Time, loc *time.Location) (time.Time, error) {
 	local := after.In(loc)
-	// Eight years hold a 29 February, also around 2100.
-	for offset := range 8*366 + 1 {
+	// 29 February on a given weekday is the rarest date: up to 40 years apart,
+	// around 2100.
+	for offset := range 40*366 + 1 {
 		// Noon exists on each day of each zone.
 		day := time.Date(local.Year(), local.Month(), local.Day()+offset, 12, 0, 0, 0, loc)
 		if !c.onDay(day) {

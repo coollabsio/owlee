@@ -1,10 +1,12 @@
 package errortrack_test
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"testing"
 
+	"github.com/coollabsio/owlee/internal/app"
 	"github.com/coollabsio/owlee/internal/apptest"
 )
 
@@ -84,6 +86,18 @@ func TestASentryCheckInFeedsAHeartbeatMonitor(t *testing.T) {
 			t.Fatalf("upserted monitor missing: %s", listed.body)
 		}
 
+		// An interval replaces the crontab, which would win if it stayed.
+		envelope(`{"monitor_slug":"nightly-report","status":"ok","monitor_config":{"schedule":{"type":"interval","value":1,"unit":"day"}}}`)
+		listed = get(t, env, &session, "/api/monitors")
+		for _, item := range listed.json(t).([]any) {
+			if text(item, "slug") != "nightly-report" {
+				continue
+			}
+			if interval := item.(map[string]any)["interval_seconds"]; text(item, "crontab") != "" || fmt.Sprint(interval) != "86400" {
+				t.Fatalf("after an interval config: crontab %q, interval %v", text(item, "crontab"), interval)
+			}
+		}
+
 		// Sentry slugs may use capitals and underscores.
 		underscored := `{"monitor_slug":"Data_Sync","status":"ok"}`
 		hit = send(t, env, nil, "POST", "/api/"+app.id+"/envelope/?sentry_key="+app.key, checkInEnvelope(underscored),
@@ -94,6 +108,13 @@ func TestASentryCheckInFeedsAHeartbeatMonitor(t *testing.T) {
 		got = get(t, env, &session, "/api/monitors/"+id)
 		if text(got.json(t), "state") != "up" {
 			t.Fatalf("after underscored check-in: %s", got.body)
+		}
+
+		// SDKs send no missed runs. Owlee finds them itself, so the status changes nothing.
+		envelope(`{"monitor_slug":"data-sync","status":"missed"}`)
+		got = get(t, env, &session, "/api/monitors/"+id)
+		if text(got.json(t), "state") != "up" || text(got.json(t), "open_incident_id") != "" {
+			t.Fatalf("after missed check-in: %s", got.body)
 		}
 
 		// Another environment is another monitor, so a good run in staging hides nothing in production.
@@ -111,6 +132,100 @@ func TestASentryCheckInFeedsAHeartbeatMonitor(t *testing.T) {
 		}
 		if count := len(get(t, env, &session, "/api/monitors").json(t).([]any)); count != 100 {
 			t.Fatalf("check-ins made %d monitors", count)
+		}
+	})
+}
+
+func TestACheckInWithAReplayItemTakesFromTheErrorBuckets(t *testing.T) {
+	each(t, func(t *testing.T, env *apptest.Env) {
+		h := replayHarness(t, env)
+		target := h.app(true)
+		mixed := func(status string) int {
+			payload := fmt.Sprintf(`{"monitor_slug":"data-sync","status":%q,"monitor_config":{"schedule":{"type":"interval","value":1,"unit":"hour"}}}`, status)
+			body := append(checkInEnvelope(payload), "{\"type\":\"replay_video\",\"length\":2}\n{}\n"...)
+			return h.ingest(target, body).status
+		}
+		state := func() string {
+			return text(get(t, env, &h.session, "/api/monitors").json(t).([]any)[0], "state")
+		}
+
+		// An app that ignores check-ins sees a replay-only envelope.
+		env.App.Limits.ErrorProject = app.PerMinute(1, 1)
+		env.App.Limits.ErrorIP = app.PerMinute(1, 1)
+		equal(t, mixed("ok"), 200)
+		equal(t, mixed("ok"), 200)
+		equal(t, sendJSON(t, env, &h.session, "PUT", "/api/error-apps/"+target.id+"/protection",
+			`{"allowedDomains":[],"inboundFilters":[],"spikeProtection":true,"acceptCheckIns":true}`).status, 200)
+
+		env.App.Limits.ErrorIP = app.PerMinute(60, 1000)
+		equal(t, mixed("ok"), 200)
+		equal(t, mixed("error"), 429)
+		equal(t, state(), "up")
+
+		env.App.Limits.ErrorProject = app.PerMinute(60, 1000)
+		env.App.Limits.ErrorIP = app.PerMinute(1, 1)
+		equal(t, mixed("ok"), 200)
+		equal(t, mixed("error"), 429)
+		equal(t, state(), "up")
+	})
+}
+
+func TestACheckInThatIsNotSavedIsNotAcknowledged(t *testing.T) {
+	each(t, func(t *testing.T, env *apptest.Env) {
+		session := env.EditorSession(t)
+		created := sendJSON(t, env, &session, "POST", "/api/monitors", fmt.Sprintf(
+			`{"project_id":"%s","name":"Data sync","job_type":"heartbeat","url":"","slug":"data-sync"}`, session.ProjectID))
+		if created.status != 201 {
+			t.Fatalf("create monitor: %d %s", created.status, created.body)
+		}
+		id := text(created.json(t), "id")
+		app := createApp(t, env, &session, "Jobs")
+		turnedOn := sendJSON(t, env, &session, "PUT", "/api/error-apps/"+app.id+"/protection",
+			`{"allowedDomains":[],"inboundFilters":[],"spikeProtection":true,"acceptCheckIns":true}`)
+		if turnedOn.status != 200 {
+			t.Fatalf("turn on check-ins: %d %s", turnedOn.status, turnedOn.body)
+		}
+		event := `{"event_id":"0123456789abcdef0123456789abcdef","message":"mixed envelope"}`
+		envelope := func(checkIn string) []byte {
+			return []byte(fmt.Sprintf("{}\n{\"type\":\"event\",\"length\":%d}\n%s\n{\"type\":\"check_in\",\"length\":%d}\n%s\n",
+				len(event), event, len(checkIn), checkIn))
+		}
+		post := func(checkIn string, want int) {
+			t.Helper()
+			hit := send(t, env, nil, "POST", "/api/"+app.id+"/envelope/?sentry_key="+app.key, envelope(checkIn),
+				"Content-Type", "application/x-sentry-envelope")
+			if hit.status != want {
+				t.Fatalf("envelope: %d %s, want %d", hit.status, hit.body, want)
+			}
+		}
+		rename := func(from, to string) error {
+			_, err := env.App.DB.ExecContext(context.Background(), "ALTER TABLE "+from+" RENAME TO "+to)
+			return err
+		}
+
+		if err := rename("check_results", "check_results_away"); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = rename("check_results_away", "check_results") })
+		post(`{"monitor_slug":"data-sync","status":"ok"}`, 500)
+		// An item that is not valid stays bad on a resend, so it is skipped.
+		post(`not json`, 200)
+		if err := rename("check_results_away", "check_results"); err != nil {
+			t.Fatal(err)
+		}
+
+		post(`{"monitor_slug":"data-sync","status":"ok"}`, 200)
+		if got := get(t, env, &session, "/api/monitors/"+id); text(got.json(t), "state") != "up" {
+			t.Fatalf("after the resend: %s", got.body)
+		}
+		var events, counted int
+		if err := env.App.DB.QueryRowContext(context.Background(),
+			"SELECT (SELECT COUNT(*) FROM events WHERE app_id = $1), (SELECT SUM(event_count) FROM issues WHERE app_id = $1)",
+			app.id).Scan(&events, &counted); err != nil {
+			t.Fatal(err)
+		}
+		if events != 1 || counted != 1 {
+			t.Fatalf("the resends stored %d events and counted %d", events, counted)
 		}
 	})
 }

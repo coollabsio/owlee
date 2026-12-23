@@ -11,6 +11,7 @@ func TestNextCron(t *testing.T) {
 		{"strictly after", "0 * * * *", "UTC", "2026-12-18T11:00:00Z", "2026-12-18T12:00:00Z"},
 		{"list and range", "0,30 9-10 * * *", "UTC", "2026-12-18T10:30:00Z", "2026-12-19T09:00:00Z"},
 		{"step from a value runs to the end", "5/15 * * * *", "UTC", "2026-12-18T10:15:00Z", "2026-12-18T10:20:00Z"},
+		{"step past the end keeps the start", "1/255 * * * *", "UTC", "2026-12-18T10:15:00Z", "2026-12-18T11:01:00Z"},
 		{"step over a range", "0 8-18/5 * * *", "UTC", "2026-12-18T08:00:00Z", "2026-12-18T13:00:00Z"},
 		{"names", "0 3 * JAN mon-Fri", "UTC", "2026-12-18T10:15:00Z", "2027-01-01T03:00:00Z"},
 		{"7 is Sunday", "0 0 * * 7", "UTC", "2026-12-18T10:15:00Z", "2026-12-20T00:00:00Z"},
@@ -19,6 +20,8 @@ func TestNextCron(t *testing.T) {
 		{"daily", "@daily", "UTC", "2026-12-18T10:15:00Z", "2026-12-19T00:00:00Z"},
 		{"weekly", "@weekly", "UTC", "2026-12-18T10:15:00Z", "2026-12-20T00:00:00Z"},
 		{"29 February", "0 0 29 2 *", "UTC", "2026-12-18T10:15:00Z", "2028-02-29T00:00:00Z"},
+		{"29 February around 2100", "0 0 29 2 *", "UTC", "2096-03-01T00:00:00Z", "2104-02-29T00:00:00Z"},
+		{"29 February on a Sunday", "0 0 29 2 */7", "UTC", "2088-03-01T00:00:00Z", "2128-02-29T00:00:00Z"},
 		{"time zone", "0 3 * * *", "Europe/Berlin", "2026-12-18T10:15:00Z", "2026-12-19T02:00:00Z"},
 		{"skipped local time", "30 2 * * *", "Europe/Berlin", "2027-03-27T12:00:00Z", "2027-03-29T00:30:00Z"},
 		{"repeated local time, before", "30 2 * * *", "Europe/Berlin", "2027-10-30T12:00:00Z", "2027-10-31T00:30:00Z"},
@@ -44,6 +47,7 @@ func TestNextCronRefuses(t *testing.T) {
 	for _, expr := range []string{
 		"", "0 * *", "60 * * * *", "0 24 * * *", "0 0 0 * *", "0 0 * 13 *", "0 0 * * 8", "*/0 * * * *",
 		"5-1 * * * *", "+5 * * * *", "0 0 * * mon/x", ", * * * *", "@reboot", "0 0 30 2 *",
+		"1/9223372036854775807 * * * *",
 	} {
 		if next, err := nextCron(expr, "UTC", time.Unix(0, 0)); err == nil {
 			t.Errorf("%q gives %s", expr, next)

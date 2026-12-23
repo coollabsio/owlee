@@ -10,19 +10,19 @@ import (
 // Sentry's limit for one check-in item.
 const maxCheckInBytes = 100 * 1024
 
-func (h *handlers) acceptCheckIn(r *http.Request, target *errorApp, payload []byte) {
+// acceptCheckIn skips an item that is not valid. An error means that a valid
+// check-in was not saved.
+func (h *handlers) acceptCheckIn(r *http.Request, target *errorApp, payload []byte) error {
 	if len(payload) > maxCheckInBytes {
 		slog.Warn("skipped check-in item that is too large")
-		return
+		return nil
 	}
 	value, err := decodeValue(payload)
 	if err != nil {
 		slog.Warn("skipped malformed check-in item", "error", err)
-		return
+		return nil
 	}
-	if err := status.AcceptSentryCheckIn(r.Context(), h.a, target.ProjectID, parseCheckIn(value)); err != nil {
-		slog.Error("failed to apply sentry check-in", "error", err)
-	}
+	return status.AcceptSentryCheckIn(r.Context(), h.a, target.ProjectID, parseCheckIn(value))
 }
 
 // parseCheckIn reads a check_in item. AcceptSentryCheckIn judges the values.

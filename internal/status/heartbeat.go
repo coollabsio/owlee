@@ -167,7 +167,7 @@ func missHeartbeat(ctx context.Context, a *app.App, id platform.ID, at, started 
 			return nil, nil
 		}
 		if deadline.Millis() < started.Millis() {
-			return nil, setHeartbeatDeadline(ctx, tx, id, started.Millis()+max(monitor.GraceSeconds*1000, restartGraceMs))
+			return nil, setNextCheck(ctx, tx, id, started.Millis()+max(monitor.GraceSeconds*1000, restartGraceMs))
 		}
 		reason := "No ping arrived by " + inZone(deadline, monitor.Timezone) + "."
 		if monitor.LastStartedAt != nil {
@@ -363,8 +363,9 @@ func (h handlers) uniqueHeartbeat(ctx context.Context, projectID platform.ID, in
 	return nil
 }
 
-// rescheduleHeartbeat sets the deadline of an edited monitor. The lock keeps a
-// ping that comes during the edit from being undone by it.
+// rescheduleHeartbeat moves the deadline of an edited monitor when it resumes or
+// its schedule changes. The lock keeps a ping that comes during the edit from
+// being undone by it.
 func rescheduleHeartbeat(ctx context.Context, tx platform.Querier, monitor *Monitor, now platform.TimestampMillis) error {
 	saved, err := lockHeartbeat(ctx, tx, monitor.ID)
 	if err != nil {
@@ -373,16 +374,17 @@ func rescheduleHeartbeat(ctx context.Context, tx platform.Querier, monitor *Moni
 	if saved == nil {
 		return app.NotFound()
 	}
-	resumed := monitor.Active && !saved.Active
+	if monitor.Active && !saved.Active {
+		// The end of a run that was in progress may have been ignored.
+		if err := setHeartbeatEnded(ctx, tx, monitor.ID, nil); err != nil {
+			return err
+		}
+		return setNextCheck(ctx, tx, monitor.ID, deadlineAfterPing(monitor, now.Millis()))
+	}
 	changed := monitor.IntervalSeconds != saved.IntervalSeconds || monitor.GraceSeconds != saved.GraceSeconds ||
 		monitor.Crontab != saved.Crontab || monitor.Timezone != saved.Timezone
-	monitor.NextCheckAt = saved.NextCheckAt
-	if resumed || changed && saved.LastStartedAt == nil {
-		monitor.NextCheckAt = platform.FromMillis(deadlineAfterPing(monitor, now.Millis()))
-	}
-	if resumed {
-		// The end of a run that was in progress may have been ignored.
-		return setHeartbeatEnded(ctx, tx, monitor.ID, nil)
+	if changed && saved.LastStartedAt == nil {
+		return setNextCheck(ctx, tx, monitor.ID, deadlineAfterPing(monitor, now.Millis()))
 	}
 	return nil
 }

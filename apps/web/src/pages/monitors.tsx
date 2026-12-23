@@ -860,7 +860,7 @@ function MonitorDialog({ open, onClose, monitor }: { open: boolean; onClose: () 
               value={target.job_type}
               options={monitor && !heartbeat ? probeTypes : [...probeTypes, { value: "heartbeat", label: "Heartbeat" }]}
               disabled={Boolean(monitor) && heartbeat}
-              onChange={(job_type) => update({ ...typeDefaults(target.job_type, job_type), job_type, type_edited: true, url: normalizeTarget(job_type, draft.url), name_edited: job_type === "heartbeat" ? true : draft.name_edited })}
+              onChange={(job_type) => update({ ...typeDefaults(target.job_type, job_type), job_type, type_edited: true, url: job_type === "heartbeat" ? draft.url : normalizeTarget(job_type, draft.url), name_edited: job_type === "heartbeat" ? true : draft.name_edited })}
               aria-label="Type"
             />
           </Field>

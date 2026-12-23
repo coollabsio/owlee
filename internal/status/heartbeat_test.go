@@ -287,6 +287,67 @@ func TestAnEditKeepsWhatItLeavesOut(t *testing.T) {
 	})
 }
 
+func TestAZeroGracePeriodIsInTheResponse(t *testing.T) {
+	apptest.Each(t, func(t *testing.T, env *apptest.Env) {
+		session := env.EditorSession(t)
+		h := newHeartbeat(t, env, &session, "Strict", `"interval_seconds":60,"grace_seconds":0`)
+		if got, ok := h.detail(t)["grace_seconds"]; !ok || got != 0.0 {
+			t.Fatalf("grace_seconds = %v, present %v, want 0", got, ok)
+		}
+		tcp := post(t, env, &session, "POST", "/api/monitors", fmt.Sprintf(
+			`{"project_id":"%s","name":"Port","job_type":"tcp","url":"127.0.0.1:1","active":false}`, session.ProjectID), 201)
+		if got, ok := tcp["grace_seconds"]; ok {
+			t.Fatalf("a TCP monitor has grace_seconds = %v", got)
+		}
+	})
+}
+
+func TestOnlyAScheduleEditMovesTheDeadline(t *testing.T) {
+	apptest.Each(t, func(t *testing.T, env *apptest.Env) {
+		session := env.EditorSession(t)
+		h := newHeartbeat(t, env, &session, "Sync", `"interval_seconds":604800,"grace_seconds":0,"max_runtime_seconds":7200`)
+		edit := func(settings string) {
+			t.Helper()
+			post(t, env, &session, "PUT", "/api/monitors/"+h.id.String(), `{"name":"Sync","job_type":"heartbeat","url":"",`+settings+`}`, 200)
+		}
+		weekly := h.deadline(t)
+		edit(`"description":"Copies the orders"`)
+		if got := h.deadline(t); got != weekly {
+			t.Fatalf("a description edit moved the deadline from %d to %d", weekly, got)
+		}
+		// Each edit changes one setting. The deadline must be between the two seconds.
+		for _, step := range []struct {
+			settings string
+			min, max int64
+		}{
+			{`"interval_seconds":60`, 60, 60},
+			{`"grace_seconds":600`, 660, 660},
+			{`"crontab":"0 0 1 1 *"`, 601, 367 * 86_400},
+			{`"crontab":""`, 660, 660},
+		} {
+			before := platform.Now().Millis()
+			edit(step.settings)
+			after := platform.Now().Millis()
+			if got := h.deadline(t); got < before+step.min*1000 || got > after+step.max*1000 {
+				t.Fatalf("%s: the deadline is %d ms after the edit", step.settings, got-before)
+			}
+		}
+		edit(`"crontab":"0 12 1 1 *","timezone":"UTC"`)
+		utc := h.deadline(t)
+		edit(`"timezone":"Asia/Tokyo"`)
+		if got := h.deadline(t); got == utc {
+			t.Fatal("a time zone edit kept the deadline")
+		}
+
+		h.checkIn(t, status.SentryCheckIn{MonitorSlug: "sync", Status: "in_progress"})
+		running := h.deadline(t)
+		edit(`"crontab":"","interval_seconds":120`)
+		if got := h.deadline(t); got != running {
+			t.Fatalf("an edit during a run moved its deadline from %d to %d", running, got)
+		}
+	})
+}
+
 func TestThePingURLIsForEditorsAndCanBeRotated(t *testing.T) {
 	apptest.Each(t, func(t *testing.T, env *apptest.Env) {
 		session := env.EditorSession(t)
@@ -363,9 +424,23 @@ func TestACheckInConfigIsTakenAsAWholeOrNotAtAll(t *testing.T) {
 				t.Fatalf("after %+v: %v %v %v", bad, got["crontab"], got["timezone"], got["grace_seconds"])
 			}
 		}
+		if got := send(status.SentryMonitorConfig{IntervalValue: 2, IntervalUnit: "week"}); got["interval_seconds"] != 14*86_400.0 {
+			t.Fatalf("after 2 weeks: %v", got["interval_seconds"])
+		}
+		// A schedule that is too long creates no monitor, also not one with the default interval.
+		h.checkIn(t, status.SentryCheckIn{MonitorSlug: "too-long", Status: "ok",
+			Config: &status.SentryMonitorConfig{IntervalValue: 2, IntervalUnit: "month"}})
+		if _, body, _ := env.Do(t, &session, "GET", "/api/monitors", ""); strings.Contains(body, "too-long") {
+			t.Fatalf("a refused schedule created a monitor: %s", body)
+		}
 		got := send(status.SentryMonitorConfig{IntervalValue: 1, IntervalUnit: "month", MarginMinutes: 9})
 		if got["crontab"] != nil || got["interval_seconds"] != 31*86_400.0 || got["grace_seconds"] != 540.0 {
 			t.Fatalf("after an interval: %v %v %v", got["crontab"], got["interval_seconds"], got["grace_seconds"])
+		}
+		// A margin of 7 days is more than the 24 hours that a monitor may have.
+		got = send(status.SentryMonitorConfig{IntervalValue: 1, IntervalUnit: "day", MarginMinutes: 10_080})
+		if got["interval_seconds"] != 86_400.0 || got["grace_seconds"] != 86_400.0 {
+			t.Fatalf("after a long margin: %v %v", got["interval_seconds"], got["grace_seconds"])
 		}
 	})
 }
