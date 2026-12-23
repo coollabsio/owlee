@@ -5,6 +5,7 @@ package accounts
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -42,6 +43,18 @@ func SetupURL(origin, token string) string {
 // not print the URL again.
 func InitializeSetupToken(ctx context.Context, db *platform.Database, now platform.TimestampMillis) (token string, issued bool, err error) {
 	return initializeSetupToken(ctx, db, now)
+}
+
+// BootSetupToken replaces every unused setup token while setup is
+// unfinished, so each start prints a URL that works. Only the hash is stored,
+// so a new token is the only way to show the URL again. issued is false after
+// setup.
+func BootSetupToken(ctx context.Context, db *platform.Database, now platform.TimestampMillis) (token string, issued bool, err error) {
+	token, err = rotateSetupToken(ctx, db, now)
+	if errors.Is(err, errSetupComplete) {
+		return "", false, nil
+	}
+	return token, err == nil, err
 }
 
 // RotateSetupToken replaces every unused setup token. It refuses after setup

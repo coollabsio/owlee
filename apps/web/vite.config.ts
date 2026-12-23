@@ -1,3 +1,4 @@
+import { svelte } from "@sveltejs/vite-plugin-svelte";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { createHash } from "node:crypto";
@@ -46,7 +47,7 @@ export default defineConfig({
       "@": fileURLToPath(new URL("./src", import.meta.url)),
     },
   },
-  plugins: [react(), tailwindcss(), sonnerNoRuntimeCss, buildManifest],
+  plugins: [svelte(), react(), tailwindcss(), sonnerNoRuntimeCss, buildManifest],
   build: {
     rollupOptions: {
       // The replay player is its own page, so rrweb never loads in the main bundle.

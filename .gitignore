@@ -7,5 +7,6 @@ backups/
 deploy/.env
 apps/web/node_modules/
 apps/web/dist/
+apps/web/dist-svelte/
 .DS_Store
 **/.DS_Store

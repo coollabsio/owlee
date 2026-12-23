@@ -79,6 +79,29 @@ func TestSetupSucceedsOnceAndPublicSignupStaysClosed(t *testing.T) {
 	anon.Get("/api/setup/status").Expect(200).Eq("complete", true)
 }
 
+func TestEachStartPrintsANewSetupURLUntilSetupIsDone(t *testing.T) {
+	t.Parallel()
+	s := harness.Start(t)
+	first := s.SetupToken()
+	if first == "" {
+		t.Fatalf("no setup URL on stderr\n%s", s.Logs())
+	}
+	s.Stop()
+	s.Restart()
+	second := s.SetupToken()
+	if second == "" || second == first {
+		t.Fatalf("a restart before setup printed no new setup URL\n%s", s.Logs())
+	}
+	s.Anon().Post("/api/setup/complete", ownerBody(first)).Problem(401, "invalid_setup_token")
+	s.Anon().Post("/api/setup/complete", ownerBody(second)).Expect(201)
+
+	s.Stop()
+	s.Restart()
+	if n := strings.Count(s.Logs(), "Initial setup URL"); n != 2 {
+		t.Fatalf("a restart after setup printed a setup URL\n%s", s.Logs())
+	}
+}
+
 func TestRotateIssuesANewUnusedTokenAndRefusesAfterSetup(t *testing.T) {
 	t.Parallel()
 	s := harness.Start(t)
@@ -96,16 +119,13 @@ func TestRotateIssuesANewUnusedTokenAndRefusesAfterSetup(t *testing.T) {
 	if rotated.Code != 0 {
 		t.Fatalf("rotate: %+v", rotated)
 	}
-	token := tokenOf(t, lastLine(rotated.Stdout), origin)
-	if token == first {
+	if token := tokenOf(t, lastLine(rotated.Stdout), origin); token == first {
 		t.Fatal("rotate returned the same token")
 	}
-	if n := strings.Count(s.Logs(), "Initial setup URL"); n != 1 {
-		t.Fatalf("a restart printed a setup URL while a rotated token is live\n%s", s.Logs())
-	}
 
+	// The restart after the command printed the token that works now.
 	s.Anon().Post("/api/setup/complete", ownerBody(first)).Problem(401, "invalid_setup_token")
-	done := s.Anon().Post("/api/setup/complete", ownerBody(token)).Expect(201).Eq("root", true)
+	done := s.Anon().Post("/api/setup/complete", ownerBody(s.SetupToken())).Expect(201).Eq("root", true)
 	if done.Cookie("owlee_session") == "" {
 		t.Fatal("setup set no session cookie")
 	}
@@ -135,12 +155,9 @@ func TestSetupTokenCommandsUseTheGivenOrigin(t *testing.T) {
 	if issued.Code != 0 {
 		t.Fatalf("init: %+v", issued)
 	}
-	fresh := tokenOf(t, lastLine(issued.Stdout), "https://status.example.com")
-	if fresh == token {
+	if fresh := tokenOf(t, lastLine(issued.Stdout), "https://status.example.com"); fresh == token {
 		t.Fatal("init returned the deleted token")
 	}
-	s.Anon().Post("/api/setup/complete", ownerBody(token)).Problem(401, "invalid_setup_token")
-	s.Anon().Post("/api/setup/complete", ownerBody(fresh)).Expect(201)
 }
 
 func TestSessionCookieAuthenticates(t *testing.T) {

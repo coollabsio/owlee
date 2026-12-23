@@ -1,4 +1,4 @@
-import { setAppearance } from "@/lib/theme";
+import { setAppearance } from "@/lib/appearance";
 
 export const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 

@@ -6,11 +6,16 @@ import globals from "globals";
 import tseslint from "typescript-eslint";
 
 export default defineConfig([
-  globalIgnores(["dist", "dist-placeholder"]),
+  globalIgnores(["dist", "dist-svelte", "dist-placeholder"]),
   {
     files: ["**/*.{ts,tsx}"],
-    extends: [js.configs.recommended, tseslint.configs.recommended, reactHooks.configs.flat.recommended, jsxA11y.flatConfigs.recommended],
+    extends: [js.configs.recommended, tseslint.configs.recommended],
     languageOptions: { globals: globals.browser },
+  },
+  {
+    files: ["src/**/*.{ts,tsx}"],
+    ignores: ["src/svelte/**"],
+    extends: [reactHooks.configs.flat.recommended, jsxA11y.flatConfigs.recommended],
     rules: {
       // Effects here reset or sync state from the URL, the route and loaded data on purpose; the app does not use React Compiler.
       "react-hooks/set-state-in-effect": "off",

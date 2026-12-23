@@ -12,6 +12,8 @@ OWLEE_BIN=$PWD/../bin/owlee go test ./...
 
 `./scripts/dev conformance` does the same. A full run takes about two minutes. Add `-short` to skip the slow agent test.
 
+Set `SENTRY_CLI` to a sentry-cli 2.x binary to also upload source maps with it (`npm i @sentry/cli` puts one in `node_modules/.bin/sentry-cli`). Without it, that test is skipped.
+
 To run on Postgres, also set `OWLEE_TEST_POSTGRES_URL` to a server whose user can create databases. Each test gets its own database. The default limit of 100 connections is too low, so raise `max_connections`:
 
 ```sh

@@ -150,7 +150,7 @@ function TraceList({ q, range }: { q: string; range: RangeSpec }) {
   return (
     <LayerCard title="Spans" info="Newest first." flush>
       <div className="flex flex-col gap-3 border-b border-[var(--ui-divider)] p-3">
-        <div className="flex flex-col gap-2 lg:flex-row lg:items-start">
+        <div className="flex flex-wrap items-start gap-2">
           <SearchBox
             q={q}
             error={fields.q}

@@ -14,6 +14,7 @@ import {
   setAppearance,
   useAppearance,
 } from "@/lib/theme";
+import { chooseInterface, currentInterface, interfaceNote, interfaceOptions, issuesUrl } from "@/lib/interface";
 import { cn } from "@/lib/utils";
 
 /* Coolify's Appearance page: one card per preference, each option a picture
@@ -196,6 +197,27 @@ export function AppearancePage() {
             </div>
           )}
         />
+      </LayerCard>
+
+      <LayerCard title="Interface" info="Choose the interface of Owlee in this browser.">
+        <ChoiceGrid
+          value={currentInterface()}
+          onChange={chooseInterface}
+          options={interfaceOptions}
+          preview={(value) => (
+            <div className="flex h-full items-center justify-center gap-2 text-sm font-semibold text-[var(--ui-fg)]">
+              {value === "svelte" ? "Svelte" : "React"}
+              {value === "svelte" ? <span className="alpha-badge">Alpha</span> : null}
+            </div>
+          )}
+        />
+        <p className="mt-3 text-xs leading-5 text-[var(--ui-fg-faint)]">
+          {interfaceNote}{" "}
+          <a className="row-link" href={issuesUrl} target="_blank" rel="noopener noreferrer">
+            Report problems on GitHub
+          </a>
+          .
+        </p>
       </LayerCard>
 
       {dialogOpen ? <CustomThemeDialog appearance={appearance} onClose={() => setDialogOpen(false)} /> : null}

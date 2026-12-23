@@ -256,7 +256,7 @@ export function FeatureFlagsCard({ site }: { site: InsightSite }) {
         <DataTable columns={canEdit ? [...columns, actionsColumn] : columns} rows={rows} rowKey={(flag) => flag.id} loading={flags.isLoading} />
       )}
       <p className="border-t border-[var(--ui-divider)] px-4 py-3 text-[0.75rem] text-[var(--ui-fg-faint)]">
-        Server SDKs can evaluate flags in process with a <Link className="row-link" to="/api-tokens?scope=flags:read">token with Feature flags read</Link> as
+        Server SDKs can evaluate flags in process with a <Link className="row-link" to="/settings/api?scope=flags:read">token with Feature flags read</Link> as
         the personal API key.
       </p>
       <Dialog

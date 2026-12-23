@@ -39,7 +39,7 @@ func TestDiscoveryRoutes(t *testing.T) {
 		"concurrency":      4,
 		"hashAlgorithm":    "sha1",
 		"compression":      []string{"gzip"},
-		"accept":           []string{"artifact_bundles", "artifact_bundles_v2", "proguard"},
+		"accept":           []string{"release_files", "artifact_bundles", "artifact_bundles_v2", "proguard"},
 	})
 }
 

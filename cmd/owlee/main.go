@@ -122,7 +122,7 @@ func serve(ctx context.Context, in invocation) error {
 		return err
 	}
 	defer a.DB.Close()
-	token, issued, err := accounts.InitializeSetupToken(ctx, a.DB, platform.Now())
+	token, issued, err := accounts.BootSetupToken(ctx, a.DB, platform.Now())
 	if err != nil {
 		return err
 	}
