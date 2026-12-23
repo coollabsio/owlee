@@ -29,6 +29,10 @@ export type Draft = {
   failure_threshold: string;
   grace_seconds: string;
   slug: string;
+  /** Set through the API or a Sentry check-in. The dialog keeps them as they are. */
+  crontab: string;
+  timezone: string;
+  max_runtime_seconds: number;
   body_contains: string;
   /** Days before the TLS certificate expires at which the check fails. Blank = no check. */
   certificate_days: string;
@@ -54,6 +58,9 @@ export const emptyDraft: Draft = {
   failure_threshold: "3",
   grace_seconds: "60",
   slug: "",
+  crontab: "",
+  timezone: "",
+  max_runtime_seconds: 0,
   body_contains: "",
   certificate_days: "",
   headers: [],
@@ -89,6 +96,9 @@ export function draftFrom(monitor: Monitor): Draft {
     failure_threshold: String(monitor.failure_threshold),
     grace_seconds: String(monitor.grace_seconds ?? 60),
     slug: monitor.slug ?? "",
+    crontab: monitor.crontab ?? "",
+    timezone: monitor.timezone ?? "",
+    max_runtime_seconds: monitor.max_runtime_seconds ?? 0,
     body_contains: typeof body?.target === "string" ? body.target : "",
     certificate_days:
       typeof certificate?.target === "number" ? String(certificate.target) : "",
@@ -157,6 +167,9 @@ export function payload(draft: Draft) {
     clear_body: draft.clear_body,
     slug: job_type === "heartbeat" ? draft.slug : undefined,
     grace_seconds: job_type === "heartbeat" ? Number(draft.grace_seconds) : undefined,
+    crontab: job_type === "heartbeat" ? draft.crontab : undefined,
+    timezone: job_type === "heartbeat" && draft.timezone ? draft.timezone : undefined,
+    max_runtime_seconds: job_type === "heartbeat" ? draft.max_runtime_seconds : undefined,
   };
 }
 export type ShownState = Monitor["state"] | "paused";

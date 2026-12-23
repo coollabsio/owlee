@@ -255,7 +255,7 @@ func (h handlers) updateMonitor(w http.ResponseWriter, r *http.Request) error {
 	if err := h.prepareHeartbeat(monitor, input, existing); err != nil {
 		return err
 	}
-	if monitor.Active && !existing.Active {
+	if monitor.Active && (!existing.Active || monitor.JobType != existing.JobType) {
 		monitor.NextCheckAt = now
 		if monitor.JobType == JobHeartbeat {
 			monitor.NextCheckAt = heartbeatDeadline(monitor, now)
@@ -1072,7 +1072,6 @@ func (h handlers) materialize(id, projectID platform.ID, input *MonitorInput, no
 		monitor.HeartbeatTokenHash = previous.HeartbeatTokenHash
 		monitor.HeartbeatToken = previous.HeartbeatToken
 		monitor.LastStartedAt = previous.LastStartedAt
-		monitor.CheckType = previous.CheckType
 	}
 	return monitor
 }
@@ -1127,7 +1126,7 @@ func (h handlers) prepareHeartbeat(monitor *Monitor, input *MonitorInput, previo
 		token := platform.GenerateToken()
 		monitor.HeartbeatTokenHash = platform.HashToken(token)
 		monitor.HeartbeatToken = sealHeartbeatToken(h.a.Config.AppKey, monitor.ID, token)
-		monitor.NextCheckAt = heartbeatDeadline(monitor, monitor.CreatedAt)
+		monitor.NextCheckAt = heartbeatDeadline(monitor, monitor.UpdatedAt)
 	}
 	return nil
 }

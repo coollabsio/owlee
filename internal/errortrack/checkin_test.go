@@ -62,6 +62,18 @@ func TestASentryCheckInFeedsAHeartbeatMonitor(t *testing.T) {
 			t.Fatalf("upserted monitor missing: %s", listed.body)
 		}
 
+		// Sentry slugs may use capitals and underscores.
+		underscored := `{"monitor_slug":"Data_Sync","status":"ok"}`
+		hit = send(t, env, nil, "POST", "/api/"+app.id+"/envelope/?sentry_key="+app.key, checkInEnvelope(underscored),
+			"Content-Type", "application/x-sentry-envelope")
+		if hit.status != 200 {
+			t.Fatalf("underscored check-in: %d %s", hit.status, hit.body)
+		}
+		got = get(t, env, &session, "/api/monitors/"+id)
+		if text(got.json(t), "state") != "up" {
+			t.Fatalf("after underscored check-in: %s", got.body)
+		}
+
 		missed := `{"monitor_slug":"data-sync","status":"missed"}`
 		hit = send(t, env, nil, "POST", "/api/"+app.id+"/envelope/?sentry_key="+app.key, checkInEnvelope(missed),
 			"Content-Type", "application/x-sentry-envelope")

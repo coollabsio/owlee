@@ -22,6 +22,8 @@ const (
 	timedOutCheckIn    = "The run stayed in progress past the maximum run time."
 	heartbeatPaused    = "Resume the monitor before sending a ping."
 	heartbeatNotProbed = "A heartbeat monitor waits for a ping."
+	// Sentry check-ins create at most this many heartbeat monitors in a project.
+	maxSentryHeartbeats = 100
 )
 
 // SentryCheckIn is one cron check-in from a Sentry SDK envelope.
@@ -111,7 +113,9 @@ func (h handlers) heartbeatPing(w http.ResponseWriter, r *http.Request) error {
 		return app.NotFound()
 	}
 	status := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("status")))
-	if r.Method == http.MethodPost && status == "" && r.ContentLength != 0 {
+	// Jobs often POST their log output. Only a JSON body can carry a status.
+	if r.Method == http.MethodPost && status == "" && r.ContentLength != 0 &&
+		strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
 		var body struct {
 			Status *string `json:"status"`
 		}
@@ -217,10 +221,12 @@ func startHeartbeat(ctx context.Context, a *app.App, monitor *Monitor, at platfo
 // monitor_config creates the monitor. A check-in that matches nothing is
 // ignored.
 func AcceptSentryCheckIn(ctx context.Context, a *app.App, projectID platform.ID, checkIn SentryCheckIn) error {
-	slug := strings.TrimSpace(checkIn.MonitorSlug)
-	if slug == "" || utf8.RuneCountInString(slug) > 64 {
+	// Sentry slugs may hold capitals and underscores; heartbeat slugs do not.
+	raw := strings.TrimSpace(checkIn.MonitorSlug)
+	if raw == "" || utf8.RuneCountInString(raw) > 64 {
 		return nil
 	}
+	slug := slugFromName(raw)
 	monitor, err := monitorByHeartbeatSlug(ctx, a.DB, projectID, slug)
 	if err != nil {
 		return err
@@ -268,6 +274,15 @@ func AcceptSentryCheckIn(ctx context.Context, a *app.App, projectID platform.ID,
 }
 
 func upsertHeartbeatFromSentry(ctx context.Context, a *app.App, projectID platform.ID, slug string, checkIn SentryCheckIn) (*Monitor, error) {
+	// The DSN key is public in browser apps. Bound what it can create.
+	count, err := countHeartbeats(ctx, a.DB, projectID)
+	if err != nil {
+		return nil, err
+	}
+	if count >= maxSentryHeartbeats {
+		slog.Warn("ignored sentry monitor_config: project has too many heartbeat monitors", "slug", slug)
+		return nil, nil
+	}
 	input := MonitorInput{
 		Name:              slug,
 		JobType:           JobHeartbeat,
@@ -326,11 +341,13 @@ func applySentryConfig(ctx context.Context, a *app.App, monitor *Monitor, checkI
 	if checkIn.MaxRuntimeSec > 0 {
 		monitor.MaxRuntimeSeconds = checkIn.MaxRuntimeSec
 	}
-	if checkIn.Crontab != "" {
+	if checkIn.Crontab != "" && validCrontab(checkIn.Crontab) == nil {
 		monitor.Crontab = checkIn.Crontab
 	}
 	if checkIn.Timezone != "" {
-		monitor.Timezone = checkIn.Timezone
+		if _, err := loadTimezone(checkIn.Timezone); err == nil {
+			monitor.Timezone = checkIn.Timezone
+		}
 	}
 	monitor.UpdatedAt = platform.Now()
 	return updateMonitor(ctx, a.DB, monitor)

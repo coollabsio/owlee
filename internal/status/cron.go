@@ -5,6 +5,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	// Crontab time zones must load on hosts without /usr/share/zoneinfo.
+	_ "time/tzdata"
 )
 
 func loadTimezone(name string) (*time.Location, error) {

@@ -299,11 +299,15 @@ func assertionsJSON(assertions []Assertion) string {
 	return jsonText(assertions)
 }
 
-func insertMonitor(ctx context.Context, db platform.Querier, monitor *Monitor) error {
-	var checkType any
-	if monitor.CheckType != nil {
-		checkType = string(*monitor.CheckType)
+func checkTypeText(checkType *CheckType) any {
+	if checkType == nil {
+		return nil
 	}
+	return string(*checkType)
+}
+
+func insertMonitor(ctx context.Context, db platform.Querier, monitor *Monitor) error {
+	checkType := checkTypeText(monitor.CheckType)
 	_, err := db.ExecContext(ctx,
 		"INSERT INTO monitors ("+
 			"id, name, description, job_type, url, method, headers_json, body, timeout_ms, interval_seconds, "+
@@ -342,14 +346,16 @@ func updateMonitor(ctx context.Context, db platform.Querier, monitor *Monitor) e
 			"expected_status = $11, assertions_json = $12, follow_redirects = $13, failure_threshold = $14, "+
 			"state_changed_at = CASE WHEN active != $15 THEN $17 ELSE state_changed_at END, "+
 			"active = $15, next_check_at = $16, updated_at = $17, heartbeat_slug = $19, "+
-			"grace_seconds = $20, max_runtime_seconds = $21, crontab = $22, timezone = $23 WHERE id = $18",
+			"grace_seconds = $20, max_runtime_seconds = $21, crontab = $22, timezone = $23, "+
+			"heartbeat_token_hash = $24, heartbeat_token = $25, check_type = $26 WHERE id = $18",
 		monitor.Name, monitor.Description, string(monitor.JobType), monitor.URL, monitor.Method,
 		monitor.Request.headersJSON, monitor.Request.body, monitor.TimeoutMs, monitor.IntervalSeconds,
 		nullInt(monitor.DegradedAfterMs), nullInt(monitor.ExpectedStatus), assertionsJSON(monitor.Assertions),
 		platform.Bit(monitor.FollowRedirects), int64(monitor.FailureThreshold), platform.Bit(monitor.Active),
 		monitor.NextCheckAt.Millis(), monitor.UpdatedAt.Millis(), monitor.ID.String(),
 		nullText(emptyToNil(monitor.HeartbeatSlug)), monitor.GraceSeconds, monitor.MaxRuntimeSeconds,
-		monitor.Crontab, monitor.Timezone)
+		monitor.Crontab, monitor.Timezone, nullText(emptyToNil(monitor.HeartbeatTokenHash)),
+		nullText(emptyToNil(monitor.HeartbeatToken)), checkTypeText(monitor.CheckType))
 	if err != nil {
 		return err
 	}
@@ -360,13 +366,20 @@ func updateMonitor(ctx context.Context, db platform.Querier, monitor *Monitor) e
 
 func monitorByHeartbeatToken(ctx context.Context, db platform.Querier, hash string) (*Monitor, error) {
 	return optional(scanMonitor(db.QueryRowContext(ctx,
-		"SELECT "+monitorColumns+" FROM monitors m WHERE m.heartbeat_token_hash = $1", hash)))
+		"SELECT "+monitorColumns+" FROM monitors m WHERE m.heartbeat_token_hash = $1 AND m.job_type = 'heartbeat'", hash)))
 }
 
 func monitorByHeartbeatSlug(ctx context.Context, db platform.Querier, projectID platform.ID, slug string) (*Monitor, error) {
 	return optional(scanMonitor(db.QueryRowContext(ctx,
-		"SELECT "+monitorColumns+" FROM monitors m WHERE m.project_id = $1 AND m.heartbeat_slug = $2",
+		"SELECT "+monitorColumns+" FROM monitors m WHERE m.project_id = $1 AND m.heartbeat_slug = $2 AND m.job_type = 'heartbeat'",
 		projectID.String(), slug)))
+}
+
+func countHeartbeats(ctx context.Context, db platform.Querier, projectID platform.ID) (int64, error) {
+	var count int64
+	err := db.QueryRowContext(ctx,
+		"SELECT COUNT(*) FROM monitors WHERE project_id = $1 AND job_type = 'heartbeat'", projectID.String()).Scan(&count)
+	return count, err
 }
 
 func heartbeatSlugTaken(ctx context.Context, db platform.Querier, projectID platform.ID, slug string, except *platform.ID) (bool, error) {
