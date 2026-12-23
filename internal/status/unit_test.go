@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/coollabsio/owlee/internal/app"
+	"github.com/coollabsio/owlee/internal/platform"
 )
 
 func TestThresholdPreventsFlappingAndRecoveryResolves(t *testing.T) {
@@ -869,5 +870,31 @@ func TestServerChecksReachLoopbackUnlessPrivateTargetsAreOff(t *testing.T) {
 	}
 	if hits.Load() != 1 {
 		t.Fatalf("%d requests reached the server, want 1", hits.Load())
+	}
+}
+
+func TestOccurrenceIsTheCurrentOrNextRunOfAWindow(t *testing.T) {
+	const day = 86_400_000
+	daily := Maintenance{StartsAt: platform.FromMillis(10 * day), EndsAt: platform.FromMillis(10*day + 3_600_000), Repeat: RepeatDaily}
+	once := daily
+	once.Repeat = RepeatNone
+	cases := []struct {
+		name   string
+		window Maintenance
+		now    int64
+		start  int64
+	}{
+		{"before the first run", daily, 9 * day, 10 * day},
+		{"in the first run", daily, 10*day + 60_000, 10 * day},
+		{"at the end of a later run", daily, 13*day + 3_600_000, 13 * day},
+		{"between two runs", daily, 13*day + 3_600_001, 14 * day},
+		{"a week later", Maintenance{StartsAt: daily.StartsAt, EndsAt: daily.EndsAt, Repeat: RepeatWeekly}, 12 * day, 17 * day},
+		{"after a window that does not repeat", once, 20 * day, 10 * day},
+	}
+	for _, test := range cases {
+		start, end := test.window.Occurrence(platform.FromMillis(test.now))
+		if start.Millis() != test.start || end.Millis() != test.start+3_600_000 {
+			t.Errorf("%s: run = %d to %d, want start %d", test.name, start, end, test.start)
+		}
 	}
 }

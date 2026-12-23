@@ -1145,7 +1145,7 @@ func TestFlowPublicIncidentsCarryNoInternalIDsOrMonitorNames(t *testing.T) {
 			"Automatic checks for Payments are failing.", "A disk is full.",
 		}, "public messages")
 		lacks(t, show(at(public, "incidents")), "billing-db-primary", "public incidents")
-		is(t, keys(at(public, "maintenances", 0)), []string{"active", "ends_at", "id", "message", "starts_at", "title"}, "public maintenance keys")
+		is(t, keys(at(public, "maintenances", 0)), []string{"active", "ends_at", "id", "message", "repeat", "starts_at", "title"}, "public maintenance keys")
 	})
 }
 

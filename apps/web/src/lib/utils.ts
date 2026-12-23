@@ -1,7 +1,7 @@
 import { clsx, type ClassValue } from "clsx";
 import { twMerge } from "tailwind-merge";
 
-import type { Channel, DropReason, IntakeCounts } from "@/lib/api";
+import type { Channel, DropReason, IntakeCounts, MaintenanceRepeat } from "@/lib/api";
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
@@ -80,6 +80,18 @@ export function fullTime(iso?: string | null) {
     dateStyle: "medium",
     timeStyle: "medium",
   }).format(new Date(iso));
+}
+
+export const repeatOptions: { value: MaintenanceRepeat; label: string }[] = [
+  { value: "none", label: "Does not repeat" },
+  { value: "daily", label: "Every day" },
+  { value: "weekly", label: "Every week" },
+];
+
+/** The current or next run of a maintenance window, and how often it repeats. */
+export function formatWindow(item: { starts_at: string; ends_at: string; repeat: MaintenanceRepeat }) {
+  const runs = formatTime(item.starts_at) + " - " + formatTime(item.ends_at);
+  return item.repeat === "none" ? runs : runs + ", " + repeatOptions.find((option) => option.value === item.repeat)?.label.toLowerCase();
 }
 
 export function formatTime(iso?: string | null) {

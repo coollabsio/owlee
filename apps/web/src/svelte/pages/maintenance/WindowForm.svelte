@@ -2,9 +2,9 @@
   import { untrack } from "svelte";
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { ApiError, api } from "@/lib/api";
-  import type { Maintenance, Monitor, StatusPage } from "@/lib/api";
+  import type { Maintenance, MaintenanceRepeat, Monitor, StatusPage } from "@/lib/api";
   import { useListScope, defaultProject } from "@/svelte/lib/workspace.svelte";
-  import { fromLocalInput, toLocalInput } from "@/lib/utils";
+  import { fromLocalInput, repeatOptions, toLocalInput } from "@/lib/utils";
   import { keepMonitors } from "./helpers.svelte";
   import Button from "@/svelte/components/ui/Button.svelte";
   import ErrorText from "@/svelte/components/ui/ErrorText.svelte";
@@ -44,6 +44,11 @@
 
   let ends = $state((() => toLocalInput(item?.ends_at ?? new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString()))());
 
+  let repeat = $state<MaintenanceRepeat>(untrack(() => item?.repeat ?? "none"));
+  function setRepeat(next: MaintenanceRepeat) {
+    repeat = next;
+  }
+
   let fields = $state<Record<string, string>>({});
 
   const save = createMutation(() => ({
@@ -57,6 +62,7 @@
           monitor_ids: monitorId === keepMonitors ? initialMonitors : monitorId ? [monitorId] : [],
           starts_at: fromLocalInput(starts),
           ends_at: fromLocalInput(ends),
+          repeat,
           project_id: projectId,
         }),
       }),
@@ -112,6 +118,8 @@
     <Input type="datetime-local" value={starts} oninput={(event) => (starts = event.currentTarget.value)} required />
   </Field><Field label="Ends" error={fields.ends_at}>
     <Input type="datetime-local" value={ends} oninput={(event) => (ends = event.currentTarget.value)} required />
+  </Field><Field label="Repeat" error={fields.repeat}>
+    <Select value={repeat} options={repeatOptions} onChange={setRepeat} aria-label="Repeat" />
   </Field><ErrorText error={save.error} />
   <div class="flex justify-end pt-1">
     <Button type="submit" variant="primary" disabled={save.isPending || !pageId}>

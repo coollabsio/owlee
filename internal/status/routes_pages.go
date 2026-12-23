@@ -689,6 +689,7 @@ type maintenanceBody struct {
 	MonitorIDs []platform.ID            `json:"monitor_ids"`
 	StartsAt   platform.TimestampMillis `json:"starts_at"`
 	EndsAt     platform.TimestampMillis `json:"ends_at"`
+	Repeat     Repeat                   `json:"repeat,omitempty"`
 }
 
 func (h handlers) listMaintenances(w http.ResponseWriter, r *http.Request) error {
@@ -731,7 +732,7 @@ func (h handlers) checkMaintenance(ctx context.Context, member *app.Member, body
 	}
 	return &Maintenance{
 		PageID: &body.PageID, Title: title, Message: message,
-		StartsAt: body.StartsAt, EndsAt: body.EndsAt, MonitorIDs: body.MonitorIDs,
+		StartsAt: body.StartsAt, EndsAt: body.EndsAt, Repeat: body.Repeat, MonitorIDs: body.MonitorIDs,
 	}, nil
 }
 
@@ -816,8 +817,13 @@ func validateMaintenance(body *maintenanceBody) (title, message string, err erro
 	if message == "" || utf8.RuneCountInString(message) > 5_000 {
 		fields["message"] = "Describe the window in 1 to 5000 characters."
 	}
+	if body.Repeat == "" {
+		body.Repeat = RepeatNone
+	}
 	if body.EndsAt <= body.StartsAt {
 		fields["ends_at"] = "The window must end after it starts."
+	} else if every := body.Repeat.Millis(); every > 0 && body.EndsAt.Millis()-body.StartsAt.Millis() >= every {
+		fields["ends_at"] = "A repeating window must end before it starts again."
 	}
 	if len(fields) > 0 {
 		return "", "", app.Validation(fields)
@@ -1200,7 +1206,7 @@ func (h handlers) publicPage(w http.ResponseWriter, r *http.Request) error {
 		if window.EndsAt.Millis() >= now.Millis()-dayMs {
 			view.Maintenances = append(view.Maintenances, publicMaintenance{
 				ID: window.ID, Title: window.Title, Message: window.Message,
-				StartsAt: window.StartsAt, EndsAt: window.EndsAt, Active: window.Active,
+				StartsAt: window.StartsAt, EndsAt: window.EndsAt, Repeat: window.Repeat, Active: window.Active,
 			})
 		}
 	}
