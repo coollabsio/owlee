@@ -607,8 +607,11 @@ func scanAgentMonitor(row scanner) (agentMonitor, error) {
 	return out, err
 }
 
-// inMaintenanceSQL is true for monitor `m` when a maintenance window covers the time bound at `$2`.
-const inMaintenanceSQL = "EXISTS (SELECT 1 FROM maintenances w WHERE w.starts_at <= $2 AND w.ends_at >= $2 AND ( " +
+// inMaintenanceSQL is true for monitor `m` when a run of a maintenance window
+// covers the time bound at `$2`. A repeating window runs again each `repeat_ms`
+// after its first start, for as long as its first run.
+const inMaintenanceSQL = "EXISTS (SELECT 1 FROM maintenances w WHERE w.starts_at <= $2 " +
+	"AND (w.ends_at >= $2 OR (w.repeat_ms > 0 AND ($2 - w.starts_at) % w.repeat_ms <= w.ends_at - w.starts_at)) AND ( " +
 	"EXISTS (SELECT 1 FROM maintenance_monitors mm WHERE mm.maintenance_id = w.id AND mm.monitor_id = m.id) " +
 	"OR ( " +
 	"NOT EXISTS (SELECT 1 FROM maintenance_monitors mm WHERE mm.maintenance_id = w.id) " +
@@ -1237,25 +1240,44 @@ func applyIncidentStatus(ctx context.Context, tx platform.Querier, id platform.I
 }
 
 type Maintenance struct {
-	ID         platform.ID
-	ProjectID  platform.ID
-	PageID     *platform.ID
-	Title      string
-	Message    string
+	ID        platform.ID
+	ProjectID platform.ID
+	PageID    *platform.ID
+	Title     string
+	Message   string
+	// StartsAt and EndsAt are the first run of the window.
 	StartsAt   platform.TimestampMillis
 	EndsAt     platform.TimestampMillis
+	Repeat     Repeat
 	MonitorIDs []platform.ID
 	CreatedAt  platform.TimestampMillis
 }
 
-const maintenanceColumns = "id, project_id, page_id, title, message, starts_at, ends_at, created_at"
+// Occurrence is the run of the window that covers now, or else the next run.
+// A window that does not repeat has only its first run. It agrees with inMaintenanceSQL.
+func (m *Maintenance) Occurrence(now platform.TimestampMillis) (start, end platform.TimestampMillis) {
+	every, length := m.Repeat.Millis(), m.EndsAt.Millis()-m.StartsAt.Millis()
+	if every == 0 || now <= m.EndsAt {
+		return m.StartsAt, m.EndsAt
+	}
+	first := m.StartsAt.Millis()
+	run := first + (now.Millis()-first)/every*every
+	if now.Millis()-run > length {
+		run += every
+	}
+	return platform.FromMillis(run), platform.FromMillis(run + length)
+}
+
+const maintenanceColumns = "id, project_id, page_id, title, message, starts_at, ends_at, repeat_ms, created_at"
 
 func scanMaintenance(row scanner) (Maintenance, error) {
 	var maintenance Maintenance
 	var page platform.NullID
+	var every int64
 	err := row.Scan(&maintenance.ID, &maintenance.ProjectID, &page, &maintenance.Title, &maintenance.Message,
-		&maintenance.StartsAt, &maintenance.EndsAt, &maintenance.CreatedAt)
+		&maintenance.StartsAt, &maintenance.EndsAt, &every, &maintenance.CreatedAt)
 	maintenance.PageID = page.Ptr()
+	maintenance.Repeat = repeatOfMillis(every)
 	return maintenance, err
 }
 
@@ -1327,10 +1349,10 @@ func insertMaintenance(ctx context.Context, db *platform.Database, maintenance *
 	}
 	defer tx.Rollback()
 	_, err = tx.ExecContext(ctx,
-		"INSERT INTO maintenances (id, project_id, page_id, title, message, starts_at, ends_at, created_at, updated_at) "+
-			"VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8)",
+		"INSERT INTO maintenances (id, project_id, page_id, title, message, starts_at, ends_at, repeat_ms, created_at, updated_at) "+
+			"VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9)",
 		maintenance.ID.String(), maintenance.ProjectID.String(), nullID(maintenance.PageID), maintenance.Title, maintenance.Message,
-		maintenance.StartsAt.Millis(), maintenance.EndsAt.Millis(), maintenance.CreatedAt.Millis())
+		maintenance.StartsAt.Millis(), maintenance.EndsAt.Millis(), maintenance.Repeat.Millis(), maintenance.CreatedAt.Millis())
 	if err != nil {
 		return err
 	}
@@ -1347,10 +1369,10 @@ func updateMaintenance(ctx context.Context, db *platform.Database, maintenance *
 	}
 	defer tx.Rollback()
 	_, err = tx.ExecContext(ctx,
-		"UPDATE maintenances SET page_id = $1, title = $2, message = $3, starts_at = $4, ends_at = $5, updated_at = $6 "+
-			"WHERE id = $7",
+		"UPDATE maintenances SET page_id = $1, title = $2, message = $3, starts_at = $4, ends_at = $5, repeat_ms = $6, updated_at = $7 "+
+			"WHERE id = $8",
 		nullID(maintenance.PageID), maintenance.Title, maintenance.Message, maintenance.StartsAt.Millis(),
-		maintenance.EndsAt.Millis(), now.Millis(), maintenance.ID.String())
+		maintenance.EndsAt.Millis(), maintenance.Repeat.Millis(), now.Millis(), maintenance.ID.String())
 	if err != nil {
 		return err
 	}

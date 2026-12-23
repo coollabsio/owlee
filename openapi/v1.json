@@ -5148,15 +5148,16 @@
       "Maintenance": {
         "description": "A planned maintenance window.",
         "type": "object",
-        "required": ["id", "project_id", "page_id", "title", "message", "starts_at", "ends_at", "monitor_ids", "active"],
+        "required": ["id", "project_id", "page_id", "title", "message", "starts_at", "ends_at", "repeat", "monitor_ids", "active"],
         "properties": {
           "id": { "type": "string", "format": "uuid" },
           "project_id": { "type": "string", "format": "uuid" },
           "page_id": { "type": ["string", "null"], "format": "uuid" },
           "title": { "type": "string" },
           "message": { "type": "string" },
-          "starts_at": { "type": "string", "format": "date-time" },
-          "ends_at": { "type": "string", "format": "date-time" },
+          "starts_at": { "type": "string", "format": "date-time", "description": "The start of the current run, or else of the next run." },
+          "ends_at": { "type": "string", "format": "date-time", "description": "The end of the run of `starts_at`." },
+          "repeat": { "$ref": "#/components/schemas/MaintenanceRepeat" },
           "monitor_ids": { "type": "array", "items": { "type": "string", "format": "uuid" } },
           "active": { "type": "boolean", "description": "The window covers the time of the response." }
         },
@@ -5176,7 +5177,8 @@
             "description": "The monitors it covers. Empty covers every monitor of the page."
           },
           "starts_at": { "type": "string", "format": "date-time", "description": "RFC 3339, at most millisecond precision." },
-          "ends_at": { "type": "string", "format": "date-time", "description": "After `starts_at`." }
+          "ends_at": { "type": "string", "format": "date-time", "description": "After `starts_at`. Before the next start of a repeating window." },
+          "repeat": { "$ref": "#/components/schemas/MaintenanceRepeat" }
         },
         "additionalProperties": false
       },
@@ -5193,9 +5195,16 @@
             "description": "The monitors it covers. Empty covers every monitor of the page."
           },
           "starts_at": { "type": "string", "format": "date-time", "description": "RFC 3339, at most millisecond precision." },
-          "ends_at": { "type": "string", "format": "date-time", "description": "After `starts_at`." }
+          "ends_at": { "type": "string", "format": "date-time", "description": "After `starts_at`. Before the next start of a repeating window." },
+          "repeat": { "$ref": "#/components/schemas/MaintenanceRepeat" }
         },
         "additionalProperties": false
+      },
+      "MaintenanceRepeat": {
+        "type": "string",
+        "enum": ["none", "daily", "weekly"],
+        "default": "none",
+        "description": "How often the window runs again: `daily` each 24 hours and `weekly` each 7 days after the first start, in UTC. The local start time moves by one hour when daylight saving time changes."
       },
       "NotificationDelivery": {
         "type": "object",

@@ -445,6 +445,7 @@ type maintenanceResponse struct {
 	Message    string                   `json:"message"`
 	StartsAt   platform.TimestampMillis `json:"starts_at"`
 	EndsAt     platform.TimestampMillis `json:"ends_at"`
+	Repeat     Repeat                   `json:"repeat"`
 	MonitorIDs []platform.ID            `json:"monitor_ids"`
 	Active     bool                     `json:"active"`
 }
@@ -454,16 +455,19 @@ func presentMaintenance(maintenance *Maintenance, now platform.TimestampMillis) 
 	if monitorIDs == nil {
 		monitorIDs = []platform.ID{}
 	}
+	// A repeating window shows its current or next run, so a save of the view keeps the same runs.
+	starts, ends := maintenance.Occurrence(now)
 	return maintenanceResponse{
 		ID:         maintenance.ID,
 		ProjectID:  maintenance.ProjectID,
 		PageID:     maintenance.PageID,
 		Title:      maintenance.Title,
 		Message:    maintenance.Message,
-		StartsAt:   maintenance.StartsAt,
-		EndsAt:     maintenance.EndsAt,
+		StartsAt:   starts,
+		EndsAt:     ends,
+		Repeat:     maintenance.Repeat,
 		MonitorIDs: monitorIDs,
-		Active:     maintenance.StartsAt <= now && maintenance.EndsAt >= now,
+		Active:     starts <= now && ends >= now,
 	}
 }
 
@@ -474,6 +478,7 @@ type publicMaintenance struct {
 	Message  string                   `json:"message"`
 	StartsAt platform.TimestampMillis `json:"starts_at"`
 	EndsAt   platform.TimestampMillis `json:"ends_at"`
+	Repeat   Repeat                   `json:"repeat"`
 	Active   bool                     `json:"active"`
 }
 

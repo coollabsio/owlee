@@ -105,6 +105,48 @@ func (s *CheckStatus) UnmarshalJSON(data []byte) error {
 	return unmarshalEnum(data, s, ParseCheckStatus, "check status")
 }
 
+// Repeat is how often a maintenance window comes back. A repeating window
+// comes back a fixed number of milliseconds after its first start, so its
+// local start time moves by one hour when daylight saving time changes.
+type Repeat string
+
+const (
+	RepeatNone   Repeat = "none"
+	RepeatDaily  Repeat = "daily"
+	RepeatWeekly Repeat = "weekly"
+)
+
+// repeats are the variants in the order an unknown variant error lists them.
+var repeats = []Repeat{RepeatNone, RepeatDaily, RepeatWeekly}
+
+func ParseRepeat(value string) (Repeat, bool) { return parseVariant(value, repeats) }
+
+func (Repeat) BodyVariants() []string { return variantNames(repeats) }
+
+func (r *Repeat) UnmarshalJSON(data []byte) error {
+	return unmarshalEnum(data, r, ParseRepeat, "repeat")
+}
+
+// Millis is the time from one start to the next, or 0 for a window that does not repeat.
+func (r Repeat) Millis() int64 {
+	switch r {
+	case RepeatDaily:
+		return 86_400_000
+	case RepeatWeekly:
+		return 7 * 86_400_000
+	}
+	return 0
+}
+
+func repeatOfMillis(every int64) Repeat {
+	for _, repeat := range repeats {
+		if repeat.Millis() == every {
+			return repeat
+		}
+	}
+	return RepeatNone
+}
+
 type IncidentStatus string
 
 const (

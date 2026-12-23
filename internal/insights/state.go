@@ -73,6 +73,7 @@ func openReader(path string) *maxminddb.Reader {
 	}
 	reader, err := maxminddb.OpenBytes(data)
 	if err != nil {
+		slog.Warn("analytics geolocation database is not valid", "error", err, "path", path)
 		return nil
 	}
 	return reader
