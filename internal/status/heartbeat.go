@@ -4,8 +4,11 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/http"
+	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/coollabsio/owlee/internal/app"
@@ -14,341 +17,542 @@ import (
 )
 
 const (
-	heartbeatRegion    = "heartbeat"
-	missedPing         = "No ping arrived within the interval and grace period."
-	failedPing         = "The ping reported a failure."
-	failedCheckIn      = "The check-in reported an error."
-	missedCheckIn      = "The check-in reported a missed run."
-	timedOutCheckIn    = "The run stayed in progress past the maximum run time."
-	heartbeatPaused    = "Resume the monitor before sending a ping."
+	pingRegion         = "heartbeat"
+	sentryRegion       = "sentry"
 	heartbeatNotProbed = "A heartbeat monitor waits for a ping."
-	// Sentry check-ins create at most this many heartbeat monitors in a project.
+	defaultEnvironment = "production"
+	// A clock that is a little early pings before the scheduled minute.
+	earlyPingMs = 30_000
+	// The least time for a ping that is retried while Owlee restarts.
+	restartGraceMs = 60_000
+	// The DSN key is public in browser apps. Bound what check-ins can create.
 	maxSentryHeartbeats = 100
 )
-
-// SentryCheckIn is one cron check-in from a Sentry SDK envelope.
-type SentryCheckIn struct {
-	CheckInID     string
-	MonitorSlug   string
-	Status        string
-	Duration      *float64
-	Environment   string
-	HasConfig     bool
-	IntervalSecs  int64
-	Crontab       string
-	Timezone      string
-	GraceSeconds  int64
-	MaxRuntimeSec int64
-}
 
 func heartbeatAAD(id platform.ID) []byte {
 	return []byte("monitors.heartbeat_token:" + id.String())
 }
 
-func sealHeartbeatToken(key platform.AppKey, id platform.ID, token string) string {
-	return secretbox.Seal(key, heartbeatAAD(id), token)
+// newHeartbeatToken gives the monitor a new ping token. It does not save it.
+func newHeartbeatToken(key platform.AppKey, monitor *Monitor) {
+	token := platform.GenerateToken()
+	monitor.HeartbeatTokenHash = platform.HashToken(token)
+	monitor.HeartbeatToken = secretbox.Seal(key, heartbeatAAD(monitor.ID), token)
 }
 
-func openHeartbeatToken(key platform.AppKey, monitor *Monitor) (string, bool) {
+// pingURL is empty when the token does not open with OWLEE_APP_KEY.
+func (h handlers) pingURL(monitor *Monitor) string {
 	if monitor.HeartbeatToken == "" {
-		return "", false
+		return ""
 	}
-	return secretbox.Open(key, heartbeatAAD(monitor.ID), monitor.HeartbeatToken)
-}
-
-func pingURL(origin, token string) string {
-	return strings.TrimRight(origin, "/") + "/api/heartbeat/" + token
+	token, ok := secretbox.Open(h.a.Config.AppKey, heartbeatAAD(monitor.ID), monitor.HeartbeatToken)
+	if !ok {
+		return ""
+	}
+	return strings.TrimRight(h.a.Config.PublicOrigin, "/") + "/api/heartbeat/" + token
 }
 
 func slugFromName(name string) string {
 	var b strings.Builder
-	hyphen := false
-	for _, r := range strings.ToLower(strings.TrimSpace(name)) {
-		switch {
-		case r >= 'a' && r <= 'z' || r >= '0' && r <= '9':
+	for _, r := range strings.ToLower(name) {
+		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' {
 			b.WriteRune(r)
-			hyphen = false
-		case b.Len() > 0 && !hyphen:
+		} else if b.Len() > 0 && !strings.HasSuffix(b.String(), "-") {
 			b.WriteByte('-')
-			hyphen = true
 		}
-		if b.Len() >= 64 {
+		if b.Len() == 64 {
 			break
 		}
 	}
-	slug := strings.Trim(b.String(), "-")
-	if slug == "" {
-		return "heartbeat"
+	if slug := strings.Trim(b.String(), "-"); slug != "" {
+		return slug
 	}
-	if len(slug) > 64 {
-		slug = strings.Trim(slug[:64], "-")
-	}
-	return slug
+	return "heartbeat"
 }
 
-func heartbeatDeadline(monitor *Monitor, after platform.TimestampMillis) platform.TimestampMillis {
-	grace := saturatingMul(monitor.GraceSeconds, 1000)
-	if monitor.Crontab != "" {
-		next, err := nextCron(monitor.Crontab, monitor.Timezone, after.Time())
-		if err == nil {
-			return platform.FromMillis(next.UnixMilli() + grace)
+// deadlineAfterPing is when the ping after one at `at` is late.
+func deadlineAfterPing(monitor *Monitor, at int64) int64 {
+	if next, ok := nextRun(monitor, at+earlyPingMs); ok {
+		return next + monitor.GraceSeconds*1000
+	}
+	return at + (monitor.IntervalSeconds+monitor.GraceSeconds)*1000
+}
+
+// deadlineAfterMiss is the deadline of the next expected run. Runs whose
+// deadline is over too are skipped, so one tick records one failure.
+func deadlineAfterMiss(monitor *Monitor, at int64) int64 {
+	grace := monitor.GraceSeconds * 1000
+	if next, ok := nextRun(monitor, at-grace); ok {
+		return next + grace
+	}
+	interval := monitor.IntervalSeconds * 1000
+	late := max(at-monitor.NextCheckAt.Millis(), 0)
+	return monitor.NextCheckAt.Millis() + (late/interval+1)*interval
+}
+
+// nextRun is the next time of the crontab. ok is false for an interval.
+func nextRun(monitor *Monitor, after int64) (int64, bool) {
+	if monitor.Crontab == "" {
+		return 0, false
+	}
+	next, err := nextCron(monitor.Crontab, monitor.Timezone, time.UnixMilli(after))
+	if err != nil {
+		slog.Error("a saved crontab does not work, using the interval", "monitor", monitor.ID.String(), "error", err)
+		return 0, false
+	}
+	return next.UnixMilli(), true
+}
+
+// changeHeartbeat runs one change of a heartbeat monitor. Pings, check-ins and
+// misses can come at the same time, also in two processes, so `change` gets the
+// monitor as it is under the lock. A monitor that is gone or paused is skipped.
+// `change` returns what to do after the commit, or nil.
+func changeHeartbeat(ctx context.Context, a *app.App, id platform.ID,
+	change func(tx platform.Querier, monitor *Monitor) (func(), error)) error {
+	tx, err := a.DB.BeginImmediate(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	monitor, err := lockHeartbeat(ctx, tx, id)
+	if err != nil || monitor == nil || !monitor.Active {
+		return err
+	}
+	done, err := change(tx, monitor)
+	if err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if done != nil {
+		done()
+	}
+	return nil
+}
+
+// endRun records the result of a run. A failure in a maintenance window does
+// not count. A success does, so a monitor that was down recovers at once.
+func endRun(ctx context.Context, tx platform.Querier, a *app.App, monitor *Monitor, outcome Outcome, region string,
+	pingedAt *platform.TimestampMillis, now platform.TimestampMillis, deadline int64) (func(), error) {
+	if outcome.Status == CheckFailure {
+		paused, err := inMaintenance(ctx, tx, monitor.ID, now.Millis())
+		if err != nil {
+			return nil, err
+		}
+		if paused {
+			outcome = maintenanceOutcome()
 		}
 	}
-	return platform.FromMillis(after.Millis() + saturatingMul(monitor.IntervalSeconds, 1000) + grace)
+	if err := setHeartbeatEnded(ctx, tx, monitor.ID, pingedAt); err != nil {
+		return nil, err
+	}
+	return recordIn(ctx, tx, a, monitor, outcome, region, now, deadline)
+}
+
+func recordPing(ctx context.Context, a *app.App, id platform.ID, outcome Outcome, region string) error {
+	return changeHeartbeat(ctx, a, id, func(tx platform.Querier, monitor *Monitor) (func(), error) {
+		now := platform.Now()
+		return endRun(ctx, tx, a, monitor, outcome, region, &now, now, deadlineAfterPing(monitor, now.Millis()))
+	})
+}
+
+// missHeartbeat records that no ping came before the deadline. No ping can
+// arrive while Owlee is down, so a deadline from before `started` gets a grace
+// period from there.
+func missHeartbeat(ctx context.Context, a *app.App, id platform.ID, at, started platform.TimestampMillis) error {
+	return changeHeartbeat(ctx, a, id, func(tx platform.Querier, monitor *Monitor) (func(), error) {
+		deadline := monitor.NextCheckAt
+		if deadline.Millis() > at.Millis() {
+			return nil, nil
+		}
+		if deadline.Millis() < started.Millis() {
+			return nil, setHeartbeatDeadline(ctx, tx, id, started.Millis()+max(monitor.GraceSeconds*1000, restartGraceMs))
+		}
+		reason := "No ping arrived by " + inZone(deadline, monitor.Timezone) + "."
+		if monitor.LastStartedAt != nil {
+			reason = "The run did not finish within " + shortDuration(monitor.MaxRuntimeSeconds) + "."
+		}
+		outcome := Outcome{Status: CheckFailure, Error: &reason}
+		return endRun(ctx, tx, a, monitor, outcome, pingRegion, nil, at, deadlineAfterMiss(monitor, at.Millis()))
+	})
+}
+
+// shortDuration writes `30m` where time.Duration writes `30m0s`.
+func shortDuration(seconds int64) string {
+	text := (time.Duration(seconds) * time.Second).String()
+	if strings.HasSuffix(text, "m0s") {
+		text = strings.TrimSuffix(text, "0s")
+	}
+	if strings.HasSuffix(text, "h0m") {
+		text = strings.TrimSuffix(text, "0m")
+	}
+	return text
+}
+
+func inZone(at platform.TimestampMillis, timezone string) string {
+	loc, err := loadTimezone(timezone)
+	if err != nil {
+		loc = time.UTC
+	}
+	return at.Time().In(loc).Format("2006-01-02 15:04 MST")
+}
+
+// pingOutcome reads the `status` of a ping: a word, or the exit code of the job.
+func pingOutcome(status string) (Outcome, bool) {
+	reason := "The job reported a failure."
+	switch status = strings.ToLower(strings.TrimSpace(status)); status {
+	case "", "ok", "success", "up":
+		return Outcome{Status: CheckSuccess}, true
+	case "fail", "error", "down":
+		return Outcome{Status: CheckFailure, Error: &reason}, true
+	}
+	code, err := strconv.ParseUint(status, 10, 8)
+	if err != nil {
+		return Outcome{}, false
+	}
+	if code == 0 {
+		return Outcome{Status: CheckSuccess}, true
+	}
+	reason = fmt.Sprintf("The job failed with exit code %d.", code)
+	return Outcome{Status: CheckFailure, Error: &reason}, true
 }
 
 func (h handlers) heartbeatPing(w http.ResponseWriter, r *http.Request) error {
-	token := r.PathValue("token")
-	if token == "" {
-		return app.NotFound()
-	}
-	if err := limit(h.a.Limits.Heartbeat, "heartbeat:"+app.ClientOf(h.a.Config, r).LimitKey); err != nil {
+	ctx := r.Context()
+	if err := limit(h.a.Limits.Heartbeat, app.ClientOf(h.a.Config, r).LimitKey); err != nil {
 		return err
 	}
-	monitor, err := monitorByHeartbeatToken(r.Context(), h.a.DB, platform.HashToken(token))
+	monitor, err := heartbeatByToken(ctx, h.a.DB, platform.HashToken(r.PathValue("token")))
 	if err != nil {
 		return err
 	}
 	if monitor == nil {
 		return app.NotFound()
 	}
-	status := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("status")))
+	if err := limit(h.a.Limits.HeartbeatMonitor, monitor.ID.String()); err != nil {
+		return err
+	}
+	status := r.URL.Query().Get("status")
 	// Jobs often POST their log output. Only a JSON body can carry a status.
 	if r.Method == http.MethodPost && status == "" && r.ContentLength != 0 &&
 		strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
 		var body struct {
-			Status *string `json:"status"`
+			_      struct{} `body:"HeartbeatPingBody"`
+			Status *string  `json:"status"`
 		}
 		if err := app.DecodeJSON(r, &body); err != nil {
 			return err
 		}
 		if body.Status != nil {
-			status = strings.ToLower(strings.TrimSpace(*body.Status))
+			status = *body.Status
 		}
 	}
-	ok := status == "" || status == "ok" || status == "success" || status == "up"
-	fail := status == "fail" || status == "error" || status == "down"
-	if !ok && !fail {
-		return app.BadQuery("status must be ok or fail.")
+	outcome, ok := pingOutcome(status)
+	if !ok {
+		return app.BadQuery("status must be ok, fail, or an exit code from 0 to 255.")
 	}
-	if err := h.recordHeartbeat(r.Context(), monitor, ok, 0, failReason(ok, failedPing), heartbeatRegion); err != nil {
+	if err := recordPing(ctx, h.a, monitor.ID, outcome, pingRegion); err != nil {
 		return err
 	}
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }
 
-func failReason(ok bool, reason string) string {
-	if ok {
-		return ""
-	}
-	return reason
-}
-
-func (h handlers) recordHeartbeat(ctx context.Context, monitor *Monitor, ok bool, latencyMs int64, reason, region string) error {
-	if !monitor.Active {
-		return app.Conflict(heartbeatPaused)
-	}
-	release, held := h.a.Inflight.TryAcquire(monitor.ID.String())
-	if !held {
-		return app.Busy()
-	}
-	defer release()
-	now := platform.Now()
-	paused, err := inMaintenance(ctx, h.a.DB, monitor.ID, now.Millis())
+// rotateHeartbeatToken replaces the ping URL. The old URL stops working at once.
+func (h handlers) rotateHeartbeatToken(w http.ResponseWriter, r *http.Request) error {
+	ctx := r.Context()
+	member, err := h.a.RequireMember(r)
 	if err != nil {
 		return err
 	}
-	outcome := Outcome{Status: CheckSuccess, LatencyMs: latencyMs}
-	if !ok {
-		outcome.Status = CheckFailure
-		outcome.Error = &reason
-	}
-	if paused {
-		outcome = maintenanceOutcome()
-	}
-	if err := clearHeartbeatStart(ctx, h.a.DB, monitor.ID); err != nil {
-		return err
-	}
-	return record(ctx, h.a, monitor, outcome, region, now)
-}
-
-func missHeartbeat(ctx context.Context, a *app.App, id platform.ID, at platform.TimestampMillis) error {
-	monitor, err := getMonitor(ctx, a.DB, id)
+	id, err := app.PathID(r, "id")
 	if err != nil {
 		return err
 	}
-	if monitor == nil || !monitor.Active || monitor.JobType != JobHeartbeat {
-		return app.NotFound()
+	if err := member.RequireEditor(); err != nil {
+		return err
 	}
-	release, held := a.Inflight.TryAcquire(id.String())
-	if !held {
-		return app.Busy()
-	}
-	defer release()
-	paused, err := inMaintenance(ctx, a.DB, id, at.Millis())
+	monitor, err := h.workspaceMonitor(ctx, member, id)
 	if err != nil {
 		return err
 	}
-	reason := missedPing
-	if monitor.LastStartedAt != nil && monitor.MaxRuntimeSeconds > 0 &&
-		at.Millis() >= monitor.LastStartedAt.Millis()+saturatingMul(monitor.MaxRuntimeSeconds, 1000) {
-		reason = timedOutCheckIn
-	}
-	outcome := Outcome{Status: CheckFailure, Error: &reason}
-	if paused {
-		outcome = maintenanceOutcome()
-	}
-	if err := clearHeartbeatStart(ctx, a.DB, id); err != nil {
-		return err
-	}
-	return record(ctx, a, monitor, outcome, heartbeatRegion, at)
-}
-
-func startHeartbeat(ctx context.Context, a *app.App, monitor *Monitor, at platform.TimestampMillis) error {
-	next := monitor.NextCheckAt
-	if monitor.MaxRuntimeSeconds > 0 {
-		timeout := platform.FromMillis(at.Millis() + saturatingMul(monitor.MaxRuntimeSeconds, 1000))
-		if timeout.Millis() < next.Millis() {
-			next = timeout
-		}
-	}
-	return markHeartbeatStart(ctx, a.DB, monitor.ID, at.Millis(), next.Millis())
-}
-
-// AcceptSentryCheckIn applies one Sentry cron check-in to the heartbeat
-// monitor of `projectID` named by monitor_slug. An unknown slug with
-// monitor_config creates the monitor. A check-in that matches nothing is
-// ignored.
-func AcceptSentryCheckIn(ctx context.Context, a *app.App, projectID platform.ID, checkIn SentryCheckIn) error {
-	// Sentry slugs may hold capitals and underscores; heartbeat slugs do not.
-	raw := strings.TrimSpace(checkIn.MonitorSlug)
-	if raw == "" || utf8.RuneCountInString(raw) > 64 {
-		return nil
-	}
-	slug := slugFromName(raw)
-	monitor, err := monitorByHeartbeatSlug(ctx, a.DB, projectID, slug)
-	if err != nil {
-		return err
-	}
-	if monitor == nil {
-		if !checkIn.HasConfig {
-			return nil
-		}
-		monitor, err = upsertHeartbeatFromSentry(ctx, a, projectID, slug, checkIn)
-		if err != nil {
-			return err
-		}
-		if monitor == nil {
-			return nil
-		}
-	} else if checkIn.HasConfig {
-		if err := applySentryConfig(ctx, a, monitor, checkIn); err != nil {
-			return err
-		}
-		if monitor, err = getMonitor(ctx, a.DB, monitor.ID); err != nil || monitor == nil {
-			return err
-		}
-	}
-	if !monitor.Active {
-		return nil
+	if monitor.JobType != JobHeartbeat {
+		return app.Conflict("Only a heartbeat monitor has a ping URL.")
 	}
 	now := platform.Now()
-	latency := int64(0)
-	if checkIn.Duration != nil && *checkIn.Duration > 0 {
-		latency = int64(*checkIn.Duration * 1000)
+	newHeartbeatToken(h.a.Config.AppKey, monitor)
+	if err := setHeartbeatToken(ctx, h.a.DB, monitor, now.Millis()); err != nil {
+		return err
 	}
-	h := handlers{a}
-	switch checkIn.Status {
-	case "in_progress":
-		return startHeartbeat(ctx, a, monitor, now)
-	case "ok":
-		return h.recordHeartbeat(ctx, monitor, true, latency, "", "sentry")
-	case "error":
-		return h.recordHeartbeat(ctx, monitor, false, latency, failedCheckIn, "sentry")
-	case "missed":
-		return h.recordHeartbeat(ctx, monitor, false, latency, missedCheckIn, "sentry")
-	default:
-		return nil
-	}
+	app.Audit(ctx, h.a.DB, member, "monitor.ping_url_rotated", "monitor", &id, now)
+	return h.writeWithPingURL(w, r, http.StatusOK, member, monitor)
 }
 
-func upsertHeartbeatFromSentry(ctx context.Context, a *app.App, projectID platform.ID, slug string, checkIn SentryCheckIn) (*Monitor, error) {
-	// The DSN key is public in browser apps. Bound what it can create.
-	count, err := countHeartbeats(ctx, a.DB, projectID)
+// writeWithPingURL writes the detail with the ping URL also for an API token,
+// which gets it only in the answer that makes a new one.
+func (h handlers) writeWithPingURL(w http.ResponseWriter, r *http.Request, status int, member *app.Member, monitor *Monitor) error {
+	detail, err := h.detail(r.Context(), member, monitor.ID)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	if count >= maxSentryHeartbeats {
-		slog.Warn("ignored sentry monitor_config: project has too many heartbeat monitors", "slug", slug)
-		return nil, nil
+	detail.PingURL = h.pingURL(monitor)
+	app.WriteJSON(w, status, detail)
+	return nil
+}
+
+// heartbeatInput reads the body of a heartbeat monitor. What it leaves out
+// keeps the value of `existing`, or the default for a new monitor.
+func heartbeatInput(body *monitorBody, existing *Monitor) *MonitorInput {
+	input := heartbeatDefaults()
+	input.Name = body.Name
+	if existing != nil {
+		input.Slug, input.Environment = existing.HeartbeatSlug, existing.HeartbeatEnvironment
+		input.IntervalSeconds, input.GraceSeconds = existing.IntervalSeconds, existing.GraceSeconds
+		input.MaxRuntimeSeconds, input.FailureThreshold = existing.MaxRuntimeSeconds, existing.FailureThreshold
+		input.Crontab, input.Timezone = existing.Crontab, existing.Timezone
 	}
-	input := MonitorInput{
-		Name:              slug,
-		JobType:           JobHeartbeat,
-		Slug:              slug,
-		IntervalSeconds:   3600,
-		GraceSeconds:      60,
-		TimeoutMs:         30_000,
-		FailureThreshold:  1,
-		FollowRedirects:   true,
-		Active:            true,
-		MaxRuntimeSeconds: checkIn.MaxRuntimeSec,
-		Crontab:           checkIn.Crontab,
-		Timezone:          checkIn.Timezone,
+	setText := func(target *string, value *string) {
+		if value != nil {
+			*target = strings.TrimSpace(*value)
+		}
 	}
-	if checkIn.IntervalSecs >= 15 {
-		input.IntervalSeconds = checkIn.IntervalSecs
+	setText(&input.Description, body.Description)
+	setText(&input.Slug, body.Slug)
+	setText(&input.Environment, body.Environment)
+	setText(&input.Crontab, body.Crontab)
+	setText(&input.Timezone, body.Timezone)
+	if input.Slug == "" {
+		input.Slug = slugFromName(input.Name)
 	}
-	if checkIn.GraceSeconds > 0 {
-		input.GraceSeconds = checkIn.GraceSeconds
+	if input.Environment == "" {
+		input.Environment = defaultEnvironment
 	}
 	if input.Timezone == "" {
 		input.Timezone = "UTC"
 	}
-	if fields := ValidateMonitor(&input); fields != nil {
-		slog.Warn("ignored sentry monitor_config", "slug", slug, "fields", fmt.Sprint(fields))
-		return nil, nil
-	}
-	now := platform.Now()
-	h := handlers{a}
-	monitor := h.materialize(platform.NewID(), projectID, &input, now, nil)
-	token := platform.GenerateToken()
-	monitor.HeartbeatSlug = input.Slug
-	monitor.HeartbeatTokenHash = platform.HashToken(token)
-	monitor.HeartbeatToken = sealHeartbeatToken(a.Config.AppKey, monitor.ID, token)
-	monitor.GraceSeconds = input.GraceSeconds
-	monitor.MaxRuntimeSeconds = input.MaxRuntimeSeconds
-	monitor.Crontab = strings.TrimSpace(input.Crontab)
-	monitor.Timezone = input.Timezone
-	checkType := CheckHeartbeat
-	monitor.CheckType = &checkType
-	monitor.URL = input.Slug
-	monitor.NextCheckAt = heartbeatDeadline(monitor, now)
-	if err := insertMonitor(ctx, a.DB, monitor); err != nil {
-		return nil, err
-	}
-	return monitor, nil
-}
-
-func applySentryConfig(ctx context.Context, a *app.App, monitor *Monitor, checkIn SentryCheckIn) error {
-	if checkIn.IntervalSecs >= 15 {
-		monitor.IntervalSeconds = checkIn.IntervalSecs
-	}
-	if checkIn.GraceSeconds > 0 {
-		monitor.GraceSeconds = checkIn.GraceSeconds
-	}
-	if checkIn.MaxRuntimeSec > 0 {
-		monitor.MaxRuntimeSeconds = checkIn.MaxRuntimeSec
-	}
-	if checkIn.Crontab != "" && validCrontab(checkIn.Crontab) == nil {
-		monitor.Crontab = checkIn.Crontab
-	}
-	if checkIn.Timezone != "" {
-		if _, err := loadTimezone(checkIn.Timezone); err == nil {
-			monitor.Timezone = checkIn.Timezone
+	setNumber := func(target *int64, value *int64) {
+		if value != nil {
+			*target = *value
 		}
 	}
-	monitor.UpdatedAt = platform.Now()
-	return updateMonitor(ctx, a.DB, monitor)
+	setNumber(&input.IntervalSeconds, body.IntervalSeconds)
+	setNumber(&input.GraceSeconds, body.GraceSeconds)
+	setNumber(&input.MaxRuntimeSeconds, body.MaxRuntimeSeconds)
+	if body.FailureThreshold != nil {
+		input.FailureThreshold = *body.FailureThreshold
+	}
+	if body.Active != nil {
+		input.Active = *body.Active
+	}
+	return &input
+}
+
+// uniqueHeartbeat refuses a slug and environment that another monitor of the project has.
+func (h handlers) uniqueHeartbeat(ctx context.Context, projectID platform.ID, input *MonitorInput, except *platform.ID) error {
+	if input.JobType != JobHeartbeat {
+		return nil
+	}
+	taken, err := heartbeatBySlug(ctx, h.a.DB, projectID, input.Slug, input.Environment)
+	if err != nil {
+		return err
+	}
+	if taken != nil && (except == nil || taken.ID != *except) {
+		return app.Field("slug", "A heartbeat monitor with this slug and environment already exists in this project.")
+	}
+	return nil
+}
+
+// rescheduleHeartbeat sets the deadline of an edited monitor. The lock keeps a
+// ping that comes during the edit from being undone by it.
+func rescheduleHeartbeat(ctx context.Context, tx platform.Querier, monitor *Monitor, now platform.TimestampMillis) error {
+	saved, err := lockHeartbeat(ctx, tx, monitor.ID)
+	if err != nil {
+		return err
+	}
+	if saved == nil {
+		return app.NotFound()
+	}
+	resumed := monitor.Active && !saved.Active
+	changed := monitor.IntervalSeconds != saved.IntervalSeconds || monitor.GraceSeconds != saved.GraceSeconds ||
+		monitor.Crontab != saved.Crontab || monitor.Timezone != saved.Timezone
+	monitor.NextCheckAt = saved.NextCheckAt
+	if resumed || changed && saved.LastStartedAt == nil {
+		monitor.NextCheckAt = platform.FromMillis(deadlineAfterPing(monitor, now.Millis()))
+	}
+	if resumed {
+		// The end of a run that was in progress may have been ignored.
+		return setHeartbeatEnded(ctx, tx, monitor.ID, nil)
+	}
+	return nil
+}
+
+// SentryCheckIn is one cron check-in from a Sentry SDK envelope. Its values are not checked yet.
+type SentryCheckIn struct {
+	MonitorSlug  string
+	Environment  string
+	Status       string
+	DurationSecs float64
+	// nil when the check-in has no monitor_config.
+	Config *SentryMonitorConfig
+}
+
+// SentryMonitorConfig has zero values for what the SDK left out.
+type SentryMonitorConfig struct {
+	Crontab           string
+	IntervalValue     int64
+	IntervalUnit      string
+	Timezone          string
+	MarginMinutes     int64
+	MaxRuntimeMinutes int64
+}
+
+var sentryUnitSecs = map[string]int64{"minute": 60, "hour": 3_600, "day": 86_400, "week": 604_800, "month": 31 * 86_400}
+
+// schedule puts the config over `input`. ok is false when the result is not a
+// schedule that Owlee can watch, and the config is then ignored as a whole.
+func (c *SentryMonitorConfig) schedule(input MonitorInput) (MonitorInput, bool) {
+	switch unit := sentryUnitSecs[c.IntervalUnit]; {
+	case c.Crontab != "":
+		input.Crontab = strings.TrimSpace(c.Crontab)
+	case unit > 0 && c.IntervalValue > 0 && c.IntervalValue <= 31*86_400/unit:
+		input.Crontab, input.IntervalSeconds = "", c.IntervalValue*unit
+	default:
+		return input, false
+	}
+	if c.Timezone != "" {
+		input.Timezone = c.Timezone
+	}
+	if c.MarginMinutes > 0 {
+		input.GraceSeconds = min(c.MarginMinutes, 24*60) * 60
+	}
+	if c.MaxRuntimeMinutes > 0 {
+		input.MaxRuntimeSeconds = min(c.MaxRuntimeMinutes, 7*24*60) * 60
+	}
+	fields := map[string]string{}
+	validateSchedule(&input, fields)
+	return input, len(fields) == 0
+}
+
+// AcceptSentryCheckIn applies one Sentry cron check-in to the heartbeat monitor
+// of the project with its slug and environment. A monitor_config creates the
+// monitor when it is unknown. A check-in that matches nothing is ignored.
+func AcceptSentryCheckIn(ctx context.Context, a *app.App, projectID platform.ID, checkIn SentryCheckIn) error {
+	raw := strings.TrimSpace(checkIn.MonitorSlug)
+	environment := checkIn.Environment
+	if environment == "" {
+		environment = defaultEnvironment
+	}
+	if raw == "" || utf8.RuneCountInString(raw) > 64 || !validEnvironment(environment) {
+		return nil
+	}
+	switch checkIn.Status {
+	case "in_progress", "ok", "error":
+	default:
+		return nil
+	}
+	// Sentry slugs may hold capitals and underscores; heartbeat slugs do not.
+	slug := slugFromName(raw)
+	monitor, err := heartbeatBySlug(ctx, a.DB, projectID, slug, environment)
+	if err == nil && monitor == nil && checkIn.Config != nil {
+		monitor, err = createFromCheckIn(ctx, a, projectID, slug, environment, checkIn.Config)
+	}
+	if err != nil || monitor == nil {
+		return err
+	}
+	if !a.Limits.HeartbeatMonitor.Check(monitor.ID.String()).Allowed {
+		slog.Warn("check-in dropped: too many for one monitor", "monitor", monitor.ID.String())
+		return nil
+	}
+	if checkIn.Config != nil {
+		if err := applyConfig(ctx, a, monitor.ID, checkIn.Config); err != nil {
+			return err
+		}
+	}
+	if checkIn.Status == "in_progress" {
+		// The end of the run is due next, not the next run.
+		return changeHeartbeat(ctx, a, monitor.ID, func(tx platform.Querier, monitor *Monitor) (func(), error) {
+			now := platform.Now().Millis()
+			return nil, setHeartbeatStarted(ctx, tx, monitor.ID, now, now+monitor.MaxRuntimeSeconds*1000)
+		})
+	}
+	outcome := Outcome{Status: CheckSuccess}
+	if checkIn.DurationSecs > 0 {
+		outcome.LatencyMs = int64(math.Min(checkIn.DurationSecs, 31*86_400) * 1000)
+	}
+	if checkIn.Status == "error" {
+		reason := "The check-in reported an error."
+		outcome.Status, outcome.Error = CheckFailure, &reason
+	}
+	return recordPing(ctx, a, monitor.ID, outcome, sentryRegion)
+}
+
+func createFromCheckIn(ctx context.Context, a *app.App, projectID platform.ID, slug, environment string, config *SentryMonitorConfig) (*Monitor, error) {
+	input := heartbeatDefaults()
+	input.Name, input.Slug, input.Environment = slug, slug, environment
+	if environment != defaultEnvironment {
+		input.Name += " (" + environment + ")"
+	}
+	input, ok := config.schedule(input)
+	if !ok {
+		slog.Warn("ignored the monitor_config of a check-in: its schedule is not valid", "slug", slug)
+		return nil, nil
+	}
+	tx, err := a.DB.BeginImmediate(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	if err := lockProject(ctx, tx, projectID); err != nil {
+		return nil, err
+	}
+	if monitor, err := heartbeatBySlug(ctx, tx, projectID, slug, environment); err != nil || monitor != nil {
+		return monitor, err
+	}
+	count, err := countHeartbeats(ctx, tx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	if count >= maxSentryHeartbeats {
+		slog.Warn("ignored the monitor_config of a check-in: the project has too many heartbeat monitors", "slug", slug)
+		return nil, nil
+	}
+	monitor := handlers{a}.materialize(platform.NewID(), projectID, &input, platform.Now(), nil)
+	if err := insertMonitor(ctx, tx, monitor); err != nil {
+		return nil, err
+	}
+	return monitor, tx.Commit()
+}
+
+// applyConfig saves the schedule of a check-in. The ping that follows sets the deadline.
+func applyConfig(ctx context.Context, a *app.App, id platform.ID, config *SentryMonitorConfig) error {
+	return changeHeartbeat(ctx, a, id, func(tx platform.Querier, monitor *Monitor) (func(), error) {
+		saved := MonitorInput{
+			IntervalSeconds: monitor.IntervalSeconds, GraceSeconds: monitor.GraceSeconds,
+			MaxRuntimeSeconds: monitor.MaxRuntimeSeconds, Crontab: monitor.Crontab, Timezone: monitor.Timezone,
+		}
+		input, ok := config.schedule(saved)
+		if !ok {
+			slog.Warn("ignored the monitor_config of a check-in: its schedule is not valid", "monitor", id.String())
+			return nil, nil
+		}
+		return nil, setHeartbeatSchedule(ctx, tx, id, &input, platform.Now().Millis())
+	})
+}
+
+// heartbeatDefaults are the settings that a new heartbeat monitor has when nobody sets them.
+func heartbeatDefaults() MonitorInput {
+	return MonitorInput{
+		JobType:           JobHeartbeat,
+		Method:            "GET",
+		TimeoutMs:         30_000,
+		IntervalSeconds:   86_400,
+		FollowRedirects:   true,
+		FailureThreshold:  1,
+		Active:            true,
+		Environment:       defaultEnvironment,
+		GraceSeconds:      300,
+		MaxRuntimeSeconds: 1_800,
+		Timezone:          "UTC",
+	}
 }

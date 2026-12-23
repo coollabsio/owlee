@@ -1,7 +1,8 @@
 package status
 
 import (
-	"fmt"
+	"errors"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -10,123 +11,167 @@ import (
 )
 
 func loadTimezone(name string) (*time.Location, error) {
-	if name == "" || name == "UTC" {
+	if name == "" {
 		return time.UTC, nil
+	}
+	// "Local" is the zone of the server, which no user can know.
+	if name == "Local" {
+		return nil, errors.New("unknown time zone Local")
 	}
 	return time.LoadLocation(name)
 }
 
-func validCrontab(expr string) error {
-	_, err := parseCrontab(expr)
-	return err
-}
+var (
+	errCrontab         = errors.New("not a 5 field crontab")
+	errCrontabNoMatch  = errors.New("the crontab never matches")
+	crontabMonths      = []string{"jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"}
+	crontabWeekdays    = []string{"sun", "mon", "tue", "wed", "thu", "fri", "sat"}
+	crontabDescriptors = map[string]string{
+		"@hourly":   "0 * * * *",
+		"@daily":    "0 0 * * *",
+		"@midnight": "0 0 * * *",
+		"@weekly":   "0 0 * * 0",
+		"@monthly":  "0 0 1 * *",
+		"@yearly":   "0 0 1 1 *",
+		"@annually": "0 0 1 1 *",
+	}
+)
 
-type cronField struct {
-	min, max int
-	allowed  []bool
-}
-
+// crontab holds one bit per allowed value of each field.
 type crontab struct {
-	minute, hour, day, month, weekday cronField
+	minute, hour, day, month, weekday uint64
+	// Both day fields are restricted, so a day that matches either one counts.
+	eitherDay bool
 }
 
 func parseCrontab(expr string) (*crontab, error) {
-	parts := strings.Fields(expr)
-	if len(parts) != 5 {
-		return nil, fmt.Errorf("crontab needs 5 fields")
+	expr = strings.ToLower(strings.TrimSpace(expr))
+	if full, ok := crontabDescriptors[expr]; ok {
+		expr = full
 	}
-	minute, err := parseCronField(parts[0], 0, 59)
-	if err != nil {
-		return nil, err
+	fields := strings.Fields(expr)
+	if len(fields) != 5 {
+		return nil, errCrontab
 	}
-	hour, err := parseCronField(parts[1], 0, 23)
-	if err != nil {
-		return nil, err
+	var c crontab
+	for index, field := range []struct {
+		bits      *uint64
+		low, high int
+		names     []string
+	}{
+		{&c.minute, 0, 59, nil},
+		{&c.hour, 0, 23, nil},
+		{&c.day, 1, 31, nil},
+		{&c.month, 1, 12, crontabMonths},
+		{&c.weekday, 0, 7, crontabWeekdays},
+	} {
+		bits, ok := parseCronField(fields[index], field.low, field.high, field.names)
+		if !ok {
+			return nil, errCrontab
+		}
+		*field.bits = bits
 	}
-	day, err := parseCronField(parts[2], 1, 31)
-	if err != nil {
-		return nil, err
-	}
-	month, err := parseCronField(parts[3], 1, 12)
-	if err != nil {
-		return nil, err
-	}
-	weekday, err := parseCronField(parts[4], 0, 7)
-	if err != nil {
-		return nil, err
-	}
-	if weekday.allowed[7] {
-		weekday.allowed[0] = true
-	}
-	return &crontab{minute: minute, hour: hour, day: day, month: month, weekday: weekday}, nil
+	// 7 is Sunday too.
+	c.weekday |= c.weekday >> 7 & 1
+	c.eitherDay = !strings.HasPrefix(fields[2], "*") && !strings.HasPrefix(fields[4], "*")
+	return &c, nil
 }
 
-func parseCronField(text string, min, max int) (cronField, error) {
-	field := cronField{min: min, max: max, allowed: make([]bool, max+1)}
-	if text == "" {
-		return field, fmt.Errorf("empty cron field")
+func parseCronField(text string, low, high int, names []string) (bits uint64, ok bool) {
+	number := func(text string) (int, bool) {
+		if index := slices.Index(names, text); index >= 0 {
+			return index + low, true
+		}
+		value, err := strconv.ParseUint(text, 10, 8)
+		return int(value), err == nil && int(value) >= low && int(value) <= high
 	}
-	for _, part := range strings.Split(text, ",") {
+	for part := range strings.SplitSeq(text, ",") {
+		span, stepText, stepped := strings.Cut(part, "/")
 		step := 1
-		rangeText := part
-		if left, right, ok := strings.Cut(part, "/"); ok {
-			rangeText = left
-			parsed, err := strconv.Atoi(right)
-			if err != nil || parsed < 1 {
-				return field, fmt.Errorf("bad cron step")
+		if stepped {
+			value, err := strconv.ParseUint(stepText, 10, 8)
+			if err != nil || value == 0 {
+				return 0, false
 			}
-			step = parsed
+			step = int(value)
 		}
-		start, end := min, max
-		switch {
-		case rangeText == "*":
-		case strings.Contains(rangeText, "-"):
-			left, right, _ := strings.Cut(rangeText, "-")
-			var err error
-			start, err = strconv.Atoi(left)
-			if err != nil {
-				return field, fmt.Errorf("bad cron range")
+		start, end := low, high
+		if span != "*" {
+			from, to, ranged := strings.Cut(span, "-")
+			if start, ok = number(from); !ok {
+				return 0, false
 			}
-			end, err = strconv.Atoi(right)
-			if err != nil {
-				return field, fmt.Errorf("bad cron range")
+			switch {
+			case ranged:
+				if end, ok = number(to); !ok || end < start {
+					return 0, false
+				}
+			case !stepped:
+				end = start
 			}
-		default:
-			parsed, err := strconv.Atoi(rangeText)
-			if err != nil {
-				return field, fmt.Errorf("bad cron value")
-			}
-			start, end = parsed, parsed
-		}
-		if start < min || end > max || start > end {
-			return field, fmt.Errorf("cron value out of range")
 		}
 		for value := start; value <= end; value += step {
-			field.allowed[value] = true
+			bits |= 1 << value
 		}
 	}
-	any := false
-	for value := min; value <= max; value++ {
-		if field.allowed[value] {
-			any = true
-			break
+	return bits, true
+}
+
+func (c *crontab) onDay(day time.Time) bool {
+	if c.month>>int(day.Month())&1 == 0 {
+		return false
+	}
+	date, weekday := c.day>>day.Day()&1 == 1, c.weekday>>int(day.Weekday())&1 == 1
+	if c.eitherDay {
+		return date || weekday
+	}
+	return date && weekday
+}
+
+// next is the first matching minute after `after`, in loc. A local time that a
+// clock change skips does not count, and one that it repeats counts once.
+func (c *crontab) next(after time.Time, loc *time.Location) (time.Time, error) {
+	local := after.In(loc)
+	// Eight years hold a 29 February, also around 2100.
+	for offset := range 8*366 + 1 {
+		// Noon exists on each day of each zone.
+		day := time.Date(local.Year(), local.Month(), local.Day()+offset, 12, 0, 0, 0, loc)
+		if !c.onDay(day) {
+			continue
+		}
+		for hour := range 24 {
+			if c.hour>>hour&1 == 0 {
+				continue
+			}
+			for minute := range 60 {
+				if c.minute>>minute&1 == 0 {
+					continue
+				}
+				at := firstOccurrence(time.Date(day.Year(), day.Month(), day.Day(), hour, minute, 0, 0, loc))
+				if at.After(after) && at.Hour() == hour && at.Minute() == minute {
+					return at, nil
+				}
+			}
 		}
 	}
-	if !any {
-		return field, fmt.Errorf("cron field matches nothing")
+	return time.Time{}, errCrontabNoMatch
+}
+
+// firstOccurrence is the earlier of the two instants with the local time of
+// `at` when the clock was set back. time.Date gives either one.
+func firstOccurrence(at time.Time) time.Time {
+	start, _ := at.ZoneBounds()
+	if start.IsZero() {
+		return at
 	}
-	return field, nil
+	_, now := at.Zone()
+	_, before := start.Add(-time.Second).Zone()
+	if earlier := at.Add(time.Duration(now-before) * time.Second); before > now && earlier.Before(start) {
+		return earlier
+	}
+	return at
 }
 
-func (c *crontab) matches(at time.Time) bool {
-	return c.minute.allowed[at.Minute()] &&
-		c.hour.allowed[at.Hour()] &&
-		c.day.allowed[at.Day()] &&
-		c.month.allowed[int(at.Month())] &&
-		c.weekday.allowed[int(at.Weekday())]
-}
-
-// nextCron is the first matching minute strictly after `after`.
 func nextCron(expr, timezone string, after time.Time) (time.Time, error) {
 	parsed, err := parseCrontab(expr)
 	if err != nil {
@@ -136,13 +181,5 @@ func nextCron(expr, timezone string, after time.Time) (time.Time, error) {
 	if err != nil {
 		return time.Time{}, err
 	}
-	cursor := after.In(loc).Truncate(time.Minute).Add(time.Minute)
-	limit := cursor.Add(366 * 24 * time.Hour)
-	for cursor.Before(limit) {
-		if parsed.matches(cursor) {
-			return cursor, nil
-		}
-		cursor = cursor.Add(time.Minute)
-	}
-	return time.Time{}, fmt.Errorf("crontab has no occurrence in the next year")
+	return parsed.next(after, loc)
 }

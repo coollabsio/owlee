@@ -126,7 +126,7 @@ func (h *handlers) ingestEnvelope(w http.ResponseWriter, r *http.Request) error 
 	}
 	seenCheckIn := false
 	for _, item := range parsed.items {
-		if item.itemType != "check_in" {
+		if item.itemType != "check_in" || !target.AcceptCheckIns {
 			continue
 		}
 		if seenCheckIn {

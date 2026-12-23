@@ -83,20 +83,23 @@ type monitorResponse struct {
 	StateChangedAt platform.TimestampMillis `json:"state_changed_at"`
 	AgentID        *platform.ID             `json:"agent_id"`
 	// The monitor is down because its agent is silent. No check failed.
-	AgentOffline      bool            `json:"agent_offline"`
-	CheckType         CheckType       `json:"check_type"`
-	Slug              string          `json:"slug,omitempty"`
-	GraceSeconds      int64           `json:"grace_seconds,omitempty"`
-	MaxRuntimeSeconds int64           `json:"max_runtime_seconds,omitempty"`
-	Crontab           string          `json:"crontab,omitempty"`
-	Timezone          string          `json:"timezone,omitempty"`
-	PingURL           string          `json:"ping_url,omitempty"`
-	Uptime24h         *ratioJSON      `json:"uptime_24h"`
-	Uptime30d         *ratioJSON      `json:"uptime_30d"`
-	Uptime90d         *ratioJSON      `json:"uptime_90d"`
-	AvgLatencyMs      *int64          `json:"avg_latency_ms"`
-	Bars              []barResponse   `json:"bars"`
-	Recent            []checkResponse `json:"recent,omitempty"`
+	AgentOffline      bool      `json:"agent_offline"`
+	CheckType         CheckType `json:"check_type"`
+	Slug              string    `json:"slug,omitempty"`
+	Environment       string    `json:"environment,omitempty"`
+	GraceSeconds      int64     `json:"grace_seconds,omitempty"`
+	MaxRuntimeSeconds int64     `json:"max_runtime_seconds,omitempty"`
+	Crontab           string    `json:"crontab,omitempty"`
+	Timezone          string    `json:"timezone,omitempty"`
+	PingURL           string    `json:"ping_url,omitempty"`
+	// Heartbeats only. Missing until the first ping.
+	LastPingAt   *platform.TimestampMillis `json:"last_ping_at,omitempty"`
+	Uptime24h    *ratioJSON                `json:"uptime_24h"`
+	Uptime30d    *ratioJSON                `json:"uptime_30d"`
+	Uptime90d    *ratioJSON                `json:"uptime_90d"`
+	AvgLatencyMs *int64                    `json:"avg_latency_ms"`
+	Bars         []barResponse             `json:"bars"`
+	Recent       []checkResponse           `json:"recent,omitempty"`
 }
 
 // monitorDetail is a monitor with what it is connected to, for its detail page.
@@ -217,6 +220,8 @@ func presentMonitor(monitor *Monitor, stats monitorStats, barDays int64, recent 
 		AgentOffline:        monitor.AgentLostAt != nil,
 		CheckType:           checkType,
 		Slug:                monitor.HeartbeatSlug,
+		Environment:         monitor.HeartbeatEnvironment,
+		LastPingAt:          monitor.LastPingAt,
 		GraceSeconds:        monitor.GraceSeconds,
 		MaxRuntimeSeconds:   monitor.MaxRuntimeSeconds,
 		Crontab:             monitor.Crontab,

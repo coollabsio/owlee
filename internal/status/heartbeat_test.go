@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/coollabsio/owlee/internal/apptest"
@@ -12,123 +13,301 @@ import (
 	"github.com/coollabsio/owlee/internal/status"
 )
 
-func createHeartbeat(t *testing.T, env *apptest.Env, session *apptest.Session, name string) map[string]any {
-	t.Helper()
-	return post(t, env, session, "POST", "/api/monitors", fmt.Sprintf(
-		`{"project_id":"%s","name":"%s","job_type":"heartbeat","url":"","interval_seconds":15,"grace_seconds":0}`,
-		session.ProjectID, name), 201)
+// heartbeat is a monitor under test. The tests move time with the scheduler's ticks.
+type heartbeat struct {
+	env     *apptest.Env
+	session *apptest.Session
+	id      platform.ID
+	pingURL string
 }
 
-func ping(t *testing.T, env *apptest.Env, pingURL, query string) int {
+// newHeartbeat creates a monitor with the given settings, such as `"interval_seconds":60`.
+func newHeartbeat(t *testing.T, env *apptest.Env, session *apptest.Session, name, settings string) heartbeat {
 	t.Helper()
-	path := pingURL
-	if i := strings.Index(pingURL, "/api/"); i >= 0 {
-		path = pingURL[i:]
+	created := post(t, env, session, "POST", "/api/monitors", fmt.Sprintf(
+		`{"project_id":"%s","name":"%s","job_type":"heartbeat","url":"",%s}`, session.ProjectID, name, settings), 201)
+	id, err := platform.ParseID(created["id"].(string))
+	if err != nil {
+		t.Fatal(err)
 	}
-	if query != "" {
-		path += "?" + query
+	pingURL, _ := created["ping_url"].(string)
+	if pingURL == "" {
+		t.Fatalf("no ping URL: %v", created)
 	}
-	code, _, _ := env.Do(t, nil, "GET", path, "")
-	return code
+	return heartbeat{env, session, id, pingURL}
 }
 
-func TestAHeartbeatPingSucceedsGoesLateAndRecovers(t *testing.T) {
+func pingPath(pingURL string) string { return pingURL[strings.Index(pingURL, "/api/"):] }
+
+func (h heartbeat) ping(t *testing.T, query string, want int) {
+	t.Helper()
+	if code, body, _ := h.env.Do(t, nil, "GET", pingPath(h.pingURL)+query, ""); code != want {
+		t.Fatalf("ping %q: %d %s, want %d", query, code, body, want)
+	}
+}
+
+func (h heartbeat) detail(t *testing.T) map[string]any {
+	t.Helper()
+	return detail(t, h.env, h.session, h.id)
+}
+
+func (h heartbeat) wantState(t *testing.T, want string) map[string]any {
+	t.Helper()
+	got := h.detail(t)
+	if got["state"] != want || (got["open_incident_id"] != nil) != (want == "down") {
+		t.Fatalf("state %v, incident %v, want %s", got["state"], got["open_incident_id"], want)
+	}
+	return got
+}
+
+func (h heartbeat) deadline(t *testing.T) int64 {
+	t.Helper()
+	var at platform.TimestampMillis
+	if err := at.UnmarshalJSON([]byte(`"` + h.detail(t)["next_check_at"].(string) + `"`)); err != nil {
+		t.Fatal(err)
+	}
+	return at.Millis()
+}
+
+func (h heartbeat) failures(t *testing.T) int {
+	t.Helper()
+	count := 0
+	for _, check := range h.detail(t)["recent"].([]any) {
+		if check.(map[string]any)["status"] == "failure" {
+			count++
+		}
+	}
+	return count
+}
+
+func (h heartbeat) lastError(t *testing.T) string {
+	t.Helper()
+	last, _ := h.detail(t)["last_error"].(map[string]any)
+	text, _ := last["error"].(string)
+	return text
+}
+
+func (h heartbeat) checkIn(t *testing.T, checkIn status.SentryCheckIn) {
+	t.Helper()
+	if err := status.AcceptSentryCheckIn(context.Background(), h.env.App, h.session.ProjectID, checkIn); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAHeartbeatGoesLateAndRecovers(t *testing.T) {
 	apptest.Each(t, func(t *testing.T, env *apptest.Env) {
 		session := env.EditorSession(t)
-		created := createHeartbeat(t, env, &session, "Nightly backup")
-		id, err := platform.ParseID(created["id"].(string))
-		if err != nil {
-			t.Fatal(err)
-		}
-		pingURL, _ := created["ping_url"].(string)
-		if pingURL == "" || created["state"] != "pending" || created["slug"] != "nightly-backup" {
-			t.Fatalf("created heartbeat: %v", created)
+		tick := ticks(t, env, &session, platform.Now())
+		h := newHeartbeat(t, env, &session, "Nightly backup", `"interval_seconds":60,"grace_seconds":30`)
+		created := h.detail(t)
+		if created["slug"] != "nightly-backup" || created["environment"] != "production" {
+			t.Fatalf("created: %v", created)
 		}
 
-		if code := ping(t, env, pingURL, ""); code != http.StatusNoContent {
-			t.Fatalf("success ping: %d", code)
-		}
-		got := detail(t, env, &session, id)
-		if got["state"] != "up" || got["open_incident_id"] != nil {
-			t.Fatalf("after a good ping: %v", got)
+		// No alert before the job is set up.
+		tick(platform.Now().Millis() + 40*dayMillis)
+		h.wantState(t, "pending")
+
+		h.ping(t, "", 204)
+		h.wantState(t, "up")
+		deadline := h.deadline(t)
+		tick(deadline - 1)
+		h.wantState(t, "up")
+		tick(deadline)
+		incident := h.wantState(t, "down")["open_incident_id"].(string)
+		if !strings.HasPrefix(h.lastError(t), "No ping arrived by ") {
+			t.Fatalf("error %q", h.lastError(t))
 		}
 
-		start := platform.Now()
-		scheduler := status.NewScheduler(start)
-		late := platform.FromMillis(start.Millis() + 16_000)
-		if err := scheduler.Tick(context.Background(), env.App, late); err != nil {
-			t.Fatal(err)
+		// One failure per missed run, however often the scheduler looks.
+		for second := int64(1); second < 60; second += 10 {
+			tick(deadline + second*1000)
 		}
-		got = detail(t, env, &session, id)
-		incidentID, _ := got["open_incident_id"].(string)
-		if got["state"] != "down" || incidentID == "" {
-			t.Fatalf("late ping: %v", got)
+		if got := h.failures(t); got != 1 {
+			t.Fatalf("%d failures after one missed run", got)
 		}
-		incident := post(t, env, &session, "GET", "/api/incidents/"+incidentID, "", 200)
-		if incident["status"] != "investigating" || incident["auto"] != true {
-			t.Fatalf("incident = %v", incident)
+		tick(deadline + 60_000)
+		if got := h.failures(t); got != 2 {
+			t.Fatalf("%d failures after two missed runs", got)
 		}
 
-		if code := ping(t, env, pingURL, ""); code != http.StatusNoContent {
-			t.Fatalf("recovery ping: %d", code)
-		}
-		got = detail(t, env, &session, id)
-		if got["state"] != "up" || got["open_incident_id"] != nil {
-			t.Fatalf("after recovery: %v", got)
-		}
-		incident = post(t, env, &session, "GET", "/api/incidents/"+incidentID, "", 200)
-		if incident["status"] != "resolved" {
-			t.Fatalf("resolved incident = %v", incident)
+		h.ping(t, "?status=0", 204)
+		h.wantState(t, "up")
+		if got := post(t, env, &session, "GET", "/api/incidents/"+incident, "", 200); got["status"] != "resolved" {
+			t.Fatalf("incident = %v", got)
 		}
 	})
 }
 
-func TestAFailedHeartbeatPingOpensAnIncident(t *testing.T) {
+func TestACrontabHeartbeatCountsEachMissedRunOnce(t *testing.T) {
 	apptest.Each(t, func(t *testing.T, env *apptest.Env) {
 		session := env.EditorSession(t)
-		created := createHeartbeat(t, env, &session, "Failing job")
-		id, err := platform.ParseID(created["id"].(string))
-		if err != nil {
-			t.Fatal(err)
+		tick := ticks(t, env, &session, platform.Now())
+		h := newHeartbeat(t, env, &session, "Daily", `"crontab":"0 3 * * *","timezone":"Europe/Berlin","grace_seconds":600`)
+		h.ping(t, "", 204)
+		deadline := h.deadline(t)
+		for minute := int64(0); minute < 10; minute++ {
+			tick(deadline + minute*60_000)
 		}
-		if code := ping(t, env, created["ping_url"].(string), "status=fail"); code != http.StatusNoContent {
-			t.Fatalf("fail ping: %d", code)
+		if got := h.failures(t); got != 1 {
+			t.Fatalf("%d failures after one missed run", got)
 		}
-		got := detail(t, env, &session, id)
-		if got["state"] != "down" || got["open_incident_id"] == nil {
-			t.Fatalf("failed ping: %v", got)
+		// 03:00 in Berlin plus 10 minutes. The clock change moves it by an hour at most.
+		if next := h.deadline(t); next < deadline+23*3_600_000 || next > deadline+25*3_600_000 {
+			t.Fatalf("next deadline is %d ms after the missed one", next-deadline)
 		}
 	})
 }
 
-func pingPath(pingURL string) string {
-	return pingURL[strings.Index(pingURL, "/api/"):]
-}
-
-func TestEditingAMonitorIntoAHeartbeatAndBackKeepsThePingURLRight(t *testing.T) {
+func TestAFailedPingKeepsTheGracePeriod(t *testing.T) {
 	apptest.Each(t, func(t *testing.T, env *apptest.Env) {
 		session := env.EditorSession(t)
-		created := post(t, env, &session, "POST", "/api/monitors", fmt.Sprintf(
-			`{"project_id":"%s","name":"Queue","job_type":"tcp","url":"127.0.0.1:1","active":false}`, session.ProjectID), 201)
-		id := created["id"].(string)
+		h := newHeartbeat(t, env, &session, "Failing job", `"interval_seconds":60,"grace_seconds":30`)
+		before := platform.Now().Millis()
+		h.ping(t, "?status=2", 204)
+		h.wantState(t, "down")
+		if got := h.lastError(t); got != "The job failed with exit code 2." {
+			t.Fatalf("error %q", got)
+		}
+		if wait := h.deadline(t) - before; wait < 90_000 {
+			t.Fatalf("the next ping is late after %d ms", wait)
+		}
+		h.ping(t, "?status=fail", 204)
+		if got := h.lastError(t); got != "The job reported a failure." {
+			t.Fatalf("error %q", got)
+		}
+		for _, status := range []string{"256", "-1", "maybe"} {
+			h.ping(t, "?status="+status, 400)
+		}
+	})
+}
 
-		heartbeat := post(t, env, &session, "PUT", "/api/monitors/"+id,
-			`{"name":"Queue","job_type":"heartbeat","url":"","interval_seconds":60,"active":true}`, 200)
-		pingURL, _ := heartbeat["ping_url"].(string)
-		if pingURL == "" || heartbeat["check_type"] != "heartbeat" {
-			t.Fatalf("heartbeat after edit: %v", heartbeat)
+func TestAPausedHeartbeatIgnoresPings(t *testing.T) {
+	apptest.Each(t, func(t *testing.T, env *apptest.Env) {
+		session := env.EditorSession(t)
+		tick := ticks(t, env, &session, platform.Now())
+		h := newHeartbeat(t, env, &session, "Queue", `"interval_seconds":60,"grace_seconds":0`)
+		h.ping(t, "", 204)
+		active := "/api/monitors/" + h.id.String() + "/active"
+		post(t, env, &session, "POST", active, `{"active":false}`, 200)
+		h.ping(t, "?status=fail", 204)
+		tick(platform.Now().Millis() + dayMillis)
+		h.wantState(t, "up")
+		post(t, env, &session, "POST", active, `{"active":true}`, 200)
+		if wait := h.deadline(t) - platform.Now().Millis(); wait < 50_000 {
+			t.Fatalf("a resumed monitor is late after %d ms", wait)
 		}
-		if code := ping(t, env, pingURL, ""); code != http.StatusNoContent {
-			t.Fatalf("ping after edit: %d", code)
-		}
+	})
+}
 
-		back := post(t, env, &session, "PUT", "/api/monitors/"+id,
-			`{"name":"Queue","job_type":"tcp","url":"127.0.0.1:1","active":false}`, 200)
-		if back["check_type"] != "tcp" || back["ping_url"] != nil {
-			t.Fatalf("tcp after edit: %v", back)
+func TestADeadlineThatPassedWhileOwleeWasDownGetsAGracePeriod(t *testing.T) {
+	apptest.Each(t, func(t *testing.T, env *apptest.Env) {
+		session := env.EditorSession(t)
+		h := newHeartbeat(t, env, &session, "Restart", `"interval_seconds":60,"grace_seconds":0`)
+		h.ping(t, "", 204)
+		started := h.deadline(t) + 3_600_000
+		tick := ticks(t, env, &session, platform.FromMillis(started))
+		tick(started)
+		tick(started + 59_000)
+		h.wantState(t, "up")
+		tick(started + 60_000)
+		h.wantState(t, "down")
+	})
+}
+
+func TestAMaintenanceWindowHidesAMissButNotARecovery(t *testing.T) {
+	apptest.Each(t, func(t *testing.T, env *apptest.Env) {
+		session := env.EditorSession(t)
+		tick := ticks(t, env, &session, platform.Now())
+		late := newHeartbeat(t, env, &session, "Late", `"interval_seconds":60,"grace_seconds":0`)
+		broken := newHeartbeat(t, env, &session, "Broken", `"interval_seconds":60,"grace_seconds":0`)
+		late.ping(t, "", 204)
+		broken.ping(t, "?status=fail", 204)
+		page := post(t, env, &session, "POST", "/api/pages", fmt.Sprintf(
+			`{"project_id":"%s","title":"Status","slug":"s-%s","monitor_ids":["%s","%s"]}`,
+			session.ProjectID, platform.NewID(), late.id, broken.id), 201)
+		now := platform.Now().Millis()
+		post(t, env, &session, "POST", "/api/maintenances", fmt.Sprintf(
+			`{"project_id":"%s","page_id":"%s","title":"Upgrade","message":"Upgrade","starts_at":"%s","ends_at":"%s","monitor_ids":["%s","%s"]}`,
+			session.ProjectID, page["id"], platform.FromMillis(now-60_000), platform.FromMillis(now+dayMillis), late.id, broken.id), 201)
+		tick(late.deadline(t))
+		late.wantState(t, "up")
+		broken.ping(t, "", 204)
+		broken.wantState(t, "up")
+	})
+}
+
+func TestAPingThatRacesAMissWins(t *testing.T) {
+	apptest.Each(t, func(t *testing.T, env *apptest.Env) {
+		session := env.EditorSession(t)
+		for round := range 8 {
+			h := newHeartbeat(t, env, &session, fmt.Sprintf("Race %d", round), `"interval_seconds":15,"grace_seconds":0`)
+			h.ping(t, "", 204)
+			// The scheduler sees the deadline as over, and pings come at the same moment.
+			tick := ticks(t, env, &session, platform.Now())
+			late := h.deadline(t)
+			var all sync.WaitGroup
+			codes := make([]int, 4)
+			for index := range codes {
+				all.Go(func() { codes[index], _, _ = env.Do(t, nil, "GET", pingPath(h.pingURL), "") })
+			}
+			all.Go(func() { tick(late) })
+			all.Wait()
+			for _, code := range codes {
+				if code != http.StatusNoContent {
+					t.Fatalf("a ping was refused: %v", codes)
+				}
+			}
+			h.wantState(t, "up")
 		}
-		if code := ping(t, env, pingURL, ""); code != http.StatusNotFound {
-			t.Fatalf("old ping URL on a tcp monitor: %d", code)
+	})
+}
+
+func TestAnEditKeepsWhatItLeavesOut(t *testing.T) {
+	apptest.Each(t, func(t *testing.T, env *apptest.Env) {
+		session := env.EditorSession(t)
+		h := newHeartbeat(t, env, &session, "Report", `"crontab":"@daily","timezone":"Asia/Tokyo","grace_seconds":120,"max_runtime_seconds":600`)
+		path := "/api/monitors/" + h.id.String()
+		edited := post(t, env, &session, "PUT", path, `{"name":"Renamed","job_type":"heartbeat","url":""}`, 200)
+		for field, want := range map[string]any{
+			"slug": "report", "environment": "production", "crontab": "@daily", "timezone": "Asia/Tokyo",
+			"grace_seconds": 120.0, "max_runtime_seconds": 600.0, "failure_threshold": 1.0, "ping_url": h.pingURL,
+		} {
+			if fmt.Sprint(edited[field]) != fmt.Sprint(want) {
+				t.Errorf("%s = %v, want %v", field, edited[field], want)
+			}
+		}
+		post(t, env, &session, "PUT", path, `{"name":"Report","job_type":"tcp","url":"127.0.0.1:1"}`, 422)
+		for _, settings := range []string{
+			`"crontab":"0 0 30 2 *"`, `"crontab":"nonsense"`, `"timezone":"Mars/Base"`, `"interval_seconds":2678401`,
+			`"max_runtime_seconds":0`, `"environment":"a b"`, `"slug":"Not A Slug"`,
+		} {
+			post(t, env, &session, "PUT", path, `{"name":"Report","job_type":"heartbeat","url":"",`+settings+`}`, 422)
+		}
+	})
+}
+
+func TestThePingURLIsForEditorsAndCanBeRotated(t *testing.T) {
+	apptest.Each(t, func(t *testing.T, env *apptest.Env) {
+		session := env.EditorSession(t)
+		h := newHeartbeat(t, env, &session, "Secret", `"interval_seconds":60`)
+		token := newToken(t, env, &session, []string{"status:read", "status:write"}, nil)
+		path := "/api/monitors/" + h.id.String()
+		if _, read := bearer(t, env, token, "GET", path, nil); at(read, "ping_url") != nil {
+			t.Fatalf("an API token reads the ping URL: %v", at(read, "ping_url"))
+		}
+		code, rotated := bearer(t, env, token, "POST", path+"/heartbeat-token", nil)
+		fresh, _ := at(rotated, "ping_url").(string)
+		if code != 200 || fresh == "" || fresh == h.pingURL {
+			t.Fatalf("rotate: %d %v", code, rotated)
+		}
+		h.ping(t, "", 404)
+		h.pingURL = fresh
+		h.ping(t, "", 204)
+
+		readOnly := newToken(t, env, &session, []string{"status:read"}, nil)
+		if code, _ := bearer(t, env, readOnly, "POST", path+"/heartbeat-token", nil); code != 403 {
+			t.Fatalf("a read token rotates the URL: %d", code)
 		}
 	})
 }
@@ -136,8 +315,8 @@ func TestEditingAMonitorIntoAHeartbeatAndBackKeepsThePingURLRight(t *testing.T) 
 func TestAPingWithAPlainTextBodySucceeds(t *testing.T) {
 	apptest.Each(t, func(t *testing.T, env *apptest.Env) {
 		session := env.EditorSession(t)
-		created := createHeartbeat(t, env, &session, "Log upload")
-		response, err := http.Post(env.URL+pingPath(created["ping_url"].(string)), "text/plain", strings.NewReader("backup done\n"))
+		h := newHeartbeat(t, env, &session, "Log upload", `"interval_seconds":60`)
+		response, err := http.Post(env.URL+pingPath(h.pingURL), "text/plain", strings.NewReader("backup done\n"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -146,4 +325,70 @@ func TestAPingWithAPlainTextBodySucceeds(t *testing.T) {
 			t.Fatalf("plain text ping: %d", response.StatusCode)
 		}
 	})
+}
+
+func TestARunInProgressReplacesTheDeadline(t *testing.T) {
+	apptest.Each(t, func(t *testing.T, env *apptest.Env) {
+		session := env.EditorSession(t)
+		now := platform.Now().Millis()
+		tick := ticks(t, env, &session, platform.Now())
+		h := newHeartbeat(t, env, &session, "Long run", `"interval_seconds":60,"grace_seconds":0,"max_runtime_seconds":7200`)
+		h.checkIn(t, status.SentryCheckIn{MonitorSlug: "long-run", Status: "in_progress"})
+		tick(now + 7_100_000)
+		h.wantState(t, "pending")
+		h.checkIn(t, status.SentryCheckIn{MonitorSlug: "long-run", Status: "ok", DurationSecs: 7100})
+		h.wantState(t, "up")
+		h.checkIn(t, status.SentryCheckIn{MonitorSlug: "long-run", Status: "in_progress"})
+		tick(now + 7_300_000)
+		h.wantState(t, "down")
+		if got := h.lastError(t); got != "The run did not finish within 2h." {
+			t.Fatalf("error %q", got)
+		}
+	})
+}
+
+func TestACheckInConfigIsTakenAsAWholeOrNotAtAll(t *testing.T) {
+	apptest.Each(t, func(t *testing.T, env *apptest.Env) {
+		session := env.EditorSession(t)
+		h := newHeartbeat(t, env, &session, "Sync", `"crontab":"0 4 * * *"`)
+		send := func(config status.SentryMonitorConfig) map[string]any {
+			h.checkIn(t, status.SentryCheckIn{MonitorSlug: "Sync", Status: "ok", Config: &config})
+			return h.wantState(t, "up")
+		}
+		for _, bad := range []status.SentryMonitorConfig{
+			{Crontab: "nonsense", MarginMinutes: 9}, {Crontab: "0 5 * * *", Timezone: "Mars/Base"},
+			{IntervalValue: 1, IntervalUnit: "year"}, {IntervalValue: 1 << 60, IntervalUnit: "minute"}, {MarginMinutes: 9},
+		} {
+			if got := send(bad); got["crontab"] != "0 4 * * *" || got["timezone"] != "UTC" || fmt.Sprint(got["grace_seconds"]) != "300" {
+				t.Fatalf("after %+v: %v %v %v", bad, got["crontab"], got["timezone"], got["grace_seconds"])
+			}
+		}
+		got := send(status.SentryMonitorConfig{IntervalValue: 1, IntervalUnit: "month", MarginMinutes: 9})
+		if got["crontab"] != nil || got["interval_seconds"] != 31*86_400.0 || got["grace_seconds"] != 540.0 {
+			t.Fatalf("after an interval: %v %v %v", got["crontab"], got["interval_seconds"], got["grace_seconds"])
+		}
+	})
+}
+
+const dayMillis = 86_400_000
+
+// ticks runs the scheduler of a process that started at `started`. Tests share
+// the Postgres database, so it first drops the lock that an earlier test took in
+// its future, and pauses the monitors that would fill the tick.
+func ticks(t *testing.T, env *apptest.Env, session *apptest.Session, started platform.TimestampMillis) func(at int64) {
+	t.Helper()
+	ctx := context.Background()
+	if _, err := env.App.DB.ExecContext(ctx, "DELETE FROM scheduler_lock"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.App.DB.ExecContext(ctx, "UPDATE monitors SET active = 0 WHERE project_id != $1", session.ProjectID); err != nil {
+		t.Fatal(err)
+	}
+	scheduler := status.NewScheduler(started)
+	return func(at int64) {
+		t.Helper()
+		if err := scheduler.Tick(context.Background(), env.App, platform.FromMillis(at)); err != nil {
+			t.Error(err)
+		}
+	}
 }

@@ -1,3 +1,5 @@
+import { ApiError } from "@/lib/api";
+
 export type JobType = "http" | "tcp" | "heartbeat";
 
 const httpPorts = new Set(["80", "8000", "8080"]);
@@ -42,4 +44,11 @@ export function hostOf(jobType: JobType, target: string) {
   } catch {
     return "";
   }
+}
+
+/** Rejects text in the number fields. JSON turns NaN into null, so the server would drop the setting without an error. */
+export function checkNumbers(values: Record<string, number | null>) {
+  const wrong = Object.keys(values).filter((field) => Number.isNaN(values[field]));
+  if (wrong.length === 0) return;
+  throw new ApiError("Enter a number.", 422, Object.fromEntries(wrong.map((field) => [field, "Enter a number."])));
 }

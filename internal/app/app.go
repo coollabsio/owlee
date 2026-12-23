@@ -92,8 +92,9 @@ type Limits struct {
 	// Public analytics pages and short-link clicks.
 	InsightsPublic     *TokenBucket
 	InsightsLinkClicks *TokenBucket
-	// Heartbeat pings per client address.
-	Heartbeat *TokenBucket
+	// Heartbeat pings per client address, and pings and check-ins per monitor.
+	Heartbeat        *TokenBucket
+	HeartbeatMonitor *TokenBucket
 }
 
 func NewLimits(ingest *platform.IngestConfig) Limits {
@@ -124,6 +125,7 @@ func NewLimits(ingest *platform.IngestConfig) Limits {
 		InsightsPublic:     PerMinute(60, 60),
 		InsightsLinkClicks: PerMinute(30, 10),
 		Heartbeat:          PerMinute(600, 200),
+		HeartbeatMonitor:   PerMinute(10, 10),
 	}
 }
 

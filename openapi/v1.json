@@ -900,6 +900,37 @@
         }
       }
     },
+    "/monitors/{id}/heartbeat-token": {
+      "post": {
+        "operationId": "rotate_monitor_ping_url",
+        "summary": "Replace the ping URL of a heartbeat monitor",
+        "description": "The old URL stops working at once. The token owner must be an editor. Another monitor type is 409. A resource outside the token's project limit is 404.",
+        "tags": ["Status"],
+        "x-required-scope": "status:write",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string", "format": "uuid" },
+            "description": "The monitor id."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The monitor with its new `ping_url`.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/MonitorDetail" } }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "$ref": "#/components/responses/Conflict" }
+        }
+      }
+    },
     "/monitors/test": {
       "post": {
         "operationId": "test_monitor",
@@ -4093,7 +4124,8 @@
             "type": "array",
             "items": { "$ref": "#/components/schemas/InboundFilterId" }
           },
-          "spikeProtection": { "type": "boolean" }
+          "spikeProtection": { "type": "boolean" },
+          "acceptCheckIns": { "type": "boolean", "description": "Sentry cron check-ins create and update heartbeat monitors in the app's project. The DSN key is public in browser code. Omitted keeps the saved value." }
         }
       },
       "InboundFilterId": {
@@ -4155,7 +4187,7 @@
           "id", "projectId", "name", "slug", "platform", "publicKey", "dsn", "createdAt",
           "dailyQuota", "quotaOverride", "usedToday", "quotaExceeded", "resetsAt",
           "issueCount", "eventCount", "lastEventAt", "intake", "allowedDomains",
-          "inboundFilters", "filterOptions", "spikeProtection", "spikeLimit", "usedThisHour",
+          "inboundFilters", "filterOptions", "spikeProtection", "spikeLimit", "usedThisHour", "acceptCheckIns",
           "replays"
         ],
         "properties": {
@@ -4179,6 +4211,7 @@
           "allowedDomains": { "type": "array", "items": { "type": "string" } },
           "inboundFilters": { "type": "array", "items": { "$ref": "#/components/schemas/InboundFilterId" } },
           "filterOptions": { "type": "array", "items": { "$ref": "#/components/schemas/FilterInfo" } },
+          "acceptCheckIns": { "type": "boolean" },
           "spikeProtection": { "type": "boolean" },
           "spikeLimit": { "type": "integer", "description": "The hourly event limit that spike protection applies now." },
           "usedThisHour": { "type": "integer" },
@@ -4804,12 +4837,14 @@
           },
           "agent_offline": { "type": "boolean", "description": "The monitor is down because its agent is silent." },
           "check_type": { "type": "string", "enum": ["http", "tcp", "postgres", "mysql", "redis", "heartbeat"] },
-          "slug": { "type": "string", "description": "Heartbeat monitors only. Sentry check-ins match this slug." },
+          "slug": { "type": "string", "description": "Heartbeat monitors only. Sentry check-ins match this slug and `environment`." },
+          "environment": { "type": "string", "description": "Heartbeat monitors only. The environment of the job." },
           "grace_seconds": { "type": "integer", "description": "Heartbeat monitors only. Extra wait after the interval before a missing ping is late." },
           "max_runtime_seconds": { "type": "integer", "description": "Heartbeat monitors only. An in_progress check-in that stays open this long fails." },
           "crontab": { "type": "string", "description": "Heartbeat monitors only. A 5 field crontab, used instead of the interval when set." },
           "timezone": { "type": "string", "description": "Heartbeat monitors only. Time zone of the crontab." },
-          "ping_url": { "type": "string", "description": "Heartbeat monitors only. Editors see the ping URL." },
+          "ping_url": { "type": "string", "description": "Heartbeat monitors only. An API token gets it only in the answers to `create_monitor` and `rotate_monitor_ping_url`." },
+          "last_ping_at": { "type": "string", "format": "date-time", "description": "Heartbeat monitors only. Missing until the first ping. A monitor that was never pinged stays `pending`, and its `next_check_at` has no meaning." },
           "uptime_24h": { "type": ["number", "null"] },
           "uptime_30d": { "type": ["number", "null"] },
           "uptime_90d": { "type": ["number", "null"] },
@@ -4894,7 +4929,7 @@
           "body": { "type": "string", "description": "Blank keeps the saved body." },
           "clear_body": { "type": "boolean", "description": "Removes the saved body." },
           "timeout_ms": { "type": "integer", "description": "Default 30000." },
-          "interval_seconds": { "type": "integer", "description": "Default 60." },
+          "interval_seconds": { "type": "integer", "description": "Default 60. For a heartbeat, 15 to 2678400 and default 86400 on create." },
           "degraded_after_ms": { "type": ["integer", "null"] },
           "expected_status": { "type": ["integer", "null"] },
           "assertions": {
@@ -4902,12 +4937,13 @@
             "items": { "$ref": "#/components/schemas/MonitorAssertion" }
           },
           "follow_redirects": { "type": "boolean", "description": "Default true." },
-          "failure_threshold": { "type": "integer", "description": "Failed checks in a row before the monitor is down. Default 3." },
+          "failure_threshold": { "type": "integer", "description": "Failed checks in a row before the monitor is down. Default 3, or 1 for a heartbeat." },
           "active": { "type": "boolean", "description": "Default true." },
-          "slug": { "type": "string", "description": "Heartbeat monitors only. Taken from the name when omitted." },
-          "grace_seconds": { "type": "integer", "description": "Heartbeat monitors only. Default 60." },
-          "max_runtime_seconds": { "type": "integer", "description": "Heartbeat monitors only. Default 0, which turns the timeout off." },
-          "crontab": { "type": "string", "description": "Heartbeat monitors only. A 5 field crontab." },
+          "slug": { "type": "string", "description": "Heartbeat monitors only. Omitted takes it from the name on create, and keeps the saved value on update, as for the other heartbeat fields." },
+          "environment": { "type": "string", "maxLength": 64, "description": "Heartbeat monitors only. Default `production`. Unique with the slug in a project." },
+          "grace_seconds": { "type": "integer", "minimum": 0, "maximum": 86400, "description": "Heartbeat monitors only. Default 300." },
+          "max_runtime_seconds": { "type": "integer", "minimum": 60, "maximum": 604800, "description": "Heartbeat monitors only. Default 1800. Used after an `in_progress` check-in." },
+          "crontab": { "type": "string", "description": "Heartbeat monitors only. A 5 field crontab, or a name such as `@daily`. Empty uses the interval." },
           "timezone": { "type": "string", "description": "Heartbeat monitors only. Default UTC." }
         },
         "additionalProperties": false
@@ -4941,7 +4977,7 @@
           "body": { "type": "string", "description": "Blank keeps the saved body." },
           "clear_body": { "type": "boolean", "description": "Removes the saved body." },
           "timeout_ms": { "type": "integer", "description": "Default 30000." },
-          "interval_seconds": { "type": "integer", "description": "Default 60." },
+          "interval_seconds": { "type": "integer", "description": "Default 60. For a heartbeat, 15 to 2678400 and default 86400 on create." },
           "degraded_after_ms": { "type": ["integer", "null"] },
           "expected_status": { "type": ["integer", "null"] },
           "assertions": {
@@ -4949,12 +4985,13 @@
             "items": { "$ref": "#/components/schemas/MonitorAssertion" }
           },
           "follow_redirects": { "type": "boolean", "description": "Default true." },
-          "failure_threshold": { "type": "integer", "description": "Failed checks in a row before the monitor is down. Default 3." },
+          "failure_threshold": { "type": "integer", "description": "Failed checks in a row before the monitor is down. Default 3, or 1 for a heartbeat." },
           "active": { "type": "boolean", "description": "Default true." },
-          "slug": { "type": "string", "description": "Heartbeat monitors only. Taken from the name when omitted." },
-          "grace_seconds": { "type": "integer", "description": "Heartbeat monitors only. Default 60." },
-          "max_runtime_seconds": { "type": "integer", "description": "Heartbeat monitors only. Default 0, which turns the timeout off." },
-          "crontab": { "type": "string", "description": "Heartbeat monitors only. A 5 field crontab." },
+          "slug": { "type": "string", "description": "Heartbeat monitors only. Omitted takes it from the name on create, and keeps the saved value on update, as for the other heartbeat fields." },
+          "environment": { "type": "string", "maxLength": 64, "description": "Heartbeat monitors only. Default `production`. Unique with the slug in a project." },
+          "grace_seconds": { "type": "integer", "minimum": 0, "maximum": 86400, "description": "Heartbeat monitors only. Default 300." },
+          "max_runtime_seconds": { "type": "integer", "minimum": 60, "maximum": 604800, "description": "Heartbeat monitors only. Default 1800. Used after an `in_progress` check-in." },
+          "crontab": { "type": "string", "description": "Heartbeat monitors only. A 5 field crontab, or a name such as `@daily`. Empty uses the interval." },
           "timezone": { "type": "string", "description": "Heartbeat monitors only. Default UTC." }
         },
         "additionalProperties": false
@@ -6398,6 +6435,7 @@
           "failure_threshold": { "type": "integer" },
           "active": { "type": "boolean" },
           "slug": { "type": "string" },
+          "environment": { "type": "string" },
           "grace_seconds": { "type": "integer" },
           "max_runtime_seconds": { "type": "integer" },
           "crontab": { "type": "string" },

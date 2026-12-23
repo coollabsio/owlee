@@ -102,20 +102,22 @@ type monitorBody struct {
 	ClearBody *bool   `json:"clear_body"`
 	// Read by the test endpoint only: the saved monitor whose headers and body
 	// fill in what the body leaves blank.
-	MonitorID         *platform.ID `json:"monitor_id"`
-	TimeoutMs         *int64       `json:"timeout_ms"`
-	IntervalSeconds   *int64       `json:"interval_seconds"`
-	DegradedAfterMs   *int64       `json:"degraded_after_ms"`
-	ExpectedStatus    *int64       `json:"expected_status"`
-	Assertions        *[]Assertion `json:"assertions"`
-	FollowRedirects   *bool        `json:"follow_redirects"`
-	FailureThreshold  *int32       `json:"failure_threshold"`
-	Active            *bool        `json:"active"`
-	Slug              *string      `json:"slug"`
-	GraceSeconds      *int64       `json:"grace_seconds"`
-	MaxRuntimeSeconds *int64       `json:"max_runtime_seconds"`
-	Crontab           *string      `json:"crontab"`
-	Timezone          *string      `json:"timezone"`
+	MonitorID        *platform.ID `json:"monitor_id"`
+	TimeoutMs        *int64       `json:"timeout_ms"`
+	IntervalSeconds  *int64       `json:"interval_seconds"`
+	DegradedAfterMs  *int64       `json:"degraded_after_ms"`
+	ExpectedStatus   *int64       `json:"expected_status"`
+	Assertions       *[]Assertion `json:"assertions"`
+	FollowRedirects  *bool        `json:"follow_redirects"`
+	FailureThreshold *int32       `json:"failure_threshold"`
+	Active           *bool        `json:"active"`
+	// Heartbeat monitors only. Omitted keeps the saved value.
+	Slug              *string `json:"slug"`
+	Environment       *string `json:"environment"`
+	GraceSeconds      *int64  `json:"grace_seconds"`
+	MaxRuntimeSeconds *int64  `json:"max_runtime_seconds"`
+	Crontab           *string `json:"crontab"`
+	Timezone          *string `json:"timezone"`
 }
 
 type headerBody struct {
@@ -158,25 +160,28 @@ func (h handlers) createMonitor(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	input, err := monitorInput(&body, nil)
+	if body.JobType == JobHeartbeat {
+		input, err = heartbeatInput(&body, nil), nil
+	}
 	if err != nil {
 		return err
 	}
 	if fields := ValidateMonitor(input); fields != nil {
 		return app.Validation(fields)
 	}
-	if err := h.uniqueHeartbeatSlug(ctx, projectID, input, nil); err != nil {
+	if err := h.uniqueHeartbeat(ctx, projectID, input, nil); err != nil {
 		return err
 	}
 	now := platform.Now()
 	monitor := h.materialize(platform.NewID(), projectID, input, now, nil)
-	if err := h.prepareHeartbeat(monitor, input, nil); err != nil {
-		return err
-	}
 	if err := insertMonitor(ctx, h.a.DB, monitor); err != nil {
 		return err
 	}
 	app.Audit(ctx, h.a.DB, member, "monitor.created", "monitor", &monitor.ID, now)
-	if monitor.Active && monitor.JobType != JobHeartbeat {
+	if monitor.JobType == JobHeartbeat {
+		return h.writeWithPingURL(w, r, http.StatusCreated, member, monitor)
+	}
+	if monitor.Active {
 		h.firstCheck(ctx, monitor.ID)
 	}
 	return h.writeDetail(w, r, http.StatusCreated, member, monitor.ID)
@@ -239,33 +244,38 @@ func (h handlers) updateMonitor(w http.ResponseWriter, r *http.Request) error {
 	if err := rejectAgentMonitor(existing, "Edit this check in the agent config."); err != nil {
 		return err
 	}
+	if (body.JobType == JobHeartbeat) != (existing.JobType == JobHeartbeat) {
+		return app.Field("job_type", "A monitor cannot change to or from a heartbeat. Create a new monitor instead.")
+	}
 	body.URL = keptURL(member, existing.URL, body.URL)
 	input, err := monitorInput(&body, h.savedRequest(existing))
+	if body.JobType == JobHeartbeat {
+		input, err = heartbeatInput(&body, existing), nil
+	}
 	if err != nil {
 		return err
 	}
 	if fields := ValidateMonitor(input); fields != nil {
 		return app.Validation(fields)
 	}
-	if err := h.uniqueHeartbeatSlug(ctx, existing.ProjectID, input, &id); err != nil {
+	if err := h.uniqueHeartbeat(ctx, existing.ProjectID, input, &id); err != nil {
 		return err
 	}
 	now := platform.Now()
 	monitor := h.materialize(id, existing.ProjectID, input, now, existing)
-	if err := h.prepareHeartbeat(monitor, input, existing); err != nil {
-		return err
-	}
-	if monitor.Active && (!existing.Active || monitor.JobType != existing.JobType) {
+	if monitor.Active && !existing.Active {
 		monitor.NextCheckAt = now
-		if monitor.JobType == JobHeartbeat {
-			monitor.NextCheckAt = heartbeatDeadline(monitor, now)
-		}
 	}
-	tx, err := h.a.DB.Begin(ctx)
+	tx, err := h.a.DB.BeginImmediate(ctx)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	if monitor.JobType == JobHeartbeat {
+		if err := rescheduleHeartbeat(ctx, tx, monitor, now); err != nil {
+			return err
+		}
+	}
 	if err := updateMonitor(ctx, tx, monitor); err != nil {
 		return err
 	}
@@ -389,6 +399,9 @@ func (h handlers) testMonitor(w http.ResponseWriter, r *http.Request) error {
 	if err := member.RequireEditor(); err != nil {
 		return err
 	}
+	if body.JobType == JobHeartbeat {
+		return app.Conflict(heartbeatNotProbed)
+	}
 	projectID, err := h.bodyProject(ctx, member, body.ProjectID)
 	if err != nil {
 		return err
@@ -407,9 +420,6 @@ func (h handlers) testMonitor(w http.ResponseWriter, r *http.Request) error {
 	}
 	if fields := ValidateMonitor(input); fields != nil {
 		return app.Validation(fields)
-	}
-	if input.JobType == JobHeartbeat {
-		return app.Conflict(heartbeatNotProbed)
 	}
 	if err := h.limitChecks(member); err != nil {
 		return err
@@ -760,7 +770,11 @@ func (h handlers) setActive(w http.ResponseWriter, r *http.Request) error {
 	if body.Active {
 		next = now.Millis()
 		if monitor.JobType == JobHeartbeat {
-			next = heartbeatDeadline(monitor, now).Millis()
+			next = deadlineAfterPing(monitor, next)
+			// The end of a run that was in progress may have been ignored.
+			if err := setHeartbeatEnded(ctx, h.a.DB, id, nil); err != nil {
+				return err
+			}
 		}
 	}
 	if err := setActive(ctx, h.a.DB, id, body.Active, next, now.Millis()); err != nil {
@@ -946,12 +960,6 @@ func monitorInput(body *monitorBody, stored *savedRequest) (*MonitorInput, error
 		FollowRedirects:  true,
 		FailureThreshold: 3,
 		Active:           true,
-		GraceSeconds:     60,
-		Timezone:         "UTC",
-	}
-	if body.JobType == JobHeartbeat {
-		input.FailureThreshold = 1
-		input.URL = ""
 	}
 	if body.Description != nil {
 		input.Description = *body.Description
@@ -976,21 +984,6 @@ func monitorInput(body *monitorBody, stored *savedRequest) (*MonitorInput, error
 	}
 	if body.Active != nil {
 		input.Active = *body.Active
-	}
-	if body.Slug != nil {
-		input.Slug = strings.TrimSpace(*body.Slug)
-	}
-	if body.GraceSeconds != nil {
-		input.GraceSeconds = *body.GraceSeconds
-	}
-	if body.MaxRuntimeSeconds != nil {
-		input.MaxRuntimeSeconds = *body.MaxRuntimeSeconds
-	}
-	if body.Crontab != nil {
-		input.Crontab = strings.TrimSpace(*body.Crontab)
-	}
-	if body.Timezone != nil {
-		input.Timezone = strings.TrimSpace(*body.Timezone)
 	}
 	return input, nil
 }
@@ -1068,67 +1061,20 @@ func (h handlers) materialize(id, projectID platform.ID, input *MonitorInput, no
 		monitor.NextCheckAt = previous.NextCheckAt
 		monitor.CreatedAt = previous.CreatedAt
 		monitor.StateChangedAt = previous.StateChangedAt
-		monitor.HeartbeatSlug = previous.HeartbeatSlug
-		monitor.HeartbeatTokenHash = previous.HeartbeatTokenHash
-		monitor.HeartbeatToken = previous.HeartbeatToken
-		monitor.LastStartedAt = previous.LastStartedAt
+	}
+	if input.JobType == JobHeartbeat {
+		checkType := CheckHeartbeat
+		monitor.CheckType = &checkType
+		// Lists and searches show the URL of a monitor.
+		monitor.URL = input.Slug
+		monitor.HeartbeatSlug, monitor.HeartbeatEnvironment = input.Slug, input.Environment
+		monitor.GraceSeconds, monitor.MaxRuntimeSeconds = input.GraceSeconds, input.MaxRuntimeSeconds
+		monitor.Crontab, monitor.Timezone = input.Crontab, input.Timezone
+		if previous == nil {
+			newHeartbeatToken(h.a.Config.AppKey, monitor)
+		}
 	}
 	return monitor
-}
-
-func (h handlers) uniqueHeartbeatSlug(ctx context.Context, projectID platform.ID, input *MonitorInput, except *platform.ID) error {
-	if input.JobType != JobHeartbeat {
-		return nil
-	}
-	slug := strings.TrimSpace(input.Slug)
-	if slug == "" {
-		slug = slugFromName(input.Name)
-		input.Slug = slug
-	}
-	taken, err := heartbeatSlugTaken(ctx, h.a.DB, projectID, slug, except)
-	if err != nil {
-		return err
-	}
-	if taken {
-		return app.Field("slug", "A heartbeat monitor with this slug already exists in this project.")
-	}
-	return nil
-}
-
-func (h handlers) prepareHeartbeat(monitor *Monitor, input *MonitorInput, previous *Monitor) error {
-	if input.JobType != JobHeartbeat {
-		monitor.HeartbeatSlug = ""
-		monitor.HeartbeatTokenHash = ""
-		monitor.HeartbeatToken = ""
-		monitor.GraceSeconds = 0
-		monitor.MaxRuntimeSeconds = 0
-		monitor.Crontab = ""
-		monitor.Timezone = ""
-		monitor.LastStartedAt = nil
-		return nil
-	}
-	slug := strings.TrimSpace(input.Slug)
-	if slug == "" {
-		slug = slugFromName(input.Name)
-	}
-	monitor.HeartbeatSlug = slug
-	monitor.URL = slug
-	monitor.GraceSeconds = input.GraceSeconds
-	monitor.MaxRuntimeSeconds = input.MaxRuntimeSeconds
-	monitor.Crontab = strings.TrimSpace(input.Crontab)
-	monitor.Timezone = strings.TrimSpace(input.Timezone)
-	if monitor.Timezone == "" {
-		monitor.Timezone = "UTC"
-	}
-	checkType := CheckHeartbeat
-	monitor.CheckType = &checkType
-	if previous == nil || previous.HeartbeatToken == "" {
-		token := platform.GenerateToken()
-		monitor.HeartbeatTokenHash = platform.HashToken(token)
-		monitor.HeartbeatToken = sealHeartbeatToken(h.a.Config.AppKey, monitor.ID, token)
-		monitor.NextCheckAt = heartbeatDeadline(monitor, monitor.UpdatedAt)
-	}
-	return nil
 }
 
 // bodyProject is the `project_id` of a create body. Missing is a field error,
@@ -1194,8 +1140,9 @@ func rejectAgentMonitor(monitor *Monitor, reason string) error {
 func (h handlers) monitorView(member *app.Member, monitor *Monitor, response monitorResponse) monitorResponse {
 	if member.IsEditor() {
 		revealRequest(&response, h.a.Config.AppKey, monitor)
-		if token, ok := openHeartbeatToken(h.a.Config.AppKey, monitor); ok {
-			response.PingURL = pingURL(h.a.Config.PublicOrigin, token)
+		// A token with status:read must not get what lets it write.
+		if !member.ViaToken {
+			response.PingURL = h.pingURL(monitor)
 		}
 	}
 	if !member.IsEditor() || member.ViaToken {

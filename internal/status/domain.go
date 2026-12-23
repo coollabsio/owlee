@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/coollabsio/owlee/internal/app"
@@ -568,6 +570,7 @@ type MonitorInput struct {
 	Active           bool
 	// Heartbeat monitors only.
 	Slug              string
+	Environment       string
 	GraceSeconds      int64
 	MaxRuntimeSeconds int64
 	Crontab           string
@@ -587,42 +590,20 @@ func ValidateMonitor(input *MonitorInput) map[string]string {
 	if input.JobType != JobHeartbeat && (input.TimeoutMs < 1_000 || input.TimeoutMs > 120_000) {
 		fields["timeout_ms"] = "Timeout must be between 1 and 120 seconds."
 	}
-	maxInterval := int64(86_400)
-	if input.JobType == JobHeartbeat {
-		maxInterval = 604_800
-	}
-	if input.IntervalSeconds < 15 || input.IntervalSeconds > maxInterval {
-		if input.JobType == JobHeartbeat {
-			fields["interval_seconds"] = "Interval must be between 15 seconds and 7 days."
-		} else {
-			fields["interval_seconds"] = "Interval must be between 15 seconds and 24 hours."
-		}
+	if input.JobType != JobHeartbeat && (input.IntervalSeconds < 15 || input.IntervalSeconds > 86_400) {
+		fields["interval_seconds"] = "Interval must be between 15 seconds and 24 hours."
 	}
 	if input.FailureThreshold < 1 || input.FailureThreshold > 20 {
 		fields["failure_threshold"] = "Failure threshold must be between 1 and 20."
 	}
 	switch input.JobType {
 	case JobHeartbeat:
-		if input.GraceSeconds < 0 || input.GraceSeconds > 86_400 {
-			fields["grace_seconds"] = "Grace must be between 0 seconds and 24 hours."
+		validateSchedule(input, fields)
+		if ValidateSlug(input.Slug) != nil {
+			fields["slug"] = "Use 1 to 64 lowercase letters, numbers, and single hyphens."
 		}
-		if input.MaxRuntimeSeconds < 0 || input.MaxRuntimeSeconds > 604_800 {
-			fields["max_runtime_seconds"] = "Maximum run time must be between 0 seconds and 7 days."
-		}
-		if slug := strings.TrimSpace(input.Slug); slug != "" {
-			if err := ValidateSlug(slug); err != nil {
-				fields["slug"] = "Use 1 to 64 lowercase letters, numbers, and single hyphens."
-			}
-		}
-		if crontab := strings.TrimSpace(input.Crontab); crontab != "" {
-			if err := validCrontab(crontab); err != nil {
-				fields["crontab"] = "Enter a 5 field crontab, for example 0 * * * *."
-			}
-		}
-		if tz := strings.TrimSpace(input.Timezone); tz != "" {
-			if _, err := loadTimezone(tz); err != nil {
-				fields["timezone"] = "Enter a time zone name, for example UTC or Europe/Berlin."
-			}
+		if !validEnvironment(input.Environment) {
+			fields["environment"] = "Use 1 to 64 characters without spaces or slashes."
 		}
 	case JobHTTP:
 		if !(strings.HasPrefix(input.URL, "http://") || strings.HasPrefix(input.URL, "https://")) ||
@@ -670,6 +651,31 @@ func ValidateMonitor(input *MonitorInput) map[string]string {
 		return nil
 	}
 	return fields
+}
+
+// validateSchedule checks when a heartbeat monitor expects its pings.
+func validateSchedule(input *MonitorInput, fields map[string]string) {
+	if input.IntervalSeconds < 15 || input.IntervalSeconds > 31*86_400 {
+		fields["interval_seconds"] = "Interval must be between 15 seconds and 31 days."
+	}
+	if input.GraceSeconds < 0 || input.GraceSeconds > 86_400 {
+		fields["grace_seconds"] = "Grace period must be between 0 seconds and 24 hours."
+	}
+	if input.MaxRuntimeSeconds < 60 || input.MaxRuntimeSeconds > 604_800 {
+		fields["max_runtime_seconds"] = "Maximum run time must be between 1 minute and 7 days."
+	}
+	if _, err := loadTimezone(input.Timezone); err != nil {
+		fields["timezone"] = "Enter a time zone name, for example UTC or Europe/Berlin."
+	} else if input.Crontab != "" {
+		if _, err := nextCron(input.Crontab, input.Timezone, time.Now()); err != nil {
+			fields["crontab"] = "Enter a crontab with 5 fields that matches at least one date, for example 0 3 * * *."
+		}
+	}
+}
+
+func validEnvironment(name string) bool {
+	return name != "" && utf8.RuneCountInString(name) <= 64 &&
+		!strings.ContainsFunc(name, func(r rune) bool { return r == '/' || unicode.IsSpace(r) || unicode.IsControl(r) })
 }
 
 // ParseTCPTarget reads `host:port` with a numeric port. IPv6 targets use `[addr]:port`.

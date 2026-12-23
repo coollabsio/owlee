@@ -1,14 +1,16 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { type FormEvent, type ReactNode, useState } from "react";
+import { type FormEvent, type ReactNode, useId, useState } from "react";
 import { Link, useLocation, useNavigate, useNavigationType, useParams, useSearchParams } from "react-router";
 import { Search4 as Search } from "reicon-react";
 import { LatencyChart, UptimeBars } from "@/components/charts";
 import { type Column, DataTable, nextSort, type SortState, sortRows } from "@/components/data-table";
 import { Button, CardText, Collapsible, ConfirmDialog, CopyInput, Dialog, Empty, ErrorText, Field, Input, LayerCard, NotFound, PageHeader, Select, Skeleton, Spinner, StatusBadge, Switch, Textarea } from "@/components/ui";
 import { ProjectField, ProjectTag } from "@/components/project";
+import { CodeBlock } from "@/components/setup-guide";
 import { ApiError, type Agent, api, type Assertion, type CheckOutcome, type Monitor, type Check, type MonitorDetail } from "@/lib/api";
+import { crontabLine, heartbeatDetails, heartbeatKey, intervalOptions, timeZones, typeDefaults, waitsForFirstPing } from "@/lib/heartbeat";
 import { useCanEdit } from "@/lib/me";
-import { hostOf, inferType, type JobType, normalizeTarget } from "@/lib/monitor-target";
+import { checkNumbers, hostOf, inferType, type JobType, normalizeTarget } from "@/lib/monitor-target";
 import { useListScope, useProjectChoice } from "@/lib/workspace";
 import { cn, fullTime, oneOf, percent, providerLabel, span, stateLabel, timeAgo } from "@/lib/utils";
 import { statusTone as incidentTone } from "@/pages/incidents";
@@ -30,10 +32,11 @@ type Draft = {
   failure_threshold: string;
   grace_seconds: string;
   slug: string;
-  /** Set through the API or a Sentry check-in. The dialog keeps them as they are. */
+  environment: string;
+  schedule: "interval" | "crontab";
   crontab: string;
   timezone: string;
-  max_runtime_seconds: number;
+  max_runtime_seconds: string;
   body_contains: string;
   /** Days before the TLS certificate expires at which the check fails. Blank = no check. */
   certificate_days: string;
@@ -58,11 +61,13 @@ const emptyDraft: Draft = {
   expected_status: "",
   degraded_after_ms: "",
   failure_threshold: "3",
-  grace_seconds: "60",
+  grace_seconds: "300",
   slug: "",
+  environment: "production",
+  schedule: "interval",
   crontab: "",
-  timezone: "",
-  max_runtime_seconds: 0,
+  timezone: "UTC",
+  max_runtime_seconds: "1800",
   body_contains: "",
   certificate_days: "",
   headers: [],
@@ -87,11 +92,13 @@ function draftFrom(monitor: Monitor): Draft {
     expected_status: monitor.expected_status == null ? "" : String(monitor.expected_status),
     degraded_after_ms: monitor.degraded_after_ms == null ? "" : String(monitor.degraded_after_ms),
     failure_threshold: String(monitor.failure_threshold),
-    grace_seconds: String(monitor.grace_seconds ?? 60),
+    grace_seconds: String(monitor.grace_seconds ?? 300),
     slug: monitor.slug ?? "",
+    environment: monitor.environment ?? "production",
+    schedule: monitor.crontab ? "crontab" : "interval",
     crontab: monitor.crontab ?? "",
-    timezone: monitor.timezone ?? "",
-    max_runtime_seconds: monitor.max_runtime_seconds ?? 0,
+    timezone: monitor.timezone || "UTC",
+    max_runtime_seconds: String(monitor.max_runtime_seconds ?? 1800),
     body_contains: typeof body?.target === "string" ? body.target : "",
     certificate_days: typeof certificate?.target === "number" ? String(certificate.target) : "",
     headers: monitor.headers.map((header) => ({ name: header.name, value: "", saved: header.has_value })),
@@ -107,6 +114,21 @@ function resolved(draft: Draft) {
   const url = normalizeTarget(job_type, draft.url);
   const name = draft.name_edited || job_type === "heartbeat" ? draft.name : hostOf(job_type, url);
   return { job_type, url, name };
+}
+
+function heartbeatPayload(draft: Draft) {
+  const numbers = {
+    grace_seconds: Number(draft.grace_seconds),
+    max_runtime_seconds: Number(draft.max_runtime_seconds),
+  };
+  checkNumbers({ ...numbers, failure_threshold: Number(draft.failure_threshold) });
+  return {
+    ...numbers,
+    slug: draft.slug,
+    environment: draft.environment,
+    crontab: draft.schedule === "crontab" ? draft.crontab : "",
+    timezone: draft.timezone,
+  };
 }
 
 function payload(draft: Draft) {
@@ -128,18 +150,14 @@ function payload(draft: Draft) {
     timeout_ms: Number(draft.timeout_seconds) * 1000,
     expected_status: draft.expected_status ? Number(draft.expected_status) : null,
     degraded_after_ms: draft.degraded_after_ms ? Number(draft.degraded_after_ms) : null,
-    failure_threshold: job_type === "heartbeat" ? 1 : Number(draft.failure_threshold),
+    failure_threshold: Number(draft.failure_threshold),
     assertions,
     follow_redirects: true,
     active: draft.active,
     headers: draft.headers.filter((header) => header.name.trim()).map(({ name, value }) => ({ name, value })),
     body: draft.body,
     clear_body: draft.clear_body,
-    slug: job_type === "heartbeat" ? draft.slug : undefined,
-    grace_seconds: job_type === "heartbeat" ? Number(draft.grace_seconds) : undefined,
-    crontab: job_type === "heartbeat" ? draft.crontab : undefined,
-    timezone: job_type === "heartbeat" && draft.timezone ? draft.timezone : undefined,
-    max_runtime_seconds: job_type === "heartbeat" ? draft.max_runtime_seconds : undefined,
+    ...(job_type === "heartbeat" ? heartbeatPayload(draft) : {}),
   };
 }
 
@@ -366,8 +384,10 @@ export function MonitorDetailPage() {
   if (!monitor) {
     return <NotFound error={query.error} title="Monitor not found" body="This monitor was deleted, or it belongs to a workspace you are not in." back={{ to: "/monitors", label: "All monitors" }} />;
   }
+  const heartbeat = monitor.job_type === "heartbeat";
+  const columns = heartbeat ? pingColumns : checkColumns;
   // Sorts every check before paging, so a sort spans all pages.
-  const checks = sortRows((monitor.recent ?? []).filter((check) => !failuresOnly || isProblem(check.status)), checkColumns, checksSort);
+  const checks = sortRows((monitor.recent ?? []).filter((check) => !failuresOnly || isProblem(check.status)), columns, checksSort);
   const pages = Math.ceil(checks.length / checksPerPage);
   const pageIndex = Math.min(checksPage, Math.max(0, pages - 1));
   const shown = checks.slice(pageIndex * checksPerPage, (pageIndex + 1) * checksPerPage);
@@ -382,7 +402,11 @@ export function MonitorDetailPage() {
           <>
             {label(monitor)}
             <span className="mt-1 block font-medium text-[var(--ui-fg-dim)]">
-              {statePhrase[state]} for <time dateTime={monitor.state_changed_at} title={fullTime(monitor.state_changed_at)}>{span(monitor.state_changed_at)}</time>
+              {waitsForFirstPing(monitor) ? (
+                "Waiting for the first ping"
+              ) : (
+                <>{statePhrase[state]} for <time dateTime={monitor.state_changed_at} title={fullTime(monitor.state_changed_at)}>{span(monitor.state_changed_at)}</time></>
+              )}
             </span>
           </>
         }
@@ -391,7 +415,7 @@ export function MonitorDetailPage() {
             <StatusBadge tone={stateTone[state]}>{stateLabel[state]}</StatusBadge>
             {canEdit ? (
               <>
-                {monitor.agent_id || monitor.job_type === "heartbeat" ? null : <Button variant="primary" onClick={() => run.mutate()} disabled={run.isPending}>{run.isPending ? <><Spinner />Checking…</> : "Run check"}</Button>}
+                {monitor.agent_id || heartbeat ? null : <Button variant="primary" onClick={() => run.mutate()} disabled={run.isPending}>{run.isPending ? <><Spinner />Checking…</> : "Run check"}</Button>}
                 <Button onClick={() => pause.mutate(!monitor.active)}>{monitor.active ? "Pause" : "Resume"}</Button>
                 {monitor.agent_id ? null : <Button onClick={() => setEditing(true)}>Edit</Button>}
                 <Button variant="danger" onClick={() => setDeleting(true)}>Delete</Button>
@@ -407,22 +431,28 @@ export function MonitorDetailPage() {
           <p className="text-[0.8125rem] text-[var(--ui-fg-dim)]">This check is defined in the agent's config file. Change it there and restart the agent.</p>
         </LayerCard>
       ) : null}
-      {monitor.job_type === "heartbeat" ? <HeartbeatCard monitor={monitor} /> : null}
+      {heartbeat ? <HeartbeatCard monitor={monitor} canEdit={canEdit} /> : null}
       <SetupCard monitor={monitor} canEdit={canEdit} bannerShown={problem} />
       <LayerCard title="Uptime" description="Last 90 days">
-        <div className="grid grid-cols-3 gap-4 sm:grid-cols-6">
+        <div className={cn("grid grid-cols-3 gap-4", !heartbeat && "sm:grid-cols-6")}>
           <Stat label="Today" value={percent(monitor.uptime_24h)} />
           <Stat label="30 days" value={percent(monitor.uptime_30d)} />
           <Stat label="90 days" value={percent(monitor.uptime_90d)} />
-          <Stat label="p50 latency, 24h" value={ms(monitor.latency_24h?.p50)} />
-          <Stat label="p95 latency, 24h" value={ms(monitor.latency_24h?.p95)} />
-          <Stat label="Max latency, 24h" value={ms(monitor.latency_24h?.max)} />
+          {heartbeat ? null : (
+            <>
+              <Stat label="p50 latency, 24h" value={ms(monitor.latency_24h?.p50)} />
+              <Stat label="p95 latency, 24h" value={ms(monitor.latency_24h?.p95)} />
+              <Stat label="Max latency, 24h" value={ms(monitor.latency_24h?.max)} />
+            </>
+          )}
         </div>
         <UptimeBars bars={monitor.bars} className="mt-4" />
       </LayerCard>
-      <LayerCard title="Latency">
-        <LatencyChart checks={monitor.recent ?? []} />
-      </LayerCard>
+      {heartbeat ? null : (
+        <LayerCard title="Latency">
+          <LatencyChart checks={monitor.recent ?? []} />
+        </LayerCard>
+      )}
       <LayerCard
         title="Recent checks"
         flush
@@ -437,11 +467,11 @@ export function MonitorDetailPage() {
           failuresOnly ? (
             <CardText title="No failed checks" body={`None of the last ${monitor.recent?.length ?? 0} checks failed or was degraded.`} />
           ) : (
-            <CardText title="No checks yet" body={monitor.job_type === "heartbeat" ? (monitor.active ? "The first ping appears here." : canEdit ? "Resume the monitor to accept pings." : "An editor can resume the monitor to accept pings.") : monitor.active ? "The first result appears here in a few seconds." : canEdit ? "Resume the monitor to run checks." : "An editor can resume the monitor to run checks."} />
+            <CardText title="No checks yet" body={heartbeat ? (monitor.active ? "The first ping appears here." : canEdit ? "Resume the monitor to accept pings." : "An editor can resume the monitor to accept pings.") : monitor.active ? "The first result appears here in a few seconds." : canEdit ? "Resume the monitor to run checks." : "An editor can resume the monitor to run checks."} />
           )
         ) : (
           <DataTable
-            columns={checkColumns}
+            columns={columns}
             rows={shown}
             rowKey={(check) => check.id}
             sort={checksSort}
@@ -499,6 +529,9 @@ const checkColumns: Column<Check>[] = [
   { key: "from", header: "From", sort: regionLabel, cell: regionLabel },
   { key: "when", header: "When", sort: (check) => epoch(check.checked_at), cellClassName: "whitespace-nowrap", cell: (check) => <Ago at={check.checked_at} /> },
 ];
+
+/** A ping has no status code, latency, or region. */
+const pingColumns = checkColumns.filter((column) => !["status", "latency", "from"].includes(column.key));
 
 function regionLabel(check: Check) {
   return check.region === "local" ? "This server" : check.region;
@@ -654,15 +687,59 @@ function SetupItem({ tone, label, title, action, children }: { tone: Tone; label
   );
 }
 
-function HeartbeatCard({ monitor }: { monitor: MonitorDetail }) {
+function HeartbeatCard({ monitor, canEdit }: { monitor: MonitorDetail; canEdit: boolean }) {
+  const client = useQueryClient();
+  const [confirming, setConfirming] = useState(false);
+  const rotate = useMutation({
+    mutationFn: () => api<MonitorDetail>(`/api/monitors/${monitor.id}/heartbeat-token`, { method: "POST" }),
+    onSuccess: (saved) => {
+      client.setQueryData(["monitor", saved.id], saved);
+      setConfirming(false);
+    },
+  });
   return (
-    <LayerCard title="Ping" info="The job calls this URL when it finishes. A late or failed ping opens an incident.">
-      {monitor.ping_url ? <CopyInput value={monitor.ping_url} label="Copy ping URL" /> : <p className="text-[0.8125rem] text-[var(--ui-fg-dim)]">The ping URL is shown to editors.</p>}
-      <p className="mt-2 text-[0.8125rem] text-[var(--ui-fg-dim)]">
-        Expect a ping every {monitor.interval_seconds}s, with {monitor.grace_seconds ?? 0}s of grace.
-        {monitor.slug ? <> Sentry check-ins use slug <span className="font-mono">{monitor.slug}</span>.</> : null}
-      </p>
-    </LayerCard>
+    <>
+      <LayerCard
+        title="Ping"
+        info="The job calls this URL when it finishes. A late or failed ping opens an incident."
+        actions={canEdit ? <Button onClick={() => setConfirming(true)}>Rotate URL</Button> : null}
+      >
+        <div className="flex flex-col gap-3">
+          {monitor.ping_url ? (
+            <>
+              <CopyInput value={monitor.ping_url} label="Copy ping URL" />
+              <CodeBlock file="Crontab" code={crontabLine(monitor)} />
+            </>
+          ) : (
+            <p className="text-[0.8125rem] text-[var(--ui-fg-dim)]">The ping URL is shown to editors.</p>
+          )}
+          <dl className="grid grid-cols-2 gap-3 text-[0.8125rem] sm:grid-cols-4">
+            {heartbeatDetails(monitor).map((detail) => (
+              <div key={detail.label} className="min-w-0">
+                <dt className="text-[0.75rem] text-[var(--ui-fg-faint)]">{detail.label}</dt>
+                <dd className="mt-0.5 text-[var(--ui-fg)]" title={detail.title}>{detail.value}</dd>
+              </div>
+            ))}
+          </dl>
+          <p className="text-[0.8125rem] text-[var(--ui-fg-dim)]">
+            Sentry check-ins use slug <span className="font-mono">{monitor.slug}</span> and environment <span className="font-mono">{monitor.environment}</span>.
+          </p>
+        </div>
+      </LayerCard>
+      <ConfirmDialog
+        open={confirming}
+        title={`Rotate the ping URL of ${monitor.name}?`}
+        description="The current URL stops working at once. The job must use the new one."
+        confirmLabel="Rotate URL"
+        pending={rotate.isPending}
+        error={rotate.error}
+        onConfirm={() => rotate.mutate()}
+        onClose={() => {
+          setConfirming(false);
+          rotate.reset();
+        }}
+      />
+    </>
   );
 }
 
@@ -670,7 +747,7 @@ function useMonitorLabel() {
   const scope = useListScope({ allProjects: true });
   const agents = useQuery({ queryKey: scope.key("agents"), queryFn: () => api<Agent[]>(scope.path("/api/agents")) });
   return (monitor: Monitor) => {
-    const base = monitor.job_type === "heartbeat" ? `HEARTBEAT · ${monitor.slug || monitor.url}` : `${monitor.check_type.toUpperCase()} · ${monitor.url}`;
+    const base = monitor.job_type === "heartbeat" ? `HEARTBEAT · ${heartbeatKey(monitor)}` : `${monitor.check_type.toUpperCase()} · ${monitor.url}`;
     if (!monitor.agent_id) return base;
     const agent = agents.data?.find((agent) => agent.id === monitor.agent_id)?.name ?? "unknown";
     return `${base} · agent ${agent}`;
@@ -686,14 +763,11 @@ function Stat({ label, value }: { label: string; value: string }) {
   );
 }
 
-const intervals = [15, 30, 60, 300, 600, 1800, 3600].map((seconds) => ({
-  value: String(seconds),
-  label: seconds < 60 ? `${seconds}s` : `${seconds / 60} min`,
-}));
-const heartbeatIntervals = [...intervals, { value: "86400", label: "24 h" }];
+const probeTypes: { value: JobType; label: string }[] = [{ value: "http", label: "HTTP" }, { value: "tcp", label: "TCP" }];
+const schedules: { value: Draft["schedule"]; label: string }[] = [{ value: "interval", label: "Interval" }, { value: "crontab", label: "Crontab" }];
 const methods = ["GET", "POST", "HEAD", "PUT", "PATCH", "DELETE"].map((method) => ({ value: method, label: method }));
 
-const advancedFields = ["method", "headers", "body", "expected_status", "timeout_ms", "degraded_after_ms", "failure_threshold", "assertions", "description"];
+const advancedFields = ["method", "headers", "body", "expected_status", "timeout_ms", "degraded_after_ms", "failure_threshold", "slug", "environment", "max_runtime_seconds", "assertions", "description"];
 
 function MonitorDialog({ open, onClose, monitor }: { open: boolean; onClose: () => void; monitor?: MonitorDetail }) {
   const client = useQueryClient();
@@ -702,7 +776,9 @@ function MonitorDialog({ open, onClose, monitor }: { open: boolean; onClose: () 
   const [draft, setDraft] = useState<Draft>(monitor ? draftFrom(monitor) : emptyDraft);
   const [advanced, setAdvanced] = useState(Boolean(monitor));
   const [fields, setFields] = useState<Record<string, string>>({});
+  const timeZonesId = useId();
   const target = resolved(draft);
+  const heartbeat = target.job_type === "heartbeat";
   const body = () => JSON.stringify({ ...payload(draft), project_id: monitor?.project_id ?? projectId });
   // Test fills blank header values and body from the saved monitor.
   const testBody = () => JSON.stringify({ ...payload(draft), project_id: monitor?.project_id ?? projectId, monitor_id: monitor?.id });
@@ -757,9 +833,9 @@ function MonitorDialog({ open, onClose, monitor }: { open: boolean; onClose: () 
 
   const fieldError = Object.keys(fields).length > 0;
   return (
-    <Dialog open={open} onClose={close} title={monitor ? "Edit monitor" : "New monitor"} description={target.job_type === "heartbeat" ? "A job pings a unique URL on a schedule." : "Paste what to check. Owlee fills in the rest."}>
+    <Dialog open={open} onClose={close} title={monitor ? "Edit monitor" : "New monitor"} description={heartbeat ? "A job pings a unique URL on a schedule." : "Paste what to check. Owlee fills in the rest."}>
       <form className="space-y-3" onSubmit={submit}>
-        {target.job_type === "heartbeat" ? null : (
+        {heartbeat ? null : (
           <>
             <Field label="URL or host:port" error={fields.url}>
               <Input
@@ -777,35 +853,46 @@ function MonitorDialog({ open, onClose, monitor }: { open: boolean; onClose: () 
         )}
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="Name" error={fields.name}>
-            <Input value={target.name} onChange={(event) => update({ name: event.target.value, name_edited: true })} placeholder={target.job_type === "heartbeat" ? "Nightly backup" : "Taken from the URL"} required autoFocus={!monitor && target.job_type === "heartbeat"} />
+            <Input value={target.name} onChange={(event) => update({ name: event.target.value, name_edited: true })} placeholder={heartbeat ? "Nightly backup" : "Taken from the URL"} required autoFocus={!monitor && heartbeat} />
           </Field>
           <Field label="Type">
             <Select
               value={target.job_type}
-              options={[{ value: "http", label: "HTTP" }, { value: "tcp", label: "TCP" }, { value: "heartbeat", label: "Heartbeat" }]}
-              onChange={(job_type) => update({ job_type, type_edited: true, url: normalizeTarget(job_type, draft.url), name_edited: job_type === "heartbeat" ? true : draft.name_edited })}
+              options={monitor && !heartbeat ? probeTypes : [...probeTypes, { value: "heartbeat", label: "Heartbeat" }]}
+              disabled={Boolean(monitor) && heartbeat}
+              onChange={(job_type) => update({ ...typeDefaults(target.job_type, job_type), job_type, type_edited: true, url: normalizeTarget(job_type, draft.url), name_edited: job_type === "heartbeat" ? true : draft.name_edited })}
               aria-label="Type"
             />
           </Field>
         </div>
         <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Interval">
-            <Select value={draft.interval_seconds} options={target.job_type === "heartbeat" ? heartbeatIntervals : intervals} onChange={(interval_seconds) => update({ interval_seconds })} aria-label="Interval" />
-          </Field>
-          {target.job_type === "heartbeat" ? (
-            <Field label="Grace" hint="seconds" error={fields.grace_seconds}>
-              <Input value={draft.grace_seconds} onChange={(event) => update({ grace_seconds: event.target.value })} inputMode="numeric" />
+          {heartbeat ? (
+            <Field label="Schedule">
+              <Select value={draft.schedule} options={schedules} onChange={(schedule) => update({ schedule })} aria-label="Schedule" />
             </Field>
-          ) : monitor ? null : <ProjectField value={projectId} onChange={setProjectId} error={fields.project_id} />}
+          ) : null}
+          {heartbeat && draft.schedule === "crontab" ? (
+            <>
+              <Field label="Crontab" error={fields.crontab}>
+                <Input className="font-mono" value={draft.crontab} onChange={(event) => update({ crontab: event.target.value })} placeholder="0 3 * * *" required />
+              </Field>
+              <Field label="Time zone" error={fields.timezone}>
+                <Input value={draft.timezone} onChange={(event) => update({ timezone: event.target.value })} list={timeZonesId} placeholder="UTC" required />
+                <datalist id={timeZonesId}>{timeZones.map((zone) => <option key={zone} value={zone} />)}</datalist>
+              </Field>
+            </>
+          ) : (
+            <Field label="Interval" error={fields.interval_seconds}>
+              <Select value={draft.interval_seconds} options={intervalOptions(target.job_type, monitor?.interval_seconds)} onChange={(interval_seconds) => update({ interval_seconds })} aria-label="Interval" />
+            </Field>
+          )}
+          {heartbeat ? (
+            <Field label="Grace period" hint="seconds" error={fields.grace_seconds}>
+              <Input value={draft.grace_seconds} onChange={(event) => update({ grace_seconds: event.target.value })} inputMode="numeric" required />
+            </Field>
+          ) : null}
+          {monitor ? null : <ProjectField value={projectId} onChange={setProjectId} error={fields.project_id} />}
         </div>
-        {target.job_type === "heartbeat" ? (
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Slug" hint="Sentry monitor_slug" error={fields.slug}>
-              <Input value={draft.slug} onChange={(event) => update({ slug: event.target.value })} placeholder="Taken from the name" />
-            </Field>
-            {monitor ? null : <ProjectField value={projectId} onChange={setProjectId} error={fields.project_id} />}
-          </div>
-        ) : null}
         <Collapsible title="Advanced" open={advanced} onOpenChange={setAdvanced}>
           <div className="space-y-3">
             {target.job_type === "http" ? (
@@ -818,13 +905,31 @@ function MonitorDialog({ open, onClose, monitor }: { open: boolean; onClose: () 
                 </Field>
               </div>
             ) : null}
-            <div className="grid gap-3 sm:grid-cols-3">
-              <Field label="Timeout" hint="seconds" error={fields.timeout_ms}>
-                <Input value={draft.timeout_seconds} onChange={(event) => update({ timeout_seconds: event.target.value })} />
-              </Field>
-              <Field label="Degraded after" hint="ms" error={fields.degraded_after_ms}>
-                <Input value={draft.degraded_after_ms} onChange={(event) => update({ degraded_after_ms: event.target.value })} />
-              </Field>
+            {heartbeat ? (
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Field label="Slug" hint="Sentry monitor_slug" error={fields.slug}>
+                  <Input value={draft.slug} onChange={(event) => update({ slug: event.target.value })} placeholder="Taken from the name" />
+                </Field>
+                <Field label="Environment" hint="Sentry environment" error={fields.environment}>
+                  <Input value={draft.environment} onChange={(event) => update({ environment: event.target.value })} placeholder="production" />
+                </Field>
+              </div>
+            ) : null}
+            <div className={cn("grid gap-3", heartbeat ? "sm:grid-cols-2" : "sm:grid-cols-3")}>
+              {heartbeat ? (
+                <Field label="Maximum run time" hint="seconds, Sentry check-ins" error={fields.max_runtime_seconds}>
+                  <Input value={draft.max_runtime_seconds} onChange={(event) => update({ max_runtime_seconds: event.target.value })} inputMode="numeric" />
+                </Field>
+              ) : (
+                <>
+                  <Field label="Timeout" hint="seconds" error={fields.timeout_ms}>
+                    <Input value={draft.timeout_seconds} onChange={(event) => update({ timeout_seconds: event.target.value })} />
+                  </Field>
+                  <Field label="Degraded after" hint="ms" error={fields.degraded_after_ms}>
+                    <Input value={draft.degraded_after_ms} onChange={(event) => update({ degraded_after_ms: event.target.value })} />
+                  </Field>
+                </>
+              )}
               <Field label="Failures" hint="before down" error={fields.failure_threshold}>
                 <Input value={draft.failure_threshold} onChange={(event) => update({ failure_threshold: event.target.value })} />
               </Field>
@@ -890,7 +995,7 @@ function MonitorDialog({ open, onClose, monitor }: { open: boolean; onClose: () 
         <ErrorText error={fieldError ? null : save.error || test.error} />
         <div className="flex justify-end gap-2 pt-2">
           <Button type="button" onClick={close}>Cancel</Button>
-          {target.job_type === "heartbeat" ? null : (
+          {heartbeat ? null : (
             <Button type="button" onClick={() => { setFields({}); test.mutate(); }} disabled={!draft.url.trim() || test.isPending}>
               {test.isPending ? <><Spinner />Testing…</> : "Test"}
             </Button>

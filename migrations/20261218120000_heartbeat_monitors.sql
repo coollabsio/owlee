@@ -2,25 +2,28 @@
 -- Heartbeat monitors wait for a ping or a Sentry cron check-in. A late ping,
 -- a failure ping, or a run that stays in progress past max_runtime opens an
 -- incident through the same path as the other monitors.
+-- The CHECK on job_type goes away: the server refuses unknown types, and the
+-- next type then needs no rebuild of the table on SQLite.
+
+-- Check-ins can create monitors and the DSN key is public, so each app opts in.
+ALTER TABLE error_apps ADD COLUMN accept_check_ins BIGINT NOT NULL DEFAULT 0;
 
 ALTER TABLE monitors ADD COLUMN heartbeat_slug TEXT;
+ALTER TABLE monitors ADD COLUMN heartbeat_environment TEXT;
 ALTER TABLE monitors ADD COLUMN heartbeat_token_hash TEXT;
 ALTER TABLE monitors ADD COLUMN heartbeat_token TEXT;
 ALTER TABLE monitors ADD COLUMN grace_seconds BIGINT NOT NULL DEFAULT 0;
 ALTER TABLE monitors ADD COLUMN max_runtime_seconds BIGINT NOT NULL DEFAULT 0;
 ALTER TABLE monitors ADD COLUMN crontab TEXT NOT NULL DEFAULT '';
 ALTER TABLE monitors ADD COLUMN timezone TEXT NOT NULL DEFAULT '';
+ALTER TABLE monitors ADD COLUMN last_ping_at BIGINT;
 ALTER TABLE monitors ADD COLUMN last_started_at BIGINT;
 
 CREATE UNIQUE INDEX monitors_heartbeat_token ON monitors (heartbeat_token_hash);
-CREATE UNIQUE INDEX monitors_heartbeat_slug ON monitors (project_id, heartbeat_slug);
+CREATE UNIQUE INDEX monitors_heartbeat_slug ON monitors (project_id, heartbeat_slug, heartbeat_environment);
 
 -- only: postgres
 ALTER TABLE monitors DROP CONSTRAINT monitors_job_type_check;
-
--- only: postgres
-ALTER TABLE monitors ADD CONSTRAINT monitors_job_type_check
-    CHECK (job_type IN ('http', 'tcp', 'heartbeat'));
 
 -- only: sqlite
 CREATE TABLE check_results_kept AS SELECT * FROM check_results;
@@ -46,7 +49,7 @@ CREATE TABLE monitors_next (
     project_id TEXT NOT NULL REFERENCES projects (id) ON DELETE CASCADE,
     name TEXT NOT NULL,
     description TEXT NOT NULL DEFAULT '',
-    job_type TEXT NOT NULL CHECK (job_type IN ('http', 'tcp', 'heartbeat')),
+    job_type TEXT NOT NULL,
     url TEXT NOT NULL,
     method TEXT NOT NULL DEFAULT 'GET',
     headers_json TEXT NOT NULL DEFAULT '[]',
@@ -70,12 +73,14 @@ CREATE TABLE monitors_next (
     state_changed_at BIGINT NOT NULL DEFAULT 0,
     agent_lost_at BIGINT,
     heartbeat_slug TEXT,
+    heartbeat_environment TEXT,
     heartbeat_token_hash TEXT,
     heartbeat_token TEXT,
     grace_seconds BIGINT NOT NULL DEFAULT 0,
     max_runtime_seconds BIGINT NOT NULL DEFAULT 0,
     crontab TEXT NOT NULL DEFAULT '',
     timezone TEXT NOT NULL DEFAULT '',
+    last_ping_at BIGINT,
     last_started_at BIGINT
 );
 
@@ -85,16 +90,16 @@ INSERT INTO monitors_next (
     timeout_ms, interval_seconds, degraded_after_ms, expected_status, assertions_json,
     follow_redirects, failure_threshold, active, state, consecutive_failures, last_checked_at,
     next_check_at, created_at, updated_at, agent_id, check_type, state_changed_at, agent_lost_at,
-    heartbeat_slug, heartbeat_token_hash, heartbeat_token, grace_seconds, max_runtime_seconds,
-    crontab, timezone, last_started_at
+    heartbeat_slug, heartbeat_environment, heartbeat_token_hash, heartbeat_token, grace_seconds, max_runtime_seconds,
+    crontab, timezone, last_ping_at, last_started_at
 )
 SELECT
     id, project_id, name, description, job_type, url, method, headers_json, body,
     timeout_ms, interval_seconds, degraded_after_ms, expected_status, assertions_json,
     follow_redirects, failure_threshold, active, state, consecutive_failures, last_checked_at,
     next_check_at, created_at, updated_at, agent_id, check_type, state_changed_at, agent_lost_at,
-    heartbeat_slug, heartbeat_token_hash, heartbeat_token, grace_seconds, max_runtime_seconds,
-    crontab, timezone, last_started_at
+    heartbeat_slug, heartbeat_environment, heartbeat_token_hash, heartbeat_token, grace_seconds, max_runtime_seconds,
+    crontab, timezone, last_ping_at, last_started_at
 FROM monitors;
 
 -- only: sqlite
@@ -116,7 +121,7 @@ CREATE UNIQUE INDEX monitors_agent_name ON monitors (agent_id, name);
 CREATE UNIQUE INDEX monitors_heartbeat_token ON monitors (heartbeat_token_hash);
 
 -- only: sqlite
-CREATE UNIQUE INDEX monitors_heartbeat_slug ON monitors (project_id, heartbeat_slug);
+CREATE UNIQUE INDEX monitors_heartbeat_slug ON monitors (project_id, heartbeat_slug, heartbeat_environment);
 
 -- only: sqlite
 INSERT INTO check_results SELECT * FROM check_results_kept;

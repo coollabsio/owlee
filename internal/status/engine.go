@@ -164,6 +164,27 @@ func saturatingMul(a, b int64) int64 {
 }
 
 func record(ctx context.Context, a *app.App, monitor *Monitor, outcome Outcome, region string, now platform.TimestampMillis) error {
+	tx, err := a.DB.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	next := now.Millis() + saturatingMul(monitor.IntervalSeconds, 1000)
+	done, err := recordIn(ctx, tx, a, monitor, outcome, region, now, next)
+	if err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	done()
+	return nil
+}
+
+// recordIn records a result in the caller's transaction. The caller runs
+// `done` after the commit: it logs the change and sends the alerts.
+func recordIn(ctx context.Context, tx platform.Querier, a *app.App, monitor *Monitor, outcome Outcome, region string,
+	now platform.TimestampMillis, next int64) (done func(), err error) {
 	id := monitor.ID
 	if outcome.Error != nil {
 		cut := truncateBytes(*outcome.Error, maxErrorBytes)
@@ -180,25 +201,14 @@ func record(ctx context.Context, a *app.App, monitor *Monitor, outcome Outcome, 
 		Region:     region,
 		CheckedAt:  now,
 	}
-	next := now.Millis() + saturatingMul(monitor.IntervalSeconds, 1000)
-	if monitor.JobType == JobHeartbeat {
-		if outcome.Status == CheckSuccess || outcome.Status == CheckDegraded {
-			next = heartbeatDeadline(monitor, now).Millis()
-		}
-	}
-	tx, err := a.DB.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
 	if err := insertCheck(ctx, tx, &check); err != nil {
-		return err
+		return nil, err
 	}
-	if err := bumpDaily(ctx, tx, id, now.UnixDay(), outcome.Status, outcome.LatencyMs); err != nil {
-		return err
+	if err := bumpDaily(ctx, tx, id, now.UnixDay(), outcome.Status, outcome.LatencyMs, monitor.JobType != JobHeartbeat); err != nil {
+		return nil, err
 	}
 	if err := saveOutcome(ctx, tx, id, transition.State, transition.ConsecutiveFailures, now.Millis(), next); err != nil {
-		return err
+		return nil, err
 	}
 
 	var notice *announcement
@@ -210,7 +220,7 @@ func record(ctx context.Context, a *app.App, monitor *Monitor, outcome Outcome, 
 		message := fmt.Sprintf("%s%d consecutive failed checks for %s. %s", autoDownPrefix, transition.ConsecutiveFailures, monitor.Name, detail)
 		incidentID, err := openIncident(ctx, tx, monitor, autoTitle(monitor.Name), message, now)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if incidentID != nil {
 			notice = &announcement{event: EventMonitorDown, incidentID: *incidentID, message: message}
@@ -219,7 +229,7 @@ func record(ctx context.Context, a *app.App, monitor *Monitor, outcome Outcome, 
 		message := "Checks for " + monitor.Name + autoRecoveredSuffix
 		incidentID, err := resolveIncident(ctx, tx, id, message, now)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if incidentID != nil {
 			notice = &announcement{event: EventMonitorRecovered, incidentID: *incidentID, message: message}
@@ -230,20 +240,17 @@ func record(ctx context.Context, a *app.App, monitor *Monitor, outcome Outcome, 
 		notice.state = transition.State
 		notice.check = &PayloadCheck{Status: outcome.Status, StatusCode: outcome.StatusCode, LatencyMs: outcome.LatencyMs, Error: outcome.Error}
 		if err := announce(ctx, tx, a, monitor, notice, now); err != nil {
-			return err
+			return nil, err
 		}
 	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-
-	if transition.State != monitor.State {
-		slog.Info("monitor state changed", "monitor", monitor.Name, "from", string(monitor.State), "to", string(transition.State))
-	}
-	if notice != nil {
-		sendDue(ctx, a, now)
-	}
-	return nil
+	return func() {
+		if transition.State != monitor.State {
+			slog.Info("monitor state changed", "monitor", monitor.Name, "from", string(monitor.State), "to", string(transition.State))
+		}
+		if notice != nil {
+			sendDue(ctx, a, now)
+		}
+	}, nil
 }
 
 func openAutoIncident(ctx context.Context, tx platform.Querier, monitorID platform.ID, newestFirst bool) (*platform.ID, error) {
