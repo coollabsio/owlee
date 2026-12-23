@@ -6,10 +6,11 @@ const location = { pathname: "/monitors/42", search: "?tab=checks", assign: (url
 Object.assign(globalThis, { window: { location }, localStorage: { getItem: () => null, setItem: () => {} } });
 
 let api: typeof import("./api").api;
+let returnPath: typeof import("./api").returnPath;
 let ApiError: typeof import("./api").ApiError;
 let queryClient: typeof import("./query-client").queryClient;
 beforeAll(async () => {
-  ({ api, ApiError } = await import("./api"));
+  ({ api, ApiError, returnPath } = await import("./api"));
   ({ queryClient } = await import("./query-client"));
 });
 
@@ -59,4 +60,11 @@ test("a 401 before `me` loads, or from a sign-in endpoint, stays on the page", a
   queryClient.setQueryData(["me"], { id: "u1", workspaces: [] });
   await failure("/api/auth/login");
   expect(assigned).toEqual([]);
+});
+
+test("sign-in returns only to a path on this origin", () => {
+  for (const from of ["/", "/monitors/42?tab=checks", "/errors?q=a//b"]) expect(returnPath(from)).toBe(from);
+  for (const from of [null, "", "monitors", "https://evil.test", "//evil.test", "/\\evil.test", "/\t/evil.test", "/\n\\evil.test"]) {
+    expect(returnPath(from)).toBe("/");
+  }
 });
