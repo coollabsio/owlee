@@ -26,6 +26,7 @@
   import CardText from "@/svelte/components/ui/CardText.svelte";
   import ConfirmDialog from "@/svelte/components/ui/ConfirmDialog.svelte";
   import ErrorText from "@/svelte/components/ui/ErrorText.svelte";
+  import CopyInput from "@/svelte/components/ui/CopyInput.svelte";
   import LayerCard from "@/svelte/components/ui/LayerCard.svelte";
   import NotFound from "@/svelte/components/ui/NotFound.svelte";
   import PageHeader from "@/svelte/components/ui/PageHeader.svelte";
@@ -152,7 +153,7 @@
           <StatusBadge tone={stateTone[monitorState]}>
             {stateLabel[monitorState]}
           </StatusBadge>
-          {#if canEdit}{#if !monitor.agent_id}
+          {#if canEdit}{#if !monitor.agent_id && monitor.job_type !== "heartbeat"}
               <Button variant="primary" onclick={() => run.mutate()} disabled={run.isPending}>
                 {#if run.isPending}
                   <Spinner />Checking…{:else}{"Run check"}{/if}
@@ -175,6 +176,19 @@
         <LayerCard title="Managed by an agent">
           <p class="text-[0.8125rem] text-[var(--ui-fg-dim)]">
             This check is defined in the agent's config file. Change it there and restart the agent.
+          </p>
+        </LayerCard>
+      {/if}
+      {#if monitor.job_type === "heartbeat"}
+        <LayerCard title="Ping" info="The job calls this URL when it finishes. A late or failed ping opens an incident.">
+          {#if monitor.ping_url}
+            <CopyInput value={monitor.ping_url} label="Copy ping URL" />
+          {:else}
+            <p class="text-[0.8125rem] text-[var(--ui-fg-dim)]">The ping URL is shown to editors.</p>
+          {/if}
+          <p class="mt-2 text-[0.8125rem] text-[var(--ui-fg-dim)]">
+            Expect a ping every {monitor.interval_seconds}s, with {monitor.grace_seconds ?? 0}s of grace.
+            {#if monitor.slug} Sentry check-ins use slug <span class="font-mono">{monitor.slug}</span>.{/if}
           </p>
         </LayerCard>
       {/if}
@@ -204,11 +218,17 @@
           {:else}
             <CardText
               title="No checks yet"
-              body={monitor.active
-                ? "The first result appears here in a few seconds."
-                : canEdit
-                  ? "Resume the monitor to run checks."
-                  : "An editor can resume the monitor to run checks."}
+              body={monitor.job_type === "heartbeat"
+                ? monitor.active
+                  ? "The first ping appears here."
+                  : canEdit
+                    ? "Resume the monitor to accept pings."
+                    : "An editor can resume the monitor to accept pings."
+                : monitor.active
+                  ? "The first result appears here in a few seconds."
+                  : canEdit
+                    ? "Resume the monitor to run checks."
+                    : "An editor can resume the monitor to run checks."}
             />
           {/if}
         {:else}

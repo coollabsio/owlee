@@ -143,7 +143,7 @@
 <div class="flex flex-col gap-6">
   <PageHeader
     title="Monitors"
-    info="HTTP and TCP checks from this server. Agents add checks from their own config files."
+    info="HTTP and TCP checks from this server. Heartbeat monitors wait for a ping. Agents add checks from their own config files."
   />
   {#if all.length === 0 && !query.isLoading}
     {#snippet emptyAction()}
@@ -151,7 +151,7 @@
     {/snippet}
     <Empty
       title="No monitors"
-      body="Paste a URL or a host:port. Owlee checks it as soon as you save."
+      body="Paste a URL or a host:port, or create a heartbeat monitor that waits for a ping."
       action={canEdit ? emptyAction : undefined}
     />
   {:else}{#snippet cardActions()}

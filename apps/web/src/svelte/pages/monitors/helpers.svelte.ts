@@ -27,6 +27,8 @@ export type Draft = {
   expected_status: string;
   degraded_after_ms: string;
   failure_threshold: string;
+  grace_seconds: string;
+  slug: string;
   body_contains: string;
   /** Days before the TLS certificate expires at which the check fails. Blank = no check. */
   certificate_days: string;
@@ -50,6 +52,8 @@ export const emptyDraft: Draft = {
   expected_status: "",
   degraded_after_ms: "",
   failure_threshold: "3",
+  grace_seconds: "60",
+  slug: "",
   body_contains: "",
   certificate_days: "",
   headers: [],
@@ -83,6 +87,8 @@ export function draftFrom(monitor: Monitor): Draft {
         ? ""
         : String(monitor.degraded_after_ms),
     failure_threshold: String(monitor.failure_threshold),
+    grace_seconds: String(monitor.grace_seconds ?? 60),
+    slug: monitor.slug ?? "",
     body_contains: typeof body?.target === "string" ? body.target : "",
     certificate_days:
       typeof certificate?.target === "number" ? String(certificate.target) : "",
@@ -97,12 +103,12 @@ export function draftFrom(monitor: Monitor): Draft {
   };
 }
 export function resolved(draft: Draft) {
-  const job_type = draft.type_edited ? draft.job_type : inferType(draft.url);
+  const job_type = draft.type_edited || draft.job_type === "heartbeat" ? draft.job_type : inferType(draft.url);
   const url = normalizeTarget(job_type, draft.url);
   return {
     job_type,
     url,
-    name: draft.name_edited ? draft.name : hostOf(job_type, url),
+    name: draft.name_edited || job_type === "heartbeat" ? draft.name : hostOf(job_type, url),
   };
 }
 export function payload(draft: Draft) {
@@ -140,7 +146,7 @@ export function payload(draft: Draft) {
     degraded_after_ms: draft.degraded_after_ms
       ? Number(draft.degraded_after_ms)
       : null,
-    failure_threshold: Number(draft.failure_threshold),
+    failure_threshold: job_type === "heartbeat" ? 1 : Number(draft.failure_threshold),
     assertions,
     follow_redirects: true,
     active: draft.active,
@@ -149,6 +155,8 @@ export function payload(draft: Draft) {
       .map(({ name, value }) => ({ name, value })),
     body: draft.body,
     clear_body: draft.clear_body,
+    slug: job_type === "heartbeat" ? draft.slug : undefined,
+    grace_seconds: job_type === "heartbeat" ? Number(draft.grace_seconds) : undefined,
   };
 }
 export type ShownState = Monitor["state"] | "paused";
@@ -255,7 +263,10 @@ export function useMonitorLabel() {
     queryFn: () => api<Agent[]>(scope.path("/api/agents")),
   }));
   return (monitor: Monitor) => {
-    const base = `${monitor.check_type.toUpperCase()} · ${monitor.url}`;
+    const base =
+      monitor.job_type === "heartbeat"
+        ? `HEARTBEAT · ${monitor.slug || monitor.url}`
+        : `${monitor.check_type.toUpperCase()} · ${monitor.url}`;
     if (!monitor.agent_id) return base;
     const agent =
       agents.data?.find((agent) => agent.id === monitor.agent_id)?.name ??
@@ -267,6 +278,7 @@ export const intervals = [15, 30, 60, 300, 600, 1800, 3600].map((seconds) => ({
   value: String(seconds),
   label: seconds < 60 ? `${seconds}s` : `${seconds / 60} min`,
 }));
+export const heartbeatIntervals = [...intervals, { value: "86400", label: "24 h" }];
 export const methods = ["GET", "POST", "HEAD", "PUT", "PATCH", "DELETE"].map(
   (method) => ({
     value: method,
