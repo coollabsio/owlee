@@ -25,6 +25,8 @@
   let provider = $state<(typeof providers)[number]>(untrack(() => channel?.provider ?? "email"));
   function setProvider(next: typeof provider) {
     provider = next;
+    // Telegram and ntfy tokens differ; a blank token keeps the saved one.
+    token = "";
   }
   let target = $state(untrack(() => channel?.config.to ?? ""));
 

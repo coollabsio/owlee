@@ -225,7 +225,11 @@ function ChannelForm({ channel, onDone }: { channel?: Channel; onDone: () => voi
     <form className="space-y-3" onSubmit={submit}>
       <Field label="Name" error={fields.name}><Input value={name} onChange={(event) => setName(event.target.value)} required /></Field>
       <Field label="Provider" error={fields.provider}>
-        <Select value={provider} options={providers.map((item) => ({ value: item, label: providerLabel[item] }))} onChange={setProvider} aria-label="Provider" />
+        <Select value={provider} options={providers.map((item) => ({ value: item, label: providerLabel[item] }))} onChange={(next) => {
+          setProvider(next);
+          // Telegram and ntfy tokens differ; a blank token keeps the saved one.
+          setToken("");
+        }} aria-label="Provider" />
       </Field>
       {provider === "telegram" ? (
         <>

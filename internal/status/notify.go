@@ -371,8 +371,8 @@ func telegramFailure(failed *failure, token string) *failure {
 }
 
 // ntfyBody publishes to the JSON endpoint of the server root, so UTF-8 titles
-// need no header encoding. The subject is the title, and ntfy sends a message
-// over 4096 bytes as an attachment.
+// need no header encoding. The subject is the title, which ntfy rejects over
+// 1024 bytes, and ntfy sends a message over 4096 bytes as an attachment.
 func ntfyBody(topic, click string, payload *NotificationPayload) []byte {
 	subject, text := plain(payload)
 	message := strings.TrimLeft(strings.TrimPrefix(text, subject), "\n")
@@ -382,7 +382,11 @@ func ntfyBody(topic, click string, payload *NotificationPayload) []byte {
 	if len(message) > 4000 {
 		message = strings.ToValidUTF8(message[:4000], "")
 	}
-	body := map[string]any{"topic": topic, "title": subject, "message": message, "priority": 3}
+	title := subject
+	if len(title) > 1024 {
+		title = strings.ToValidUTF8(title[:1024], "")
+	}
+	body := map[string]any{"topic": topic, "title": title, "message": message, "priority": 3}
 	switch payload.Event {
 	case EventMonitorDown:
 		body["priority"], body["tags"] = 5, []string{"rotating_light"}

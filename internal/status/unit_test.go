@@ -369,12 +369,20 @@ func TestNtfyBodyMapsTheEventToPriorityTagsAndClick(t *testing.T) {
 		t.Fatalf("incident body = %s", got)
 	}
 	long := strings.Repeat("é", 3000)
-	var body struct{ Message string }
+	var body struct{ Title, Message string }
 	if err := json.Unmarshal(ntfyBody("alerts", "", &NotificationPayload{Event: EventTest, Message: &long}), &body); err != nil {
 		t.Fatal(err)
 	}
 	if len(body.Message) != 4000 || !utf8.ValidString(body.Message) {
 		t.Fatalf("long message has %d bytes, valid %v", len(body.Message), utf8.ValidString(body.Message))
+	}
+	// An issue title of 300 emoji is 1200 bytes, and ntfy rejects a title over 1024 bytes.
+	issue := &NotificationPayload{Event: EventIssueNew, Issue: &PayloadIssue{ShortID: "WEB-1", Title: strings.Repeat("🔥", 300)}}
+	if err := json.Unmarshal(ntfyBody("alerts", "", issue), &body); err != nil {
+		t.Fatal(err)
+	}
+	if len(body.Title) > 1024 || len(body.Title) < 1021 || !utf8.ValidString(body.Title) {
+		t.Fatalf("long title has %d bytes, valid %v", len(body.Title), utf8.ValidString(body.Title))
 	}
 }
 
