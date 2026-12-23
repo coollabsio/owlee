@@ -5,7 +5,8 @@
   import type { Flag, InsightSite } from "@/lib/api";
   import { deleteFlag, listFlags, updateFlag } from "@/lib/api";
   import { useCanEdit } from "@/svelte/lib/workspace.svelte";
-  import { epochIso, fullTime, timeAgo } from "@/lib/utils";
+  import { epochIso, fullTime } from "@/lib/utils";
+  import { timeAgo } from "@/svelte/lib/time.svelte";
   import { asInput } from "./helpers.svelte";
   import DataTable from "@/svelte/components/data-table/DataTable.svelte";
   import Button from "@/svelte/components/ui/Button.svelte";

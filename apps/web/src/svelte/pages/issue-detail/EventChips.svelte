@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { NormalizedEvent } from "@/lib/api";
-  import { fullTime, timeAgo } from "@/lib/utils";
+  import { fullTime } from "@/lib/utils";
+  import { timeAgo } from "@/svelte/lib/time.svelte";
   import { record, stringField } from "./helpers.svelte";
   let { event }: { event: NormalizedEvent } = $props();
   const runtime = $derived(record(event.contexts.runtime));

@@ -1,10 +1,12 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { api } from "@/lib/api";
   import { useCanEdit } from "@/svelte/lib/workspace.svelte";
   import { clock, formatBytes, mergeSegments, replayTimeline } from "@/lib/replay";
   import type { ReplayDetail } from "@/lib/replay";
-  import { cn, fullTime, timeAgo } from "@/lib/utils";
+  import { cn, fullTime } from "@/lib/utils";
+  import { timeAgo } from "@/svelte/lib/time.svelte";
   import { route, navigate } from "@/svelte/lib/router.svelte";
   import { iso, useSegments, kindLabel } from "./helpers.svelte";
   import type { Seek } from "./helpers.svelte";
@@ -63,7 +65,8 @@
     if (hasStartAt) seek = { timeMs: Math.max(0, (startedMs ?? origin) + startAt - origin), key: 0 };
   };
   $effect(() => {
-    if (loaded) seekToStart();
+    // Once: a later part of a live replay can move `origin`.
+    if (loaded) untrack(seekToStart);
   });
   const data = $derived(detail.data!);
   const jump = (atMs: number) => (seek = { timeMs: Math.max(0, atMs - origin), key: (seek?.key ?? 0) + 1 });

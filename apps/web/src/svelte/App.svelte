@@ -2,17 +2,32 @@
   import { QueryClientProvider } from "@tanstack/svelte-query";
   import { queryClient } from "@/lib/query-client";
   import { subscribeSelection, workspaceVersion } from "@/lib/selection";
+  import { untrack } from "svelte";
   import { createSubscriber } from "svelte/reactivity";
   import { route, listen } from "./lib/router.svelte";
   import { match } from "./routes";
   import Empty from "./components/ui/Empty.svelte";
+  import PageError from "./PageError.svelte";
 
   const signedIn = () => import("./SignedIn.svelte");
   const hosted = document.querySelector('meta[name="owlee-status-page"]')?.getAttribute("content");
   const page = $derived(match(hosted ? "/status/" + encodeURIComponent(hosted) : route.pathname));
   const pageKey = $derived(page?.instance?.(page.params) ?? route.pathname);
   const load = $derived(page?.load);
-  const module = $derived(load?.());
+  // A loaded module renders at once. A promise would leave the page empty for a moment, which loses the scroll position
+  // on Back.
+  const loadedModules = new Map<NonNullable<typeof load>, Awaited<ReturnType<NonNullable<typeof load>>>>();
+  const module = $derived.by(() => {
+    void pageKey;
+    if (!load) return;
+    return (
+      loadedModules.get(load) ??
+      load().then((loaded) => {
+        loadedModules.set(load, loaded);
+        return loaded;
+      })
+    );
+  });
   const subscribe = createSubscriber(subscribeSelection);
   const version = $derived.by(() => {
     subscribe();
@@ -22,16 +37,21 @@
   $effect.pre(() => {
     route.params = page?.params ?? {};
   });
+  // A new page opens at the top. On Back and Forward the browser restores the position.
+  $effect.pre(() => {
+    void pageKey;
+    if (untrack(() => route.action) !== "POP") window.scrollTo(0, 0);
+  });
 </script>
 
 {#snippet content()}
   {#key pageKey}
-    <svelte:boundary>
+    <svelte:boundary onerror={(error) => console.error(error)}>
       {#if module}
         {#await module then loaded}
           <loaded.default />
-        {:catch error}
-          <p class="field-error">{error.message}</p>
+        {:catch}
+          <PageError />
         {/await}
       {:else}
         <Empty
@@ -40,9 +60,8 @@
           action={back}
         />
       {/if}
-      {#snippet failed(error, reset)}
-        <p class="field-error">{error instanceof Error ? error.message : "Something went wrong."}</p>
-        <button class="button" onclick={reset}>Try again</button>
+      {#snippet failed()}
+        <PageError />
       {/snippet}
     </svelte:boundary>
   {/key}
@@ -54,8 +73,8 @@
   {:else}
     {#await signedIn() then auth}
       {#key version}<auth.default onboarding={page?.path === "/onboarding"}>{@render content()}</auth.default>{/key}
-    {:catch error}
-      <p class="field-error">{error.message}</p>
+    {:catch}
+      <PageError />
     {/await}
   {/if}
 </QueryClientProvider>

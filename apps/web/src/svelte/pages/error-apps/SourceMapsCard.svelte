@@ -5,7 +5,8 @@
   import type { ErrorApp, SourceMapBundle, SourceMapBundlePage } from "@/lib/api";
   import { useCanEdit } from "@/svelte/lib/workspace.svelte";
   import { formatBytes } from "@/lib/replay";
-  import { fullTime, timeAgo } from "@/lib/utils";
+  import { fullTime } from "@/lib/utils";
+  import { timeAgo } from "@/svelte/lib/time.svelte";
   import { untrack } from "svelte";
   import { route } from "@/svelte/lib/router.svelte";
   import { UPLOAD_STEP } from "./helpers.svelte";

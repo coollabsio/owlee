@@ -21,7 +21,7 @@ function sync(action: string) {
 }
 
 export function navigate(to: string | { pathname: string; search: string }, options: Options = {}) {
-  const url = new URL(typeof to === "string" ? to : to.pathname + "?" + to.search, location.href);
+  const url = new URL(typeof to === "string" ? to : to.pathname + (to.search && "?" + to.search), location.href);
   if (url.origin !== location.origin) return;
   // route.state is a $state proxy, and history cannot clone a proxy.
   const state = $state.snapshot(options.state) ?? null;
@@ -45,7 +45,7 @@ export function listen() {
       const link = event.target instanceof Element && event.target.closest<HTMLAnchorElement>("a[data-route]");
       if (!link || link.target || link.hasAttribute("download") || link.origin !== location.origin) return;
       event.preventDefault();
-      navigate(link.href);
+      navigate(link.href, { replace: link.href === location.href });
     }
     window.addEventListener("popstate", pop);
     document.addEventListener("click", click);

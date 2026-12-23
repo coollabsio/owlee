@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { TelemetrySource } from "@/lib/logs";
-  import { DROP_REASONS, fullTime, timeAgo } from "@/lib/utils";
+  import { DROP_REASONS, fullTime } from "@/lib/utils";
+  import { timeAgo } from "@/svelte/lib/time.svelte";
   let { source }: { source: TelemetrySource } = $props();
   const signals = $derived([
     ["Logs", source.intake.logs],

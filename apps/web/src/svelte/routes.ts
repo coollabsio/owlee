@@ -95,7 +95,7 @@ export function match(pathname: string) {
     const params: Record<string, string> = {};
     if (
       pattern.every((part, i) => {
-        if (!part.startsWith(":")) return part === parts[i];
+        if (!part.startsWith(":")) return part === parts[i].toLowerCase();
         try {
           params[part.slice(1)] = decodeURIComponent(parts[i]);
         } catch {

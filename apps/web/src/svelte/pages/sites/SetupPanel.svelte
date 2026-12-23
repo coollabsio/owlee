@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { InsightSite } from "@/lib/api";
-  import { cn, epochIso, fullTime, timeAgo } from "@/lib/utils";
+  import { cn, epochIso, fullTime } from "@/lib/utils";
+  import { timeAgo } from "@/svelte/lib/time.svelte";
   import { trackerVariants } from "./helpers.svelte";
   import type { TrackerVariant } from "./helpers.svelte";
   import CodeBlock from "@/svelte/components/setup-guide/CodeBlock.svelte";

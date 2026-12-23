@@ -5,7 +5,8 @@
   import { api } from "@/lib/api";
   import type { Check, MonitorDetail } from "@/lib/api";
   import { useCanEdit } from "@/svelte/lib/workspace.svelte";
-  import { fullTime, percent, span, stateLabel } from "@/lib/utils";
+  import { fullTime, percent, stateLabel } from "@/lib/utils";
+  import { span } from "@/svelte/lib/time.svelte";
   import { route, navigate } from "@/svelte/lib/router.svelte";
   import {
     shownState,

@@ -14,7 +14,8 @@
   import { traceLogsPath } from "@/lib/logs";
   import { watchReplayPath } from "@/lib/replay";
   import { tracePath } from "@/lib/traces";
-  import { cn, fullTime, splitTitle, timeAgo } from "@/lib/utils";
+  import { cn, fullTime, splitTitle } from "@/lib/utils";
+  import { timeAgo } from "@/svelte/lib/time.svelte";
   import { route, navigate, setParams } from "@/svelte/lib/router.svelte";
   import type { IssueLocationState, View, SectionKey } from "./helpers.svelte";
   import { ranges, tabs, parseView, viewSearch, statusActions, sections, traceIdOf } from "./helpers.svelte";

@@ -4,7 +4,8 @@
   import type { ErrorApp } from "@/lib/api";
   import { useCanEdit } from "@/svelte/lib/workspace.svelte";
   import { guideFor } from "@/lib/platform-guides";
-  import { fullTime, timeAgo } from "@/lib/utils";
+  import { fullTime } from "@/lib/utils";
+  import { timeAgo } from "@/svelte/lib/time.svelte";
   import { route, navigate } from "@/svelte/lib/router.svelte";
   import { UPLOAD_STEP } from "./helpers.svelte";
   import Stat from "@/svelte/components/charts/Stat.svelte";

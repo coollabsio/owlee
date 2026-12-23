@@ -6,7 +6,8 @@
   import type { ErrorApp } from "@/lib/api";
   import { clock, REPLAY_PRIVACY_TEXT } from "@/lib/replay";
   import type { ReplayPage as ReplayList, ReplaySummary } from "@/lib/replay";
-  import { fullTime, timeAgo } from "@/lib/utils";
+  import { fullTime } from "@/lib/utils";
+  import { timeAgo } from "@/svelte/lib/time.svelte";
   import { useListScope } from "@/svelte/lib/workspace.svelte";
   import { route, setParams } from "@/svelte/lib/router.svelte";
   import { iso, replayPath, filterKeys } from "./helpers.svelte";

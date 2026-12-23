@@ -46,7 +46,12 @@
     );
   const overviewSearch = $derived(viewSearch({ tab: "overview", range: view.range }, landing ?? "overview").toString());
   const overviewLink = $derived(`/analytics/${site?.id}${overviewSearch ? `?${overviewSearch}` : ""}`);
-  const range = $derived(rangeQuery(view.range));
+  // The range ends now. Set it again when the site changes, such as at its first event, and on each click on a tab.
+  const range = $derived.by(() => {
+    void site;
+    void route.key;
+    return rangeQuery(view.range);
+  });
 </script>
 
 {#if query.isLoading || (site && landing == null)}

@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Column } from "@/svelte/components/data-table/helpers.svelte";
   import type { Dashboard, DashboardIssue } from "@/lib/api";
-  import { timeAgo } from "@/lib/utils";
+  import { timeAgo } from "@/svelte/lib/time.svelte";
   import Sparkline from "@/svelte/components/error-charts/Sparkline.svelte";
   import DataTable from "@/svelte/components/data-table/DataTable.svelte";
   import LayerCard from "@/svelte/components/ui/LayerCard.svelte";

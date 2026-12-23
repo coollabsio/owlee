@@ -5,7 +5,8 @@
   import { api } from "@/lib/api";
   import type { Overview } from "@/lib/api";
   import { useCanEdit, useListScope } from "@/svelte/lib/workspace.svelte";
-  import { formatTime, percent, stateLabel, timeAgo } from "@/lib/utils";
+  import { formatTime, percent, stateLabel } from "@/lib/utils";
+  import { timeAgo } from "@/svelte/lib/time.svelte";
   import { tone } from "./helpers.svelte";
   import type { OverviewMonitor } from "./helpers.svelte";
   import UptimeBars from "@/svelte/components/charts/UptimeBars.svelte";

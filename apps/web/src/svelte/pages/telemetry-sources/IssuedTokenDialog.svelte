@@ -24,8 +24,10 @@
       variant="highlighted"
       onclick={() => {
         if (!issued) return;
+        // onClose clears `issued`, so read it first.
+        const { id, token } = issued;
         onClose();
-        navigate(sourcePath(issued.id), { state: { token: issued.token } });
+        navigate(sourcePath(id), { state: { token } });
       }}
     >
       Open setup guide

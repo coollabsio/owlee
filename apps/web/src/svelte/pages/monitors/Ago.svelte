@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { fullTime, timeAgo } from "@/lib/utils";
+  import { fullTime } from "@/lib/utils";
+  import { timeAgo } from "@/svelte/lib/time.svelte";
   let { at }: { at: string | null } = $props();
 </script>
 

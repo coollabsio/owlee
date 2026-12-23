@@ -4,7 +4,7 @@
   import type { Agent, CreatedAgent } from "@/lib/api";
   import { api, deleteAgent } from "@/lib/api";
   import { useCanEdit, useListScope } from "@/svelte/lib/workspace.svelte";
-  import { timeAgo } from "@/lib/utils";
+  import { timeAgo } from "@/svelte/lib/time.svelte";
   import DataTable from "@/svelte/components/data-table/DataTable.svelte";
   import Button from "@/svelte/components/ui/Button.svelte";
   import ConfirmDialog from "@/svelte/components/ui/ConfirmDialog.svelte";

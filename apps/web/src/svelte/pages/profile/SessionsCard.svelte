@@ -2,7 +2,8 @@
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import type { AuthSession } from "@/lib/api";
   import { listSessions, revokeSession } from "@/lib/api";
-  import { formatTime, timeAgo } from "@/lib/utils";
+  import { formatTime } from "@/lib/utils";
+  import { timeAgo } from "@/svelte/lib/time.svelte";
   import Button from "@/svelte/components/ui/Button.svelte";
   import ConfirmDialog from "@/svelte/components/ui/ConfirmDialog.svelte";
   import ErrorText from "@/svelte/components/ui/ErrorText.svelte";

@@ -10,7 +10,8 @@
   import { api, flattenPages, withCursor } from "@/lib/api";
   import type { ErrorApp, Issue, IssueFeed } from "@/lib/api";
   import { useCanEdit, useListScope } from "@/svelte/lib/workspace.svelte";
-  import { cn, fullTime, oneOf, splitTitle, timeAgo } from "@/lib/utils";
+  import { cn, fullTime, oneOf, splitTitle } from "@/lib/utils";
+  import { timeAgo } from "@/svelte/lib/time.svelte";
   import type { IssueLocationState } from "@/svelte/pages/issue-detail/helpers.svelte";
   import { route, navigate, setParams } from "@/svelte/lib/router.svelte";
   import {

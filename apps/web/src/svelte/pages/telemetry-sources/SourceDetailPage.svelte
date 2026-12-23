@@ -4,7 +4,7 @@
   import type { TelemetrySource } from "@/lib/logs";
   import { useCanEdit, useListScope } from "@/svelte/lib/workspace.svelte";
   import { otelEnv, otlpEndpoint } from "@/lib/otel-guides";
-  import { timeAgo } from "@/lib/utils";
+  import { timeAgo } from "@/svelte/lib/time.svelte";
 
   import { route, navigate } from "@/svelte/lib/router.svelte";
   import { quotaLabel } from "./helpers.svelte";

@@ -32,3 +32,8 @@ test("moving between events of one issue keeps the same page instance", () => {
   const other = match("/errors/43/events/17")!;
   expect(other.instance?.(other.params)).not.toBe(issue.instance?.(issue.params));
 });
+
+test("paths match in any case and keep the case of their parameters", () => {
+  expect(match("/Monitors")?.path).toBe("/monitors");
+  expect(match("/Traces/Services/API")?.params).toEqual({ service: "API" });
+});

@@ -5,7 +5,8 @@
   import type { ErrorApp } from "@/lib/api";
   import { useCanEdit, useListScope } from "@/svelte/lib/workspace.svelte";
   import { guideFor } from "@/lib/platform-guides";
-  import { fullTime, timeAgo } from "@/lib/utils";
+  import { fullTime } from "@/lib/utils";
+  import { timeAgo } from "@/svelte/lib/time.svelte";
   import DataTable from "@/svelte/components/data-table/DataTable.svelte";
   import Badge from "@/svelte/components/issue-badge/Badge.svelte";
   import ProjectTag from "@/svelte/components/project/ProjectTag.svelte";

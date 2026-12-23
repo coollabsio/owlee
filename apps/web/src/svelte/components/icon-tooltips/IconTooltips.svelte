@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { on } from "svelte/events";
   import type { Tip } from "./helpers.svelte";
 
   import Portal from "@/svelte/Portal.svelte";
@@ -6,7 +7,7 @@
   let tip = $state<Tip | null>(null);
 
   $effect(() => {
-    let current = $state<HTMLElement | null>(null);
+    let current: HTMLElement | null = null;
     let timer: ReturnType<typeof setTimeout> | undefined;
     function show(event: Event) {
       const target = (event.target as Element | null)?.closest?.<HTMLElement>(".icon-button[aria-label]");
@@ -36,20 +37,19 @@
       clearTimeout(timer);
       tip = null;
     }
-    document.addEventListener("pointerover", show);
-    document.addEventListener("focusin", show);
-    document.addEventListener("pointerout", hide);
-    document.addEventListener("focusout", hide);
-    document.addEventListener("pointerdown", hide);
-    window.addEventListener("scroll", hide, true);
+    // `on` runs a handler outside the current effect. A plain listener runs inside the effect that moves the focus,
+    // which then depends on the state read here, and it cannot write state while Svelte removes a focused element.
+    const off = [
+      on(document, "pointerover", show),
+      on(document, "focusin", show),
+      on(document, "pointerout", hide),
+      on(document, "focusout", hide),
+      on(document, "pointerdown", hide),
+      on(window, "scroll", hide, { capture: true }),
+    ];
     return () => {
       clearTimeout(timer);
-      document.removeEventListener("pointerover", show);
-      document.removeEventListener("focusin", show);
-      document.removeEventListener("pointerout", hide);
-      document.removeEventListener("focusout", hide);
-      document.removeEventListener("pointerdown", hide);
-      window.removeEventListener("scroll", hide, true);
+      off.forEach((remove) => remove());
     };
   });
 </script>

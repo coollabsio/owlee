@@ -58,7 +58,7 @@
 <div class="fixed inset-x-4 bottom-4 z-[100] flex flex-col gap-2 sm:bottom-6 sm:left-auto sm:right-6 sm:w-[356px]">
   {#if found}
     <div role="status" class="notice">
-      New version available<button class="button is-sm" onclick={() => window.location.reload()}>Reload</button>
+      New version available<button class="button is-sm ml-auto" onclick={() => window.location.reload()}>Reload</button>
     </div>
   {/if}
   {#each notices as notice (notice.id)}

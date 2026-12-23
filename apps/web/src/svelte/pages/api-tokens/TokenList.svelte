@@ -2,7 +2,7 @@
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import type { ApiToken } from "@/lib/api";
   import { listApiTokens, revokeApiToken, rotateApiToken, setApiTokenPaused } from "@/lib/api";
-  import { timeAgo } from "@/lib/utils";
+  import { timeAgo } from "@/svelte/lib/time.svelte";
   import { formatDate, isExpired, useWorkspaceResources, resourceSummary, CONFIRM } from "./helpers.svelte";
   import type { Issued } from "./helpers.svelte";
   import Key from "reicon-svelte/icons/Key";

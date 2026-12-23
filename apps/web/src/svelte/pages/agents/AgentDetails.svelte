@@ -2,7 +2,7 @@
   import { createMutation } from "@tanstack/svelte-query";
   import type { Agent } from "@/lib/api";
   import { rotateAgentToken } from "@/lib/api";
-  import { timeAgo } from "@/lib/utils";
+  import { timeAgo } from "@/svelte/lib/time.svelte";
   import Button from "@/svelte/components/ui/Button.svelte";
   import ErrorText from "@/svelte/components/ui/ErrorText.svelte";
   import Spinner from "@/svelte/components/ui/Spinner.svelte";

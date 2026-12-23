@@ -170,9 +170,9 @@
     <nav
       class="flex min-h-0 flex-1 flex-col overflow-y-auto px-3 pb-2"
       onmouseover={showTooltip}
-      onfocus={showTooltip}
+      onfocusin={showTooltip}
       onmouseleave={() => (tooltip = null)}
-      onblur={() => (tooltip = null)}
+      onfocusout={() => (tooltip = null)}
     >
       {@render searchButton()}{@render nav()}
     </nav>

@@ -1,7 +1,8 @@
 <script lang="ts">
   import type { Column } from "@/svelte/components/data-table/helpers.svelte";
   import type { MonitorDetail } from "@/lib/api";
-  import { span, stateLabel } from "@/lib/utils";
+  import { stateLabel } from "@/lib/utils";
+  import { span } from "@/svelte/lib/time.svelte";
   import { statusTone as incidentTone } from "@/svelte/pages/incidents/helpers.svelte";
   import type { MonitorIncident } from "./helpers.svelte";
   import DataTable from "@/svelte/components/data-table/DataTable.svelte";

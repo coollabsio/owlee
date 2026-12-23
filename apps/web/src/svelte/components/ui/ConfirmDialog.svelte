@@ -31,9 +31,8 @@
   } = $props();
 </script>
 
-<Dialog {open} {title} {description} {onClose} className="is-confirm">
-  {#if children || error}{@render children?.()}<ErrorText {error} />
-  {/if}
+{#snippet body()}{@render children?.()}<ErrorText {error} />{/snippet}
+<Dialog {open} {title} {description} {onClose} className="is-confirm" children={children || error ? body : undefined}>
   {#snippet footer()}
     <Button type="button" data-autofocus onclick={onClose}>Cancel</Button><Button
       type="button"
