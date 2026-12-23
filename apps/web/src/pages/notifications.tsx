@@ -7,7 +7,7 @@ import { useCanEdit } from "@/lib/me";
 import { useListScope } from "@/lib/workspace";
 import { formatTime, providerLabel } from "@/lib/utils";
 
-const providers = ["email", "webhook", "slack", "discord", "telegram"] as const;
+const providers = ["email", "webhook", "slack", "discord", "telegram", "ntfy"] as const;
 
 export function NotificationsPage() {
   if (!useCanEdit()) {
@@ -54,7 +54,7 @@ function NotificationChannels() {
             <FilterValue active={providerFilter === channel.provider} label={providerLabel[channel.provider]} onToggle={() => setProviderFilter(providerFilter === channel.provider ? null : channel.provider)}>
               {providerLabel[channel.provider]}
             </FilterValue>{" "}
-            · {channel.config.unreadable ? "Settings unreadable, edit to re-enter" : channel.config.to || channel.config.url_preview || (channel.config.chat_id && `chat ${channel.config.chat_id}`)}
+            · {channel.config.unreadable ? "Settings unreadable, edit to re-enter" : channel.config.to || channel.config.url_preview || (channel.config.chat_id && `chat ${channel.config.chat_id}`) || (channel.config.topic && `${channel.config.server_url}/${channel.config.topic}`)}
           </div>
         </>
       ),
@@ -118,7 +118,7 @@ function NotificationChannels() {
 
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader title="Notifications" info="Email, webhooks, Slack, Discord, and Telegram. Slack and Discord use their incoming-webhook URL; Telegram uses a bot token and a chat ID." />
+      <PageHeader title="Notifications" info="Email, webhooks, Slack, Discord, Telegram, and ntfy. Slack and Discord use their incoming-webhook URL; Telegram uses a bot token and a chat ID; ntfy uses a server URL and a topic." />
       <ErrorText error={test.error} />
       <LayerCard
         title="Channels"
@@ -174,6 +174,8 @@ function ChannelForm({ channel, onDone }: { channel?: Channel; onDone: () => voi
   const [token, setToken] = useState("");
   const [chatId, setChatId] = useState(channel?.config.chat_id ?? "");
   const [threadId, setThreadId] = useState(channel?.config.thread_id ?? "");
+  const [serverUrl, setServerUrl] = useState(channel?.config.server_url ?? "https://ntfy.sh");
+  const [topic, setTopic] = useState(channel?.config.topic ?? "");
   // The form picks one monitor. Keep a wider set made through the API until the user picks another.
   const initialMonitors = channel?.monitor_ids ?? [];
   const [monitorId, setMonitorId] = useState(initialMonitors.length > 1 ? keepMonitors : (initialMonitors[0] ?? ""));
@@ -184,6 +186,8 @@ function ChannelForm({ channel, onDone }: { channel?: Channel; onDone: () => voi
   const saved = channel && channel.provider === provider && !channel.config.unreadable ? channel.config : undefined;
   const keepsUrl = provider !== "email" && saved?.url_preview !== undefined;
   const keepsToken = saved?.has_token === true;
+  // ntfy keeps the saved token only for the server it was saved for.
+  const keepsNtfyToken = keepsToken && serverUrl.trim().replace(/\/+$/, "") === saved?.server_url;
   const save = useMutation({
     mutationFn: () =>
       api<Channel>(channel ? `/api/notifications/${channel.id}` : "/api/notifications", {
@@ -191,7 +195,14 @@ function ChannelForm({ channel, onDone }: { channel?: Channel; onDone: () => voi
         body: JSON.stringify({
           name,
           provider,
-          config: provider === "email" ? { to: target } : provider === "telegram" ? { token, chat_id: chatId, thread_id: threadId } : { url: target, secret },
+          config:
+            provider === "email"
+              ? { to: target }
+              : provider === "telegram"
+                ? { token, chat_id: chatId, thread_id: threadId }
+                : provider === "ntfy"
+                  ? { server_url: serverUrl, topic, token }
+                  : { url: target, secret },
           monitor_ids: monitorId === keepMonitors ? initialMonitors : monitorId ? [monitorId] : [],
           enabled,
           error_issues: errorIssues,
@@ -226,6 +237,18 @@ function ChannelForm({ channel, onDone }: { channel?: Channel; onDone: () => voi
           </Field>
           <Field label="Message thread ID" hint="optional, for a forum topic">
             <Input value={threadId} onChange={(event) => setThreadId(event.target.value)} inputMode="numeric" />
+          </Field>
+        </>
+      ) : provider === "ntfy" ? (
+        <>
+          <Field label="Server URL" hint="ntfy.sh or your own server" error={fields.config}>
+            <Input value={serverUrl} onChange={(event) => setServerUrl(event.target.value)} placeholder="https://ntfy.sh" required />
+          </Field>
+          <Field label="Topic">
+            <Input value={topic} onChange={(event) => setTopic(event.target.value)} placeholder="owlee-alerts" required />
+          </Field>
+          <Field label="Access token" hint={keepsNtfyToken ? "Leave blank to keep the saved token" : "optional"}>
+            <Input type="password" autoComplete="new-password" value={token} onChange={(event) => setToken(event.target.value)} placeholder="tk_…" />
           </Field>
         </>
       ) : (

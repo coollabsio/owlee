@@ -102,7 +102,7 @@ export function fromLocalInput(value: string) {
   return new Date(value).toISOString();
 }
 
-export const providerLabel: Record<Channel["provider"], string> = { email: "Email", webhook: "Webhook", slack: "Slack", discord: "Discord", telegram: "Telegram" };
+export const providerLabel: Record<Channel["provider"], string> = { email: "Email", webhook: "Webhook", slack: "Slack", discord: "Discord", telegram: "Telegram", ntfy: "ntfy" };
 
 export const stateLabel: Record<string, string> = {
   pending: "Pending",

@@ -36,6 +36,10 @@
 
   let threadId = $state(untrack(() => channel?.config.thread_id ?? ""));
 
+  let serverUrl = $state(untrack(() => channel?.config.server_url ?? "https://ntfy.sh"));
+
+  let topic = $state(untrack(() => channel?.config.topic ?? ""));
+
   const initialMonitors = $derived(channel?.monitor_ids ?? []);
   let monitorId = $state(untrack(() => (initialMonitors.length > 1 ? keepMonitors : (initialMonitors[0] ?? ""))));
   function setMonitorId(next: typeof monitorId) {
@@ -56,6 +60,8 @@
   );
   const keepsUrl = $derived(provider !== "email" && saved?.url_preview !== undefined);
   const keepsToken = $derived(saved?.has_token === true);
+  // ntfy keeps the saved token only for the server it was saved for.
+  const keepsNtfyToken = $derived(keepsToken && serverUrl.trim().replace(/\/+$/, "") === saved?.server_url);
   const save = createMutation(() => ({
     mutationFn: () =>
       api<Channel>(channel ? `/api/notifications/${channel.id}` : "/api/notifications", {
@@ -68,7 +74,9 @@
               ? { to: target }
               : provider === "telegram"
                 ? { token, chat_id: chatId, thread_id: threadId }
-                : { url: target, secret },
+                : provider === "ntfy"
+                  ? { server_url: serverUrl, topic, token }
+                  : { url: target, secret },
           monitor_ids: monitorId === keepMonitors ? initialMonitors : monitorId ? [monitorId] : [],
           enabled,
           error_issues: errorIssues,
@@ -121,6 +129,25 @@
       />
     </Field><Field label="Message thread ID" hint="optional, for a forum topic">
       <Input value={threadId} oninput={(event) => (threadId = event.currentTarget.value)} inputmode="numeric" />
+    </Field>
+  {:else if provider === "ntfy"}
+    <Field label="Server URL" hint="ntfy.sh or your own server" error={fields.config}>
+      <Input
+        value={serverUrl}
+        oninput={(event) => (serverUrl = event.currentTarget.value)}
+        placeholder="https://ntfy.sh"
+        required
+      />
+    </Field><Field label="Topic">
+      <Input value={topic} oninput={(event) => (topic = event.currentTarget.value)} placeholder="owlee-alerts" required />
+    </Field><Field label="Access token" hint={keepsNtfyToken ? "Leave blank to keep the saved token" : "optional"}>
+      <Input
+        type="password"
+        autocomplete="new-password"
+        value={token}
+        oninput={(event) => (token = event.currentTarget.value)}
+        placeholder="tk_…"
+      />
     </Field>
   {:else}
     <Field
