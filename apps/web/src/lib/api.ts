@@ -16,6 +16,9 @@ export class ApiError extends Error {
 /** The sign-in page, which returns to `from` afterwards. */
 export const loginPath = (from: string) => `/login?from=${encodeURIComponent(from)}`;
 
+/** Where sign-in returns to: `from` when it is a path on this origin. Browsers read `/\host` as `//host`, and drop tabs and line breaks. */
+export const returnPath = (from: string | null) => (from && /^\/(?![\t\n\r]*[/\\])/.test(from) ? from : "/");
+
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const headers = new Headers(init?.headers);
   if (init?.body && !headers.has("content-type")) {

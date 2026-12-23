@@ -10,6 +10,7 @@ import {
   completeRegistration,
   requestRecovery,
   requestRegistration,
+  returnPath,
   type Meta,
   type User,
 } from "@/lib/api";
@@ -330,8 +331,7 @@ function LoginForm() {
       api<User>("/api/auth/login", { method: "POST", body: JSON.stringify({ email, password }) }),
     onSuccess: () => {
       client.clear();
-      // Only a path on this origin: `//host` would leave it.
-      navigate(from?.startsWith("/") && !from.startsWith("//") ? from : "/", { replace: true });
+      navigate(returnPath(from), { replace: true });
     },
     onError: (error) => {
       setFields(error instanceof ApiError ? (error.fields ?? {}) : {});

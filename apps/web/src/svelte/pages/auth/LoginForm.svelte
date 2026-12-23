@@ -1,6 +1,6 @@
 <script lang="ts">
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
-  import { ApiError, api } from "@/lib/api";
+  import { ApiError, api, returnPath } from "@/lib/api";
   import type { Meta, User } from "@/lib/api";
   import { route, navigate } from "@/svelte/lib/router.svelte";
   import Button from "@/svelte/components/ui/Button.svelte";
@@ -26,8 +26,7 @@
     mutationFn: () => api<User>("/api/auth/login", { method: "POST", body: JSON.stringify({ email, password }) }),
     onSuccess: () => {
       client.clear();
-      // Only a path on this origin: `//host` would leave it.
-      navigate(from?.startsWith("/") && !from.startsWith("//") ? from : "/", { replace: true });
+      navigate(returnPath(from), { replace: true });
     },
     onError: (error) => {
       fields = error instanceof ApiError ? (error.fields ?? {}) : {};
