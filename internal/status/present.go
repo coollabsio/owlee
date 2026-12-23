@@ -161,9 +161,10 @@ func presentMonitor(monitor *Monitor, stats monitorStats, barDays int64, recent 
 			}
 		}
 	}
-	long := Summarize(mine, today, 90)
-	mid := Summarize(mine, today, 30)
-	bars := Summarize(mine, today, barDays)
+	downNow := monitor.State == StateDown
+	long := Summarize(mine, today, 90, downNow)
+	mid := Summarize(mine, today, 30, downNow)
+	bars := Summarize(mine, today, barDays, downNow)
 
 	checkType := CheckTCP
 	if monitor.JobType == JobHTTP {

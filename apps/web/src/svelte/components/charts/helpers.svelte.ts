@@ -1,6 +1,7 @@
 export const barColor: Record<string, string> = {
   up: "bg-[var(--ui-success)]",
   degraded: "bg-[var(--ui-warning)]",
+  partial: "bg-[var(--ui-warning)]",
   down: "bg-[var(--ui-error)]",
   maintenance: "bg-[var(--ui-accent)]",
   empty: "bg-[var(--ui-divider)]",

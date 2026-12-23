@@ -289,7 +289,7 @@ func TestFillsGapsAndExcludesMaintenanceFromTheRatio(t *testing.T) {
 		{Day: 10, Success: 9, Degraded: 1, Maintenance: 4, LatencySum: 1000, LatencyCount: 10},
 		{Day: 11, Failure: 2, LatencySum: 40, LatencyCount: 2},
 	}
-	window := Summarize(stats, 12, 3)
+	window := Summarize(stats, 12, 3, false)
 	if len(window.Days) != 3 || window.Days[0].Status != DayDegraded || window.Days[1].Status != DayDown || window.Days[2].Status != DayEmpty {
 		t.Fatalf("days = %+v", window.Days)
 	}
@@ -301,8 +301,43 @@ func TestFillsGapsAndExcludesMaintenanceFromTheRatio(t *testing.T) {
 	}
 }
 
+func TestDayWithSomeFailedChecksIsAPartialOutage(t *testing.T) {
+	stats := []DailyCount{
+		{Day: 10, Success: 1438, Failure: 2},
+		{Day: 11, Degraded: 5, Failure: 1},
+		{Day: 12, Failure: 3, Maintenance: 2},
+	}
+	window := Summarize(stats, 13, 4, false)
+	want := []DayStatus{DayPartial, DayPartial, DayDown, DayEmpty}
+	for index, day := range window.Days {
+		if day.Status != want[index] {
+			t.Fatalf("day %d = %s, want %s", day.Day, day.Status, want[index])
+		}
+	}
+}
+
+func TestTodayIsDownOnlyWhileTheMonitorIsDown(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		today   DailyCount
+		downNow bool
+		want    DayStatus
+	}{
+		{"down after some good checks", DailyCount{Day: 5, Success: 30, Failure: 4}, true, DayDown},
+		{"recovered", DailyCount{Day: 5, Success: 30, Failure: 4}, false, DayPartial},
+		{"failed but not down yet", DailyCount{Day: 5, Failure: 1}, false, DayPartial},
+		{"down without a check today", DailyCount{Day: 5, Maintenance: 3}, true, DayMaintenance},
+		{"up", DailyCount{Day: 5, Success: 30}, false, DayUp},
+	} {
+		got := Summarize([]DailyCount{test.today}, 5, 1, test.downNow).Days[0].Status
+		if got != test.want {
+			t.Errorf("%s: today = %s, want %s", test.name, got, test.want)
+		}
+	}
+}
+
 func TestMaintenanceOnlyDayHasNoRatio(t *testing.T) {
-	window := Summarize([]DailyCount{{Day: 1, Maintenance: 8}}, 1, 1)
+	window := Summarize([]DailyCount{{Day: 1, Maintenance: 8}}, 1, 1, false)
 	if window.Days[0].Status != DayMaintenance || window.UptimeRatio != nil {
 		t.Fatalf("window = %+v", window)
 	}

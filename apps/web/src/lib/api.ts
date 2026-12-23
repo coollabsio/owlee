@@ -53,7 +53,7 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
 
 export type Bar = {
   day: string;
-  status: "up" | "degraded" | "down" | "maintenance" | "empty" | string;
+  status: "up" | "degraded" | "partial" | "down" | "maintenance" | "empty" | string;
   uptime_ratio: number | null;
   total: number;
   avg_latency_ms: number | null;
