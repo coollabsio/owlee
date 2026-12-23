@@ -167,9 +167,10 @@ func presentMonitor(monitor *Monitor, stats monitorStats, barDays int64, recent 
 			}
 		}
 	}
-	long := Summarize(mine, today, 90)
-	mid := Summarize(mine, today, 30)
-	bars := Summarize(mine, today, barDays)
+	downNow := monitor.State == StateDown
+	long := Summarize(mine, today, 90, downNow)
+	mid := Summarize(mine, today, 30, downNow)
+	bars := Summarize(mine, today, barDays, downNow)
 
 	checkType := CheckTCP
 	if monitor.JobType == JobHTTP {
@@ -521,8 +522,8 @@ func presentChannel(channel *Channel, monitorIDs []platform.ID, deliveries []Del
 }
 
 // maskedConfig shows editors the recipient, the URL's origin, the Telegram
-// chat, and whether a secret is set. Webhook URLs, signing secrets, and bot
-// tokens are credentials.
+// chat, the ntfy server and topic, and whether a secret or token is set.
+// Webhook URLs, signing secrets, and bot and access tokens are credentials.
 func maskedConfig(channel *Channel) map[string]any {
 	if channel.Config == nil {
 		return map[string]any{"unreadable": true}
@@ -538,6 +539,8 @@ func maskedConfig(channel *Channel) map[string]any {
 		return map[string]any{"url_preview": urlPreview(text("url")), "has_secret": text("secret") != ""}
 	case "telegram":
 		return map[string]any{"chat_id": text("chat_id"), "thread_id": text("thread_id"), "has_token": text("token") != ""}
+	case "ntfy":
+		return map[string]any{"server_url": text("server_url"), "topic": text("topic"), "has_token": text("token") != ""}
 	default:
 		return map[string]any{"url_preview": urlPreview(text("url"))}
 	}

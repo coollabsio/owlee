@@ -6,6 +6,7 @@ export const providers = [
   "slack",
   "discord",
   "telegram",
+  "ntfy",
 ] as const;
 export const keepMonitors = "__keep";
 export function deliveryStatus(delivery: Delivery): string {

@@ -53,7 +53,7 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
 
 export type Bar = {
   day: string;
-  status: "up" | "degraded" | "down" | "maintenance" | "empty" | string;
+  status: "up" | "degraded" | "partial" | "down" | "maintenance" | "empty" | string;
   uptime_ratio: number | null;
   total: number;
   avg_latency_ms: number | null;
@@ -230,9 +230,19 @@ export type Delivery = {
 export type Channel = {
   id: string;
   name: string;
-  provider: "email" | "webhook" | "slack" | "discord" | "telegram";
-  /** URLs, secrets, and bot tokens are credentials: the API returns only their origin and whether a secret or token is set. */
-  config: { to?: string; url_preview?: string; has_secret?: boolean; chat_id?: string; thread_id?: string; has_token?: boolean; unreadable?: boolean };
+  provider: "email" | "webhook" | "slack" | "discord" | "telegram" | "ntfy";
+  /** URLs, secrets, and tokens are credentials: the API returns only their origin and whether a secret or token is set. */
+  config: {
+    to?: string;
+    url_preview?: string;
+    has_secret?: boolean;
+    chat_id?: string;
+    thread_id?: string;
+    server_url?: string;
+    topic?: string;
+    has_token?: boolean;
+    unreadable?: boolean;
+  };
   enabled: boolean;
   /** Gets new and regressed error-tracking issues. */
   error_issues: boolean;

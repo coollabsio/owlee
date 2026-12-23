@@ -210,6 +210,21 @@ func TestUsesThreadStackWhenExceptionHasNoFrames(t *testing.T) {
 	equal(t, str(event.Culprit), "checkout::main")
 }
 
+func TestBareListExceptionAndThreadsReadLikeValues(t *testing.T) {
+	exception := `{"type": "*errors.fundamental", "value": "boom", "stacktrace": {"frames": [{"filename": "main.go", "function": "main.run", "lineno": 7, "in_app": true}]}}`
+	thread := `{"current": true, "stacktrace": {"frames": [{"filename": "main.go", "function": "main.main", "lineno": 3}]}}`
+	list := normalizeEvent(mustValue(t, `{"exception": [`+exception+`], "threads": [`+thread+`]}`))
+	values := normalizeEvent(mustValue(t, `{"exception": {"values": [`+exception+`]}, "threads": {"values": [`+thread+`]}}`))
+	equal(t, list.Title, "*errors.fundamental: boom")
+	equal(t, len(list.Exceptions[0].Frames), 1)
+	equal(t, list.Fingerprint, values.Fingerprint)
+	equal(t, storedPayload(list.Raw), storedPayload(values.Raw))
+
+	threadOnly := normalizeEvent(mustValue(t, `{"exception": [{"type": "T", "value": "msg"}], "threads": [`+thread+`]}`))
+	equal(t, threadOnly.Title, "T: msg")
+	equal(t, str(threadOnly.Exceptions[0].Frames[0].Function), "main.main")
+}
+
 func TestRustGroupingIgnoresSDKFramesAndThreadAttachment(t *testing.T) {
 	app := `{"filename": "main.rs", "abs_path": "/workspace/examples/rust/src/main.rs", "function": "owlee_rust_example::main", "lineno": 40, "in_app": true}`
 	sentry := func(hash string) string {

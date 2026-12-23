@@ -4695,7 +4695,7 @@
           "day": { "type": "string", "format": "date" },
           "status": {
             "type": "string",
-            "enum": ["up", "degraded", "down", "maintenance", "empty"]
+            "enum": ["up", "degraded", "partial", "down", "maintenance", "empty"]
           },
           "uptime_ratio": { "type": ["number", "null"] },
           "total": { "type": "integer", "description": "Checks on this day." },
@@ -5217,7 +5217,7 @@
         "properties": {
           "id": { "type": "string", "format": "uuid" },
           "name": { "type": "string" },
-          "provider": { "type": "string", "enum": ["email", "webhook", "slack", "discord", "telegram"] },
+          "provider": { "type": "string", "enum": ["email", "webhook", "slack", "discord", "telegram", "ntfy"] },
           "config": {
             "description": "The masked config. URLs show only their origin, and secrets are never returned.",
             "oneOf": [
@@ -5257,6 +5257,17 @@
                 "additionalProperties": false
               },
               {
+                "description": "`ntfy`",
+                "type": "object",
+                "required": ["server_url", "topic", "has_token"],
+                "properties": {
+                  "server_url": { "type": "string" },
+                  "topic": { "type": "string" },
+                  "has_token": { "type": "boolean" }
+                },
+                "additionalProperties": false
+              },
+              {
                 "description": "The config does not open with the server key.",
                 "type": "object",
                 "required": ["unreadable"],
@@ -5285,7 +5296,7 @@
         "required": ["name", "provider", "config", "monitor_ids"],
         "properties": {
           "name": { "type": "string", "description": "1 to 80 characters." },
-          "provider": { "type": "string", "enum": ["email", "webhook", "slack", "discord", "telegram"] },
+          "provider": { "type": "string", "enum": ["email", "webhook", "slack", "discord", "telegram", "ntfy"] },
           "config": {
             "type": "object",
             "required": [],
@@ -5293,9 +5304,11 @@
               "to": { "type": "string", "description": "`email`: the recipient." },
               "url": { "type": "string", "description": "`webhook`, `slack`, `discord`: an http(s) URL. Blank on update keeps the saved one." },
               "secret": { "type": "string", "description": "`webhook`: the signing secret. Blank on update keeps the saved one." },
-              "token": { "type": "string", "description": "`telegram`: the bot token. Blank on update keeps the saved one." },
+              "token": { "type": "string", "description": "`telegram`: the bot token. `ntfy`: the optional access token, as `tk_...`. Blank on update keeps the saved one; for `ntfy`, only while `server_url` stays the same." },
               "chat_id": { "type": "string", "description": "`telegram`: a user, group, or channel ID, or `@channelname`. Blank on update keeps the saved one." },
-              "thread_id": { "type": "string", "description": "`telegram`: the message thread ID of a forum topic. Blank sends to the main chat." }
+              "thread_id": { "type": "string", "description": "`telegram`: the message thread ID of a forum topic. Blank sends to the main chat." },
+              "server_url": { "type": "string", "description": "`ntfy`: the http(s) URL of the server. Blank uses `https://ntfy.sh`, or on update keeps the saved one." },
+              "topic": { "type": "string", "description": "`ntfy`: up to 64 letters, digits, `-`, or `_`. Blank on update keeps the saved one." }
             },
             "additionalProperties": false
           },
