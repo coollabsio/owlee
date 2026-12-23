@@ -6,7 +6,7 @@ import type { Assertion } from "@/lib/api";
 import type { Monitor } from "@/lib/api";
 import type { Check } from "@/lib/api";
 import type { MonitorDetail } from "@/lib/api";
-import { hostOf } from "@/lib/monitor-target";
+import { checkNumbers, hostOf } from "@/lib/monitor-target";
 import { inferType } from "@/lib/monitor-target";
 import type { JobType } from "@/lib/monitor-target";
 import { normalizeTarget } from "@/lib/monitor-target";
@@ -107,23 +107,40 @@ export function resolved(draft: Draft) {
 }
 export function payload(draft: Draft) {
   const { job_type, url, name } = resolved(draft);
+  const http = job_type === "http";
+  const certificate_days =
+    http && url.startsWith("https://") && draft.certificate_days.trim()
+      ? Number(draft.certificate_days)
+      : null;
+  const numbers = {
+    timeout_ms: Number(draft.timeout_seconds) * 1000,
+    expected_status: draft.expected_status
+      ? Number(draft.expected_status)
+      : null,
+    degraded_after_ms: draft.degraded_after_ms
+      ? Number(draft.degraded_after_ms)
+      : null,
+    failure_threshold: Number(draft.failure_threshold),
+  };
+  // The form hides the expected status of a TCP monitor.
+  checkNumbers({
+    ...numbers,
+    expected_status: http ? numbers.expected_status : null,
+    certificate_days,
+  });
   const assertions: Assertion[] = [];
-  if (job_type === "http" && draft.body_contains.trim()) {
+  if (http && draft.body_contains.trim()) {
     assertions.push({
       type: "body",
       compare: "contains",
       target: draft.body_contains.trim(),
     });
   }
-  if (
-    job_type === "http" &&
-    url.startsWith("https://") &&
-    draft.certificate_days.trim()
-  ) {
+  if (certificate_days !== null) {
     assertions.push({
       type: "certificate",
       compare: "gte",
-      target: Number(draft.certificate_days),
+      target: certificate_days,
     });
   }
   return {
@@ -133,14 +150,7 @@ export function payload(draft: Draft) {
     url,
     method: draft.method,
     interval_seconds: Number(draft.interval_seconds),
-    timeout_ms: Number(draft.timeout_seconds) * 1000,
-    expected_status: draft.expected_status
-      ? Number(draft.expected_status)
-      : null,
-    degraded_after_ms: draft.degraded_after_ms
-      ? Number(draft.degraded_after_ms)
-      : null,
-    failure_threshold: Number(draft.failure_threshold),
+    ...numbers,
     assertions,
     follow_redirects: true,
     active: draft.active,
@@ -282,5 +292,6 @@ export const advancedFields = [
   "degraded_after_ms",
   "failure_threshold",
   "assertions",
+  "certificate_days",
   "description",
 ];

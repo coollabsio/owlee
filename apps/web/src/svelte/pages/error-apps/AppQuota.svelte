@@ -4,7 +4,7 @@
   import { api } from "@/lib/api";
   import type { ErrorApp } from "@/lib/api";
   import { useCanEdit } from "@/svelte/lib/workspace.svelte";
-  import { intakeSummary } from "@/lib/utils";
+  import { intakeSummary } from "@/svelte/lib/time.svelte";
   import { resetWhen } from "./helpers.svelte";
   import Button from "@/svelte/components/ui/Button.svelte";
   import Field from "@/svelte/components/ui/Field.svelte";
@@ -63,6 +63,8 @@
         <Field label="Errors per day">
           <Input
             inputmode="numeric"
+            pattern="[0-9]*"
+            title="A whole number"
             placeholder="Inherit"
             {value}
             oninput={(event) => (value = event.currentTarget.value)}

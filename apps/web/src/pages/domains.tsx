@@ -78,7 +78,8 @@ export function DomainsPage() {
   const wanted = params.get("add");
   // `?add=<host>` opens the domain that covers the host, or a new one for it.
   useEffect(() => {
-    if (!wanted || !domains.data) return;
+    // A cached list can miss a new domain, so wait for the fresh one.
+    if (!wanted || !domains.data || domains.isFetching) return;
     const match = domains.data.find((domain) => wanted === domain.domain || wanted.endsWith(`.${domain.domain}`));
     if (match) setVerifyId(match.id);
     else {
@@ -86,7 +87,7 @@ export function DomainsPage() {
       setOpen(true);
     }
     setParams({}, { replace: true });
-  }, [wanted, domains.data, setParams]);
+  }, [wanted, domains.data, domains.isFetching, setParams]);
   const closeNew = () => setOpen(false);
   const create = useMutation({
     mutationFn: () => api<Domain>("/api/domains", { method: "POST", body: JSON.stringify({ domain: name }) }),

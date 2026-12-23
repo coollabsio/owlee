@@ -8,9 +8,9 @@ import { Button, CardText, Collapsible, ConfirmDialog, Dialog, Empty, ErrorText,
 import { ProjectField, ProjectTag } from "@/components/project";
 import { ApiError, type Agent, api, type Assertion, type CheckOutcome, type Monitor, type Check, type MonitorDetail } from "@/lib/api";
 import { useCanEdit } from "@/lib/me";
-import { hostOf, inferType, type JobType, normalizeTarget } from "@/lib/monitor-target";
+import { checkNumbers, hostOf, inferType, type JobType, normalizeTarget } from "@/lib/monitor-target";
 import { useListScope, useProjectChoice } from "@/lib/workspace";
-import { cn, fullTime, oneOf, percent, providerLabel, span, stateLabel, timeAgo } from "@/lib/utils";
+import { cn, failureCount, fullTime, oneOf, percent, providerLabel, span, stateLabel, timeAgo } from "@/lib/utils";
 import { statusTone as incidentTone } from "@/pages/incidents";
 
 type Draft = {
@@ -94,12 +94,22 @@ function resolved(draft: Draft) {
 
 function payload(draft: Draft) {
   const { job_type, url, name } = resolved(draft);
+  const http = job_type === "http";
+  const certificate_days = http && url.startsWith("https://") && draft.certificate_days.trim() ? Number(draft.certificate_days) : null;
+  const numbers = {
+    timeout_ms: Number(draft.timeout_seconds) * 1000,
+    expected_status: draft.expected_status ? Number(draft.expected_status) : null,
+    degraded_after_ms: draft.degraded_after_ms ? Number(draft.degraded_after_ms) : null,
+    failure_threshold: Number(draft.failure_threshold),
+  };
+  // The form hides the expected status of a TCP monitor.
+  checkNumbers({ ...numbers, expected_status: http ? numbers.expected_status : null, certificate_days });
   const assertions: Assertion[] = [];
-  if (job_type === "http" && draft.body_contains.trim()) {
+  if (http && draft.body_contains.trim()) {
     assertions.push({ type: "body", compare: "contains", target: draft.body_contains.trim() });
   }
-  if (job_type === "http" && url.startsWith("https://") && draft.certificate_days.trim()) {
-    assertions.push({ type: "certificate", compare: "gte", target: Number(draft.certificate_days) });
+  if (certificate_days !== null) {
+    assertions.push({ type: "certificate", compare: "gte", target: certificate_days });
   }
   return {
     name,
@@ -108,10 +118,7 @@ function payload(draft: Draft) {
     url,
     method: draft.method,
     interval_seconds: Number(draft.interval_seconds),
-    timeout_ms: Number(draft.timeout_seconds) * 1000,
-    expected_status: draft.expected_status ? Number(draft.expected_status) : null,
-    degraded_after_ms: draft.degraded_after_ms ? Number(draft.degraded_after_ms) : null,
-    failure_threshold: Number(draft.failure_threshold),
+    ...numbers,
     assertions,
     follow_redirects: true,
     active: draft.active,
@@ -539,7 +546,7 @@ function ProblemBanner({ monitor }: { monitor: MonitorDetail }) {
           <>
             <p className="font-medium text-[var(--ui-fg)]">{error?.error ?? (down ? "The checks are failing." : "The checks are slow.")}</p>
             <p className="text-[var(--ui-fg-dim)]">
-              {monitor.consecutive_failures} of {monitor.failure_threshold} failed checks in a row mark it down.
+              {failureCount(monitor)}
               {error ? <> Last error <Ago at={error.checked_at} />.</> : null}
             </p>
           </>
@@ -657,7 +664,7 @@ const intervals = [15, 30, 60, 300, 600, 1800, 3600].map((seconds) => ({
 }));
 const methods = ["GET", "POST", "HEAD", "PUT", "PATCH", "DELETE"].map((method) => ({ value: method, label: method }));
 
-const advancedFields = ["method", "headers", "body", "expected_status", "timeout_ms", "degraded_after_ms", "failure_threshold", "assertions", "description"];
+const advancedFields = ["method", "headers", "body", "expected_status", "timeout_ms", "degraded_after_ms", "failure_threshold", "assertions", "certificate_days", "description"];
 
 function MonitorDialog({ open, onClose, monitor }: { open: boolean; onClose: () => void; monitor?: MonitorDetail }) {
   const client = useQueryClient();
@@ -825,7 +832,7 @@ function MonitorDialog({ open, onClose, monitor }: { open: boolean; onClose: () 
               </Field>
             ) : null}
             {target.job_type === "http" && target.url.startsWith("https://") ? (
-              <Field label="Certificate expiry" hint="fail when fewer days are left">
+              <Field label="Certificate expiry" hint="fail when fewer days are left" error={fields.certificate_days}>
                 <Input value={draft.certificate_days} onChange={(event) => update({ certificate_days: event.target.value })} inputMode="numeric" placeholder="for example 14" />
               </Field>
             ) : null}

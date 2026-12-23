@@ -265,7 +265,7 @@
           </Field>
         {/if}
         {#if target.job_type === "http" && target.url.startsWith("https://")}
-          <Field label="Certificate expiry" hint="fail when fewer days are left">
+          <Field label="Certificate expiry" hint="fail when fewer days are left" error={fields.certificate_days}>
             <Input
               value={draft.certificate_days}
               oninput={(event) => update({ certificate_days: event.currentTarget.value })}

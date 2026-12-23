@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { MonitorDetail } from "@/lib/api";
-  import { cn } from "@/lib/utils";
+  import { cn, failureCount } from "@/lib/utils";
   import { smallButton } from "./helpers.svelte";
   import Ago from "./Ago.svelte";
   let { monitor }: { monitor: MonitorDetail } = $props();
@@ -26,7 +26,7 @@
         {error?.error ?? (down ? "The checks are failing." : "The checks are slow.")}
       </p>
       <p class="text-[var(--ui-fg-dim)]">
-        {monitor.consecutive_failures} of {monitor.failure_threshold} failed checks in a row mark it down.{#if error}{" "}Last
+        {failureCount(monitor)}{#if error}{" "}Last
           error <Ago at={error.checked_at} />.{/if}
       </p>
     {/if}

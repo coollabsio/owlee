@@ -16,6 +16,15 @@ export class ApiError extends Error {
 /** The sign-in page, which returns to `from` afterwards. */
 export const loginPath = (from: string) => `/login?from=${encodeURIComponent(from)}`;
 
+/** The page to open after sign-in: a path on this origin, else Home. Browsers read `//host` and `/\\host` as another host. */
+export function returnPath(from: string | null) {
+  const { origin } = window.location;
+  if (!from?.startsWith("/") || !URL.canParse(from, origin)) return "/";
+  const url = new URL(from, origin);
+  if (url.origin !== origin || url.pathname.startsWith("//")) return "/";
+  return url.pathname + url.search + url.hash;
+}
+
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const headers = new Headers(init?.headers);
   if (init?.body && !headers.has("content-type")) {

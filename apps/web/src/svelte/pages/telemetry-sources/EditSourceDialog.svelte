@@ -53,6 +53,8 @@
       {:else}
         <Input
           inputmode="numeric"
+          pattern="[0-9]*"
+          title="A whole number"
           placeholder="Inherit"
           {value}
           oninput={(event) => (value = event.currentTarget.value)}

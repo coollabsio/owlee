@@ -575,7 +575,7 @@ function AppQuota({ app }: { app: ErrorApp }) {
       >
         <div className="sm:w-56">
           <Field label="Errors per day">
-            <Input inputMode="numeric" placeholder="Inherit" value={value} onChange={(event) => setValue(event.target.value)} />
+            <Input inputMode="numeric" pattern="[0-9]*" title="A whole number" placeholder="Inherit" value={value} onChange={(event) => setValue(event.target.value)} />
           </Field>
         </div>
         <Button variant="highlighted" type="submit" disabled={save.isPending}>{save.isPending ? <><Spinner />Saving…</> : "Save cap"}</Button>

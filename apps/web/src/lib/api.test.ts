@@ -2,14 +2,15 @@ import { afterEach, beforeAll, expect, test } from "bun:test";
 
 // api.ts reads the page URL, localStorage and fetch; these stand in for the browser.
 const assigned: string[] = [];
-const location = { pathname: "/monitors/42", search: "?tab=checks", assign: (url: string) => assigned.push(url) };
+const location = { origin: "https://owlee.test", pathname: "/monitors/42", search: "?tab=checks", assign: (url: string) => assigned.push(url) };
 Object.assign(globalThis, { window: { location }, localStorage: { getItem: () => null, setItem: () => {} } });
 
 let api: typeof import("./api").api;
+let returnPath: typeof import("./api").returnPath;
 let ApiError: typeof import("./api").ApiError;
 let queryClient: typeof import("./query-client").queryClient;
 beforeAll(async () => {
-  ({ api, ApiError } = await import("./api"));
+  ({ api, ApiError, returnPath } = await import("./api"));
   ({ queryClient } = await import("./query-client"));
 });
 
@@ -59,4 +60,11 @@ test("a 401 before `me` loads, or from a sign-in endpoint, stays on the page", a
   queryClient.setQueryData(["me"], { id: "u1", workspaces: [] });
   await failure("/api/auth/login");
   expect(assigned).toEqual([]);
+});
+
+test("sign-in returns only to a path on this origin", () => {
+  expect(returnPath("/monitors/42?tab=checks#top")).toBe("/monitors/42?tab=checks#top");
+  for (const from of [null, "", "monitors", "https://evil.test/", "javascript:alert(1)", "//evil.test", "/\\evil.test", "/\t/evil.test", "/.//evil.test"]) {
+    expect(returnPath(from)).toBe("/");
+  }
 });

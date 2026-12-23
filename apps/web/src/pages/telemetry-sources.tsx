@@ -262,7 +262,7 @@ function EditSourceDialog({ kind, source, onClose }: { kind: "rename" | "quota";
           {kind === "rename" ? (
             <Input value={value} required onChange={(event) => setValue(event.target.value)} />
           ) : (
-            <Input inputMode="numeric" placeholder="Inherit" value={value} onChange={(event) => setValue(event.target.value)} />
+            <Input inputMode="numeric" pattern="[0-9]*" title="A whole number" placeholder="Inherit" value={value} onChange={(event) => setValue(event.target.value)} />
           )}
         </Field>
         {fieldError ? null : <ErrorText error={save.error} />}

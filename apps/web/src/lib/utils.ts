@@ -74,6 +74,11 @@ export function timeAgo(iso?: string | null) {
   return `${Math.round(hours / 24)}d ago`;
 }
 
+export function failureCount(monitor: { consecutive_failures: number; failure_threshold: number }) {
+  const { consecutive_failures: failed, failure_threshold: threshold } = monitor;
+  return `${failed.toLocaleString()} failed ${failed === 1 ? "check" : "checks"} in a row. The monitor goes down after ${threshold}.`;
+}
+
 export function fullTime(iso?: string | null) {
   if (!iso) return "-";
   return new Intl.DateTimeFormat(undefined, {

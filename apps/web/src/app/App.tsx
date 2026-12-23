@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { type ComponentType, lazy, Suspense } from "react";
+import { type ComponentType, Fragment, lazy, Suspense } from "react";
 import { Link, Navigate, Outlet, Route, Routes, useLocation } from "react-router";
 import { ErrorBoundary } from "@/components/error-boundary";
 import { Empty } from "@/components/ui";
@@ -107,6 +107,12 @@ function RequireWorkspace() {
   );
 }
 
+/** Mounts a page again for each record, so a form never keeps the values of the record before it. */
+function PerRecord() {
+  const { pathname } = useLocation();
+  return <Fragment key={pathname}><Outlet /></Fragment>;
+}
+
 function NotFoundPage() {
   return (
     <Empty
@@ -150,34 +156,23 @@ export function App() {
           <Route index element={<HomePage />} />
           <Route path="status" element={<DashboardPage />} />
           <Route path="monitors" element={<MonitorsPage />} />
-          <Route path="monitors/:id" element={<MonitorDetailPage />} />
           <Route path="pages" element={<PagesPage />} />
-          <Route path="pages/:id" element={<PageEditor />} />
           <Route path="incidents" element={<IncidentsPage />} />
-          <Route path="incidents/:id" element={<IncidentDetailPage />} />
           <Route path="maintenance" element={<MaintenancePage />} />
           <Route path="notifications" element={<NotificationsPage />} />
           <Route path="agents" element={<AgentsPage />} />
           <Route path="analytics" element={<AnalyticsPage />} />
-          <Route path="analytics/:siteId" element={<AnalyticsPage />} />
-          <Route path="analytics/:siteId/visitors/:visitorId" element={<VisitorPage />} />
           <Route path="links" element={<LinksPage />} />
-          <Route path="links/:linkId" element={<LinkDetailPage />} />
           <Route path="domains" element={<DomainsPage />} />
           <Route path="errors" element={<IssuesPage />} />
           <Route path="errors/:id" element={<IssueDetailPage />} />
           <Route path="errors/:id/events/:eventId" element={<IssueDetailPage />} />
           <Route path="errors/apps" element={<ErrorAppsPage />} />
-          <Route path="errors/apps/:id" element={<ErrorAppDetailPage />} />
           <Route path="errors/replays" element={<ReplaysPage />} />
-          <Route path="errors/replays/:appId/:replayId" element={<ReplayPage />} />
           <Route path="logs" element={<LogsPage />} />
           <Route path="traces" element={<TracesPage />} />
           <Route path="traces/services" element={<ServicesPage />} />
-          <Route path="traces/services/:service" element={<ServicePage />} />
           <Route path="sources" element={<SourcesPage />} />
-          <Route path="sources/:id" element={<SourceDetailPage />} />
-          <Route path="traces/:traceId" element={<TracePage />} />
           <Route path="profile" element={<ProfilePage />} />
           <Route path="profile/security" element={<SecurityPage />} />
           <Route path="profile/sessions" element={<SessionsPage />} />
@@ -193,6 +188,19 @@ export function App() {
           <Route path="admin/email" element={<AdminEmailPage />} />
           <Route path="admin/quotas" element={<AdminQuotasPage />} />
           <Route path="admin/storage" element={<AdminStoragePage />} />
+          <Route element={<PerRecord />}>
+            <Route path="monitors/:id" element={<MonitorDetailPage />} />
+            <Route path="pages/:id" element={<PageEditor />} />
+            <Route path="incidents/:id" element={<IncidentDetailPage />} />
+            <Route path="analytics/:siteId" element={<AnalyticsPage />} />
+            <Route path="analytics/:siteId/visitors/:visitorId" element={<VisitorPage />} />
+            <Route path="links/:linkId" element={<LinkDetailPage />} />
+            <Route path="errors/apps/:id" element={<ErrorAppDetailPage />} />
+            <Route path="errors/replays/:appId/:replayId" element={<ReplayPage />} />
+            <Route path="traces/services/:service" element={<ServicePage />} />
+            <Route path="sources/:id" element={<SourceDetailPage />} />
+            <Route path="traces/:traceId" element={<TracePage />} />
+          </Route>
           <Route path="*" element={<NotFoundPage />} />
         </Route>
         </Route>

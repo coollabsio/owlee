@@ -35,7 +35,8 @@
 
   const wanted = $derived(params.get("add"));
   $effect(() => {
-    if (!wanted || !domains.data) return;
+    // A cached list can miss a new domain, so wait for the fresh one.
+    if (!wanted || !domains.data || domains.isFetching) return;
     const match = domains.data.find((domain) => wanted === domain.domain || wanted.endsWith(`.${domain.domain}`));
     if (match) verifyId = match.id;
     else {

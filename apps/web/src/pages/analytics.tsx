@@ -776,7 +776,7 @@ function SiteQuota({ site }: { site: InsightSite }) {
       >
         <div className="sm:w-56">
           <Field label="Events per day">
-            <Input inputMode="numeric" placeholder="Inherit" value={value} onChange={(event) => setValue(event.target.value)} />
+            <Input inputMode="numeric" pattern="[0-9]*" title="A whole number" placeholder="Inherit" value={value} onChange={(event) => setValue(event.target.value)} />
           </Field>
         </div>
         <Button variant="primary" type="submit" disabled={save.isPending}>Save cap</Button>
