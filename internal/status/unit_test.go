@@ -2,6 +2,7 @@ package status
 
 import (
 	"context"
+	"encoding/json"
 	"math"
 	"net"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/coollabsio/owlee/internal/app"
 )
@@ -384,6 +386,78 @@ func TestTelegramFailureHidesTheToken(t *testing.T) {
 	}
 	if telegramFailure(nil, token) != nil {
 		t.Fatal("a sent message has no failure")
+	}
+}
+
+func TestNtfyBodyMapsTheEventToPriorityTagsAndClick(t *testing.T) {
+	down := &NotificationPayload{Event: EventMonitorDown, Monitor: &PayloadMonitor{ID: "m1", Name: "API", URL: "https://api.example.com", State: StateDown}}
+	want := `{"click":"https://owlee.example.com/monitors/m1","message":"Monitor: API (https://api.example.com)\nState: down","priority":5,"tags":["rotating_light"],"title":"[Owlee] API is down","topic":"alerts"}`
+	if got := string(ntfyBody("alerts", "https://owlee.example.com/monitors/m1", down)); got != want {
+		t.Fatalf("down body = %s", got)
+	}
+	recovered := &NotificationPayload{Event: EventMonitorRecovered, Monitor: down.Monitor}
+	if got := string(ntfyBody("alerts", "", recovered)); !strings.Contains(got, `"priority":3,"tags":["white_check_mark"]`) || strings.Contains(got, "click") {
+		t.Fatalf("recovered body = %s", got)
+	}
+	// With no details, the message repeats the title: ntfy sends "triggered" for an empty one.
+	if got := string(ntfyBody("alerts", "", &NotificationPayload{Event: EventIncidentUpdated})); !strings.Contains(got, `"message":"[Owlee] Incident update: Owlee","priority":4,`) {
+		t.Fatalf("incident body = %s", got)
+	}
+	long := strings.Repeat("é", 3000)
+	var body struct{ Title, Message string }
+	if err := json.Unmarshal(ntfyBody("alerts", "", &NotificationPayload{Event: EventTest, Message: &long}), &body); err != nil {
+		t.Fatal(err)
+	}
+	if len(body.Message) != 4000 || !utf8.ValidString(body.Message) {
+		t.Fatalf("long message has %d bytes, valid %v", len(body.Message), utf8.ValidString(body.Message))
+	}
+	// An issue title of 300 emoji is 1200 bytes, and ntfy rejects a title over 1024 bytes.
+	issue := &NotificationPayload{Event: EventIssueNew, Issue: &PayloadIssue{ShortID: "WEB-1", Title: strings.Repeat("🔥", 300)}}
+	if err := json.Unmarshal(ntfyBody("alerts", "", issue), &body); err != nil {
+		t.Fatal(err)
+	}
+	if len(body.Title) > 1024 || len(body.Title) < 1021 || !utf8.ValidString(body.Title) {
+		t.Fatalf("long title has %d bytes, valid %v", len(body.Title), utf8.ValidString(body.Title))
+	}
+}
+
+func TestNtfyFailureNamesWhatToCheck(t *testing.T) {
+	for status, want := range map[int]string{
+		http.StatusUnauthorized: "ntfy returned HTTP 401 Unauthorized. Check the access token and the access rules of the topic.",
+		http.StatusNotFound:     "ntfy returned HTTP 404 Not Found. Check the server URL.",
+		http.StatusBadRequest:   "ntfy returned HTTP 400 Bad Request",
+	} {
+		if failed := ntfyFailure(httpFailure(status, "ntfy")); failed.reason != want {
+			t.Errorf("%d: %q", status, failed.reason)
+		}
+	}
+	if ntfyFailure(nil) != nil {
+		t.Fatal("a sent message has no failure")
+	}
+}
+
+func TestValidateNtfyChannel(t *testing.T) {
+	validate := func(config string) (*Channel, error) {
+		return validateChannel(&channelBody{Name: "Push", Provider: "ntfy", Config: []byte(config)}, nil, false)
+	}
+	channel, err := validate(`{"topic":"owlee-alerts"}`)
+	if err != nil || channel.Config["server_url"] != "https://ntfy.sh" || channel.Config["token"] != "" {
+		t.Fatalf("default server: %v %v", channel, err)
+	}
+	for _, config := range []string{
+		`{"topic":"has space"}`,
+		`{"topic":"` + strings.Repeat("a", 65) + `"}`,
+		`{"topic":"a","token":"abc"}`,
+		`{"topic":"a","token":"tk_a/b"}`,
+		`{"topic":"a","server_url":"ftp://ntfy.sh"}`,
+		`{"topic":"a","server_url":"https://user:pw@ntfy.sh"}`,
+		`{"topic":"a","server_url":"https://ntfy.sh/?auth=x"}`,
+		`{"topic":"a","server_url":"https://ntfy.sh#x"}`,
+		`{"topic":"a","server_url":"http://127.0.0.1"}`,
+	} {
+		if _, err := validate(config); err == nil {
+			t.Errorf("%s was accepted", config)
+		}
 	}
 }
 

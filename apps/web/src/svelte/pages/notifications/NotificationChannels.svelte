@@ -95,7 +95,7 @@
       {providerLabel[channel.provider]}
     </FilterValue>{" "}· {channel.config.unreadable
       ? "Settings unreadable, edit to re-enter"
-      : channel.config.to || channel.config.url_preview || (channel.config.chat_id && `chat ${channel.config.chat_id}`)}
+      : channel.config.to || channel.config.url_preview || (channel.config.chat_id && `chat ${channel.config.chat_id}`) || (channel.config.topic && `${channel.config.server_url}/${channel.config.topic}`)}
   </div>
 {/snippet}
 {#snippet scopeCell(channel: Channel)}{channel.monitor_ids.length === 0
@@ -133,7 +133,7 @@
 <div class="flex flex-col gap-6">
   <PageHeader
     title="Notifications"
-    info="Email, webhooks, Slack, Discord, and Telegram. Slack and Discord use their incoming-webhook URL; Telegram uses a bot token and a chat ID."
+    info="Email, webhooks, Slack, Discord, Telegram, and ntfy. Slack and Discord use their incoming-webhook URL; Telegram uses a bot token and a chat ID; ntfy uses a server URL and a topic."
   /><ErrorText error={test.error} /><LayerCard
     title="Channels"
     description={query.data ? `${all.length} total` : undefined}

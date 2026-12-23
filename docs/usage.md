@@ -37,7 +37,15 @@ Telegram channels send through a bot:
 3. Find the chat ID. A group ID is a negative number. A public channel can use `@channelname`. For a forum topic in a supergroup, also set the message thread ID.
 4. Use `Send test` on the channel. A wrong chat ID, or a bot that is not in the chat, shows in the delivery error.
 
-In production, webhook, Slack, and Discord channels refuse private and other non-public addresses. To send to a receiver on your own network, set `OWLEE_ALLOW_PRIVATE_WEBHOOKS=true`.
+ntfy channels publish to `https://ntfy.sh` or to your own ntfy server:
+
+1. Enter the server URL and a topic. On `ntfy.sh`, anyone who knows the topic name can read it, so use a name that is hard to guess, or protect the topic.
+2. If the topic is protected, enter an access token (`tk_...`). Owlee sends it as `Authorization: Bearer`. When you change the server URL, enter the token again.
+3. Use `Send test` on the channel. A wrong token or topic access rules, or a wrong server URL, shows in the delivery error.
+
+Down alerts have the urgent priority, new and regressed errors and incident updates have the high priority, and the other alerts have the default priority. A tap on the notification opens the issue or the monitor in Owlee.
+
+In production, webhook, Slack, Discord, and ntfy channels refuse private and other non-public addresses. To send to a receiver on your own network, set `OWLEE_ALLOW_PRIVATE_WEBHOOKS=true`.
 
 ## Agents
 
