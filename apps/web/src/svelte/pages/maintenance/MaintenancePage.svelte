@@ -4,7 +4,7 @@
   import { api } from "@/lib/api";
   import type { Maintenance } from "@/lib/api";
   import { useCanEdit, useListScope } from "@/svelte/lib/workspace.svelte";
-  import { formatTime } from "@/lib/utils";
+  import { formatWindow } from "@/lib/utils";
   import DataTable from "@/svelte/components/data-table/DataTable.svelte";
   import Button from "@/svelte/components/ui/Button.svelte";
   import ConfirmDialog from "@/svelte/components/ui/ConfirmDialog.svelte";
@@ -85,10 +85,10 @@
   </div>
   <div class="truncate text-[0.6875rem] text-[var(--ui-fg-faint)]">{item.message || "-"}</div>
   <div class="text-[0.6875rem] text-[var(--ui-fg-faint)] md:hidden">
-    {formatTime(item.starts_at)} - {formatTime(item.ends_at)}
+    {formatWindow(item)}
   </div>
 {/snippet}
-{#snippet whenCell(item: Maintenance)}{formatTime(item.starts_at)} - {formatTime(item.ends_at)}{/snippet}
+{#snippet whenCell(item: Maintenance)}{formatWindow(item)}{/snippet}
 {#snippet statusCell(item: Maintenance)}
   <FilterValue
     active={activeFilter === item.active}

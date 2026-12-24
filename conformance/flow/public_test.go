@@ -54,7 +54,7 @@ func TestPublicIncidentsCarryNoInternalIDsOrMonitorNames(t *testing.T) {
 		t.Fatalf("monitor name leaked: %s", text)
 	}
 	eqStrings(t, "public maintenance keys", keys(t, public.At("maintenances.0")),
-		[]string{"active", "ends_at", "id", "message", "starts_at", "title"})
+		[]string{"active", "ends_at", "id", "message", "repeat", "starts_at", "title"})
 }
 
 func TestPublicPageCountsOnlyItsMonitorsAndLimitsEachAddress(t *testing.T) {

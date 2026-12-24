@@ -63,8 +63,8 @@ test("a 401 before `me` loads, or from a sign-in endpoint, stays on the page", a
 });
 
 test("sign-in returns only to a path on this origin", () => {
-  expect(returnPath("/monitors/42?tab=checks#top")).toBe("/monitors/42?tab=checks#top");
-  for (const from of [null, "", "monitors", "https://evil.test/", "javascript:alert(1)", "//evil.test", "/\\evil.test", "/\t/evil.test", "/.//evil.test"]) {
+  for (const from of ["/", "/monitors/42?tab=checks#top", "/errors?q=a//b"]) expect(returnPath(from)).toBe(from);
+  for (const from of [null, "", "monitors", "https://evil.test/", "javascript:alert(1)", "//evil.test", "/\\evil.test", "/\t/evil.test", "/\n\\evil.test", "/.//evil.test"]) {
     expect(returnPath(from)).toBe("/");
   }
 });

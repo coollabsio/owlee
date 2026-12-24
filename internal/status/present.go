@@ -161,9 +161,10 @@ func presentMonitor(monitor *Monitor, stats monitorStats, barDays int64, recent 
 			}
 		}
 	}
-	long := Summarize(mine, today, 90)
-	mid := Summarize(mine, today, 30)
-	bars := Summarize(mine, today, barDays)
+	downNow := monitor.State == StateDown
+	long := Summarize(mine, today, 90, downNow)
+	mid := Summarize(mine, today, 30, downNow)
+	bars := Summarize(mine, today, barDays, downNow)
 
 	checkType := CheckTCP
 	if monitor.JobType == JobHTTP {
@@ -430,6 +431,7 @@ type maintenanceResponse struct {
 	Message    string                   `json:"message"`
 	StartsAt   platform.TimestampMillis `json:"starts_at"`
 	EndsAt     platform.TimestampMillis `json:"ends_at"`
+	Repeat     Repeat                   `json:"repeat"`
 	MonitorIDs []platform.ID            `json:"monitor_ids"`
 	Active     bool                     `json:"active"`
 }
@@ -439,16 +441,19 @@ func presentMaintenance(maintenance *Maintenance, now platform.TimestampMillis) 
 	if monitorIDs == nil {
 		monitorIDs = []platform.ID{}
 	}
+	// A repeating window shows its current or next run, so a save of the view keeps the same runs.
+	starts, ends := maintenance.Occurrence(now)
 	return maintenanceResponse{
 		ID:         maintenance.ID,
 		ProjectID:  maintenance.ProjectID,
 		PageID:     maintenance.PageID,
 		Title:      maintenance.Title,
 		Message:    maintenance.Message,
-		StartsAt:   maintenance.StartsAt,
-		EndsAt:     maintenance.EndsAt,
+		StartsAt:   starts,
+		EndsAt:     ends,
+		Repeat:     maintenance.Repeat,
 		MonitorIDs: monitorIDs,
-		Active:     maintenance.StartsAt <= now && maintenance.EndsAt >= now,
+		Active:     starts <= now && ends >= now,
 	}
 }
 
@@ -459,6 +464,7 @@ type publicMaintenance struct {
 	Message  string                   `json:"message"`
 	StartsAt platform.TimestampMillis `json:"starts_at"`
 	EndsAt   platform.TimestampMillis `json:"ends_at"`
+	Repeat   Repeat                   `json:"repeat"`
 	Active   bool                     `json:"active"`
 }
 
@@ -507,8 +513,8 @@ func presentChannel(channel *Channel, monitorIDs []platform.ID, deliveries []Del
 }
 
 // maskedConfig shows editors the recipient, the URL's origin, the Telegram
-// chat, and whether a secret is set. Webhook URLs, signing secrets, and bot
-// tokens are credentials.
+// chat, the ntfy server and topic, and whether a secret or token is set.
+// Webhook URLs, signing secrets, and bot and access tokens are credentials.
 func maskedConfig(channel *Channel) map[string]any {
 	if channel.Config == nil {
 		return map[string]any{"unreadable": true}
@@ -524,6 +530,8 @@ func maskedConfig(channel *Channel) map[string]any {
 		return map[string]any{"url_preview": urlPreview(text("url")), "has_secret": text("secret") != ""}
 	case "telegram":
 		return map[string]any{"chat_id": text("chat_id"), "thread_id": text("thread_id"), "has_token": text("token") != ""}
+	case "ntfy":
+		return map[string]any{"server_url": text("server_url"), "topic": text("topic"), "has_token": text("token") != ""}
 	default:
 		return map[string]any{"url_preview": urlPreview(text("url"))}
 	}

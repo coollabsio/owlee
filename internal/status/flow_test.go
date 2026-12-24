@@ -1145,7 +1145,27 @@ func TestFlowPublicIncidentsCarryNoInternalIDsOrMonitorNames(t *testing.T) {
 			"Automatic checks for Payments are failing.", "A disk is full.",
 		}, "public messages")
 		lacks(t, show(at(public, "incidents")), "billing-db-primary", "public incidents")
-		is(t, keys(at(public, "maintenances", 0)), []string{"active", "ends_at", "id", "message", "starts_at", "title"}, "public maintenance keys")
+		is(t, keys(at(public, "maintenances", 0)), []string{"active", "ends_at", "id", "message", "repeat", "starts_at", "title"}, "public maintenance keys")
+	})
+}
+
+func TestFlowRenamedMonitorRenamesItsStatusPageComponent(t *testing.T) {
+	apptest.Each(t, func(t *testing.T, env *apptest.Env) {
+		ada := env.EditorSession(t)
+		id := failingMonitor(t, env, &ada, "billing.internal.example.com")
+		pageSlug := slug("billing")
+		create(t, env, &ada, "/api/pages", obj{"project_id": ada.ProjectID, "title": "Billing", "slug": pageSlug, "published": true, "monitor_ids": []string{id}})
+
+		code, body := call(t, env, &ada, "PUT", "/api/monitors/"+id, obj{
+			"name": "Billing API", "job_type": "http", "url": "http://127.0.0.1:9/health", "timeout_ms": 2000, "failure_threshold": 1,
+		})
+		wantCode(t, code, 200, body, "rename monitor")
+
+		code, public := call(t, env, nil, "GET", "/api/public/"+pageSlug, nil)
+		wantCode(t, code, 200, public, "public page")
+		is(t, at(public, "components", 0, "name"), "Billing API", "component name")
+		is(t, at(public, "open_incidents", 0, "title"), "Billing API is down", "open incident title")
+		lacks(t, show(public), "billing.internal.example.com", "public page")
 	})
 }
 

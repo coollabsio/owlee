@@ -422,3 +422,71 @@ func TestTestNotificationsAreLimitedPerChannelAndPerUser(t *testing.T) {
 		test(addChannel(t, env, &session, url+"/hook", ""), 429)
 	})
 }
+
+// An ntfy channel publishes JSON to the server root with the access token as a
+// bearer header. The token is never returned, and a new server URL drops it.
+func TestNtfyPublishesJSONWithTheTokenAndKeepsItOnlyForTheSameServer(t *testing.T) {
+	apptest.Each(t, func(t *testing.T, env *apptest.Env) {
+		session := env.EditorSession(t)
+		type publish struct {
+			Path, Authorization string
+			Body                map[string]any
+		}
+		got := make(chan publish, 4)
+		listener := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var body map[string]any
+			json.NewDecoder(r.Body).Decode(&body)
+			got <- publish{Path: r.URL.Path, Authorization: r.Header.Get("Authorization"), Body: body}
+			if r.Header.Get("Authorization") == "" {
+				w.WriteHeader(http.StatusForbidden)
+			}
+		}))
+		t.Cleanup(listener.Close)
+		next := func() publish {
+			t.Helper()
+			select {
+			case one := <-got:
+				return one
+			case <-time.After(5 * time.Second):
+				t.Fatal("ntfy was not called")
+				return publish{}
+			}
+		}
+
+		channel := post(t, env, &session, "POST", "/api/notifications",
+			`{"name":"Push","provider":"ntfy","monitor_ids":[],"config":{"server_url":"`+listener.URL+`/","topic":"owlee-alerts","token":"tk_abc123"}}`, 201)
+		id := channel["id"].(string)
+		config := channel["config"].(map[string]any)
+		if config["server_url"] != listener.URL || config["topic"] != "owlee-alerts" || config["has_token"] != true || config["token"] != nil {
+			t.Fatalf("config = %v", config)
+		}
+		post(t, env, &session, "POST", "/api/notifications/"+id+"/test", "", 200)
+		one := next()
+		if one.Path != "/" || one.Authorization != "Bearer tk_abc123" || one.Body["topic"] != "owlee-alerts" ||
+			one.Body["title"] != "[Owlee] Test notification for Owlee" || one.Body["priority"] != 3.0 {
+			t.Fatalf("publish = %+v", one)
+		}
+
+		// A blank token keeps the saved one for the same server.
+		update := `{"name":"Push","provider":"ntfy","monitor_ids":[],"config":{"server_url":"%s","topic":"owlee-alerts","token":""}}`
+		post(t, env, &session, "PUT", "/api/notifications/"+id, strings.Replace(update, "%s", listener.URL, 1), 200)
+		post(t, env, &session, "POST", "/api/notifications/"+id+"/test", "", 200)
+		if one := next(); one.Authorization != "Bearer tk_abc123" {
+			t.Fatalf("same server: authorization %q", one.Authorization)
+		}
+
+		// Another server URL for the same host still drops it.
+		changed := post(t, env, &session, "PUT", "/api/notifications/"+id, strings.Replace(update, "%s", listener.URL+"/ntfy", 1), 200)
+		if changed["config"].(map[string]any)["has_token"] != false {
+			t.Fatalf("new server kept the token: %v", changed["config"])
+		}
+		post(t, env, &session, "POST", "/api/notifications/"+id+"/test", "", 200)
+		if one := next(); one.Path != "/ntfy/" || one.Authorization != "" {
+			t.Fatalf("new server: %+v", one)
+		}
+		list := deliveries(t, env, &session, 3)
+		if want := "ntfy returned HTTP 403 Forbidden. Check the access token and the access rules of the topic."; text(list[0].Error) != want {
+			t.Fatalf("delivery = %+v", list[0])
+		}
+	})
+}

@@ -3,10 +3,10 @@ import { type FormEvent, useState } from "react";
 import { type Column, DataTable } from "@/components/data-table";
 import { Button, ConfirmDialog, Dialog, ErrorText, Field, FilterChips, FilterValue, Input, LayerCard, PageHeader, RowActions, Select, Spinner, StatusBadge, Textarea } from "@/components/ui";
 import { ProjectField, ProjectTag } from "@/components/project";
-import { ApiError, api, type Maintenance, type Monitor, type StatusPage } from "@/lib/api";
+import { ApiError, api, type Maintenance, type MaintenanceRepeat, type Monitor, type StatusPage } from "@/lib/api";
 import { useCanEdit } from "@/lib/me";
 import { useListScope, useProjectChoice } from "@/lib/workspace";
-import { formatTime, fromLocalInput, toLocalInput } from "@/lib/utils";
+import { formatWindow, fromLocalInput, repeatOptions, toLocalInput } from "@/lib/utils";
 
 export function MaintenancePage() {
   const client = useQueryClient();
@@ -38,7 +38,7 @@ export function MaintenancePage() {
         <>
           <div className="font-medium text-[var(--ui-fg)]">{item.title}<ProjectTag id={item.project_id} /></div>
           <div className="truncate text-[0.6875rem] text-[var(--ui-fg-faint)]">{item.message || "-"}</div>
-          <div className="text-[0.6875rem] text-[var(--ui-fg-faint)] md:hidden">{formatTime(item.starts_at)} - {formatTime(item.ends_at)}</div>
+          <div className="text-[0.6875rem] text-[var(--ui-fg-faint)] md:hidden">{formatWindow(item)}</div>
         </>
       ),
     },
@@ -48,7 +48,7 @@ export function MaintenancePage() {
       className: "hidden md:table-cell",
       cellClassName: "whitespace-nowrap",
       sort: (item) => Date.parse(item.starts_at),
-      cell: (item) => <>{formatTime(item.starts_at)} - {formatTime(item.ends_at)}</>,
+      cell: (item) => <>{formatWindow(item)}</>,
     },
     {
       key: "status",
@@ -137,6 +137,7 @@ function WindowForm({ item, onDone }: { item?: Maintenance; onDone: () => void }
   const [monitorId, setMonitorId] = useState(initialMonitors.length > 1 ? keepMonitors : (initialMonitors[0] ?? ""));
   const [starts, setStarts] = useState(toLocalInput(item?.starts_at));
   const [ends, setEnds] = useState(() => toLocalInput(item?.ends_at ?? new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString()));
+  const [repeat, setRepeat] = useState<MaintenanceRepeat>(item?.repeat ?? "none");
   const [fields, setFields] = useState<Record<string, string>>({});
   const save = useMutation({
     mutationFn: () =>
@@ -149,6 +150,7 @@ function WindowForm({ item, onDone }: { item?: Maintenance; onDone: () => void }
           monitor_ids: monitorId === keepMonitors ? initialMonitors : monitorId ? [monitorId] : [],
           starts_at: fromLocalInput(starts),
           ends_at: fromLocalInput(ends),
+          repeat,
           project_id: projectId,
         }),
       }),
@@ -192,6 +194,9 @@ function WindowForm({ item, onDone }: { item?: Maintenance; onDone: () => void }
       </Field>
       <Field label="Starts" error={fields.starts_at}><Input type="datetime-local" value={starts} onChange={(event) => setStarts(event.target.value)} required /></Field>
       <Field label="Ends" error={fields.ends_at}><Input type="datetime-local" value={ends} onChange={(event) => setEnds(event.target.value)} required /></Field>
+      <Field label="Repeat" error={fields.repeat}>
+        <Select value={repeat} options={repeatOptions} onChange={setRepeat} aria-label="Repeat" />
+      </Field>
       <ErrorText error={save.error} />
       <div className="flex justify-end pt-1">
         <Button type="submit" variant="primary" disabled={save.isPending || !pageId}>{save.isPending ? <><Spinner />Saving…</> : item ? "Save" : "Schedule"}</Button>

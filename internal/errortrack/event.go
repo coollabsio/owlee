@@ -126,6 +126,7 @@ func normalizeEvent(raw any) *normalizedEvent {
 	if !ok {
 		event = map[string]any{"message": "Unparsed event", "extra": map[string]any{"payload": raw}}
 	}
+	wrapValues(event, "exception", "threads")
 	exceptions := parseExceptions(event)
 	attachThreadStack(event, exceptions)
 	message := messageOf(event)
@@ -334,6 +335,16 @@ func culpritOf(event map[string]any, exceptions []exceptionInfo) *string {
 		}
 	}
 	return nil
+}
+
+// wrapValues rewrites a bare list, as sentry-go sends `exception`, to the
+// `{"values": [...]}` form that the rest of intake reads. The protocol allows both.
+func wrapValues(event map[string]any, keys ...string) {
+	for _, key := range keys {
+		if list, ok := event[key].([]any); ok {
+			event[key] = map[string]any{"values": list}
+		}
+	}
 }
 
 func parseExceptions(event map[string]any) []exceptionInfo {

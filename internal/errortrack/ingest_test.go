@@ -231,6 +231,16 @@ func TestEnvelopeStoresOneEvent(t *testing.T) {
 	})
 }
 
+func TestSentryGoListExceptionIsStored(t *testing.T) {
+	each(t, func(t *testing.T, env *apptest.Env) {
+		session := env.EditorSession(t)
+		target := createApp(t, env, &session, "Go")
+		event := []byte(`{"event_id":"` + hexID() + `","platform":"go","exception":[{"type":"T","value":"msg"}]}`)
+		equal(t, postEvent(t, env, target, envelope(event)).status, 200)
+		equal(t, text(firstIssue(t, env, &session, target.id), "title"), "T: msg")
+	})
+}
+
 func TestEventIDsDoNotCollideAcrossApps(t *testing.T) {
 	each(t, func(t *testing.T, env *apptest.Env) {
 		session := env.EditorSession(t)

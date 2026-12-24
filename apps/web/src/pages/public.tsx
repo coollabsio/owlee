@@ -4,7 +4,7 @@ import { useParams } from "react-router";
 import { UptimeBars } from "@/components/charts";
 import { Empty, LayerCard, LoadMore, Skeleton, StatusBadge } from "@/components/ui";
 import { ApiError, api, flattenPages, withCursor, type Paged, type PublicIncident, type PublicPage } from "@/lib/api";
-import { formatTime, percent, stateLabel } from "@/lib/utils";
+import { formatTime, formatWindow, percent, stateLabel } from "@/lib/utils";
 
 type Tone = "neutral" | "success" | "warning" | "error" | "info";
 
@@ -116,7 +116,7 @@ export function PublicStatusPage({ slug: hostedSlug }: { slug?: string }) {
                     <StatusBadge tone={item.active ? "info" : "neutral"}>{item.active ? "In progress" : "Scheduled"}</StatusBadge>
                   </div>
                   {item.message ? <p className="mt-1 text-[0.8125rem] text-[var(--ui-fg-dim)]">{item.message}</p> : null}
-                  <p className="mt-1 text-[0.6875rem] text-[var(--ui-fg-faint)]">{formatTime(item.starts_at)} - {formatTime(item.ends_at)}</p>
+                  <p className="mt-1 text-[0.6875rem] text-[var(--ui-fg-faint)]">{formatWindow(item)}</p>
                 </li>
               ))}
             </ul>

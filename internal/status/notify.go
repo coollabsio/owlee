@@ -270,6 +270,23 @@ func send(ctx context.Context, a *app.App, channel *Channel, payload *Notificati
 		target := "https://api.telegram.org/bot" + token + "/sendMessage"
 		failed := post(ctx, a, target, http.Header{"Content-Type": {"application/json"}}, telegramBody(chatID, threadID, text), "Telegram")
 		return "", telegramFailure(failed, token)
+	case "ntfy":
+		server, _ := channel.configText("server_url")
+		if problem := outboundURL(a, server); problem != nil {
+			return "", problem
+		}
+		topic, _ := channel.configText("topic")
+		header := http.Header{"Content-Type": {"application/json"}}
+		if token, _ := channel.configText("token"); token != "" {
+			header.Set("Authorization", "Bearer "+token)
+		}
+		click := ""
+		if payload.Issue != nil {
+			click = payload.Issue.URL
+		} else if payload.Monitor != nil && a.Config.PublicOrigin != "" {
+			click = strings.TrimRight(a.Config.PublicOrigin, "/") + "/monitors/" + payload.Monitor.ID + "?workspace=" + channel.WorkspaceID.String()
+		}
+		return "", ntfyFailure(post(ctx, a, server+"/", header, ntfyBody(topic, click, payload), "ntfy"))
 	default:
 		return "", permanent("unknown provider " + channel.Provider)
 	}
@@ -353,20 +370,74 @@ func telegramFailure(failed *failure, token string) *failure {
 	return failed
 }
 
+// ntfyBody publishes to the JSON endpoint of the server root, so UTF-8 titles
+// need no header encoding. The subject is the title, which ntfy rejects over
+// 1024 bytes, and ntfy sends a message over 4096 bytes as an attachment.
+func ntfyBody(topic, click string, payload *NotificationPayload) []byte {
+	subject, text := plain(payload)
+	message := strings.TrimLeft(strings.TrimPrefix(text, subject), "\n")
+	if message == "" {
+		message = subject
+	}
+	if len(message) > 4000 {
+		message = strings.ToValidUTF8(message[:4000], "")
+	}
+	title := subject
+	if len(title) > 1024 {
+		title = strings.ToValidUTF8(title[:1024], "")
+	}
+	body := map[string]any{"topic": topic, "title": title, "message": message, "priority": 3}
+	switch payload.Event {
+	case EventMonitorDown:
+		body["priority"], body["tags"] = 5, []string{"rotating_light"}
+	case EventIssueNew, EventIssueRegressed:
+		body["priority"], body["tags"] = 4, []string{"rotating_light"}
+	case EventIncidentUpdated:
+		body["priority"] = 4
+	case EventMonitorRecovered:
+		body["tags"] = []string{"white_check_mark"}
+	}
+	if click != "" {
+		body["click"] = click
+	}
+	encoded, _ := app.MarshalJSON(body)
+	return encoded
+}
+
+// ntfyFailure names what to check after the errors of a wrong setup. The
+// access token is in a header, which no failure reason carries.
+func ntfyFailure(failed *failure) *failure {
+	if failed == nil {
+		return nil
+	}
+	switch failed.status {
+	case http.StatusUnauthorized, http.StatusForbidden:
+		failed.reason += ". Check the access token and the access rules of the topic."
+	case http.StatusNotFound:
+		failed.reason += ". Check the server URL."
+	}
+	return failed
+}
+
 func webhookURL(a *app.App, channel *Channel) (string, *failure) {
 	target, _ := channel.configText("url")
+	return target, outboundURL(a, target)
+}
+
+// outboundURL checks a URL that a member chose, again at each send.
+func outboundURL(a *app.App, target string) *failure {
 	if !(strings.HasPrefix(target, "https://") || strings.HasPrefix(target, "http://")) {
-		return "", permanent("notification URL must start with http:// or https://")
+		return permanent("notification URL must start with http:// or https://")
 	}
 	if !a.Config.AllowPrivateWebhooks {
 		if err := app.CheckWebhookURL(target); err != nil {
-			return "", permanent(err.Error())
+			return permanent(err.Error())
 		}
 	}
-	return target, nil
+	return nil
 }
 
-// plain is the subject and the text of a payload for mail, Slack, Discord, and Telegram.
+// plain is the subject and the text of a payload for mail, Slack, Discord, Telegram, and ntfy.
 func plain(payload *NotificationPayload) (subject, text string) {
 	name := "Owlee"
 	if payload.Monitor != nil {

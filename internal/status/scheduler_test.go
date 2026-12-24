@@ -159,6 +159,44 @@ func TestAMaintenanceWindowSkipsTheCheckAndKeepsTheState(t *testing.T) {
 	})
 }
 
+func TestADailyMaintenanceWindowSkipsTheCheckOfALaterDay(t *testing.T) {
+	apptest.Each(t, func(t *testing.T, env *apptest.Env) {
+		session := env.EditorSession(t)
+		api := newTarget(t, 200)
+		id := createMonitor(t, env, &session, "API", api.URL, 1)
+		page := post(t, env, &session, "POST", "/api/pages", fmt.Sprintf(
+			`{"project_id":"%s","title":"Status","slug":"s-%s","monitor_ids":["%s"]}`, session.ProjectID, platform.NewID(), id), 201)
+		api.status.Store(500)
+		now := platform.Now().Millis()
+		window := func(repeat string, starts, ends int64) string {
+			return fmt.Sprintf(`{"project_id":"%s","title":"Backup","message":"Nightly backup","page_id":"%s","monitor_ids":[],"starts_at":"%s","ends_at":"%s","repeat":"%s"}`,
+				session.ProjectID, page["id"], platform.FromMillis(starts), platform.FromMillis(ends), repeat)
+		}
+		tooLong := post(t, env, &session, "POST", "/api/maintenances", window("daily", now, now+86_400_000), 422)
+		if tooLong["fields"].(map[string]any)["ends_at"] != "A repeating window must end before it starts again." {
+			t.Fatalf("a daily window of 24 hours: %v", tooLong)
+		}
+
+		created := post(t, env, &session, "POST", "/api/maintenances", window("daily", now-3*86_400_000-60_000, now-3*86_400_000+60_000), 201)
+		if created["repeat"] != "daily" || created["active"] != true || created["starts_at"] != platform.FromMillis(now-60_000).String() {
+			t.Fatalf("the window shows its run of today: %v", created)
+		}
+		before := api.hits.Load()
+		execute(t, env, id)
+		got := detail(t, env, &session, id)
+		recent := got["recent"].([]any)[0].(map[string]any)
+		if api.hits.Load() != before || got["state"] != "up" || recent["status"] != "maintenance" {
+			t.Fatalf("check in the run of today: %v", got)
+		}
+
+		post(t, env, &session, "PUT", "/api/maintenances/"+created["id"].(string), window("daily", now-3*86_400_000+60_000, now-3*86_400_000+120_000), 200)
+		execute(t, env, id)
+		if got := detail(t, env, &session, id); got["recent"].([]any)[0].(map[string]any)["status"] != "failure" {
+			t.Fatalf("check between two runs: %v", got)
+		}
+	})
+}
+
 func TestACheckOfAPausedMonitorIsRefused(t *testing.T) {
 	apptest.Each(t, func(t *testing.T, env *apptest.Env) {
 		session := env.EditorSession(t)
