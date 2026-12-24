@@ -48,7 +48,7 @@
       key: "latency",
       header: "Latency",
       className: "hidden md:table-cell",
-      sort: (monitor) => monitor.avg_latency_ms,
+      sort: (monitor) => (monitor.job_type === "heartbeat" ? null : monitor.avg_latency_ms),
       cell: latencyCell,
     },
     {
@@ -127,7 +127,7 @@
   <UptimeBars bars={monitor.bars} className="h-6" />
 {/snippet}
 {#snippet todayCell(monitor: OverviewMonitor)}{percent(monitor.uptime_24h)}{/snippet}
-{#snippet latencyCell(monitor: OverviewMonitor)}{monitor.avg_latency_ms == null
+{#snippet latencyCell(monitor: OverviewMonitor)}{monitor.job_type === "heartbeat" || monitor.avg_latency_ms == null
     ? "-"
     : `${monitor.avg_latency_ms} ms`}{/snippet}
 {#snippet checkedCell(monitor: OverviewMonitor)}{timeAgo(monitor.last_checked_at)}{/snippet}

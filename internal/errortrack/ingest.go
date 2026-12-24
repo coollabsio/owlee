@@ -90,8 +90,12 @@ func (h *handlers) ingestEnvelope(w http.ResponseWriter, r *http.Request) error 
 		return refusal.write(w)
 	}
 	replay := replayItemsOf(parsed)
+	hasCheckIn := target.AcceptCheckIns && slices.ContainsFunc(parsed.items, func(item envelopeItem) bool {
+		return item.itemType == "check_in"
+	})
 	// A replay-only envelope takes from the replay buckets instead.
-	if hasEvent || replay.empty() {
+	takesErrorTokens := hasEvent || hasCheckIn || replay.empty()
+	if takesErrorTokens {
 		if refusal := h.admitApp(r, target); refusal != nil {
 			return refusal.write(w)
 		}
@@ -124,9 +128,26 @@ func (h *handlers) ingestEnvelope(w http.ResponseWriter, r *http.Request) error 
 		}
 		response = accepted.response(r)
 	}
+	seenCheckIn := false
+	for _, item := range parsed.items {
+		if item.itemType != "check_in" || !target.AcceptCheckIns {
+			continue
+		}
+		if seenCheckIn {
+			slog.Warn("dropped extra check-in item in envelope")
+			continue
+		}
+		seenCheckIn = true
+		// A resend is safe: the event above is stored once per id, and the
+		// replay below is not taken yet.
+		if err := h.acceptCheckIn(r, target, item.payload); err != nil {
+			slog.Error("failed to store sentry check-in", "error", err)
+			return ingestError(r, http.StatusInternalServerError, "failed to store check-in").write(w)
+		}
+	}
 	var replayRefusal *replayLimit
 	if !replay.empty() {
-		replayRefusal = h.replayIntake(ctx, target, replay, hasEvent, ipKey)
+		replayRefusal = h.replayIntake(ctx, target, replay, takesErrorTokens, ipKey)
 	}
 	if response == nil {
 		response = jsonOK(r, "{}")

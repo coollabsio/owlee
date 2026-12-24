@@ -34,9 +34,11 @@ type errorApp struct {
 	// nil means this app uses the instance default.
 	DailyQuota *int64
 	// Empty allows every origin.
-	AllowedDomains    []string
-	InboundFilters    []inboundFilter
-	SpikeProtection   bool
+	AllowedDomains  []string
+	InboundFilters  []inboundFilter
+	SpikeProtection bool
+	// Sentry cron check-ins feed the heartbeat monitors of the app's project.
+	AcceptCheckIns    bool
 	ReplaysEnabled    bool
 	ReplayDailyBytes  int64
 	ReplayHourlyLimit int64
@@ -171,7 +173,7 @@ func visibleFilter(column string) string {
 
 const appColumns = "a.id, a.project_id, a.name, a.slug, a.public_key, a.platform, a.created_at, " +
 	"a.daily_quota, a.allowed_domains, a.inbound_filters, a.spike_protection, " +
-	"a.replays_enabled, a.replay_daily_bytes, a.replay_hourly_limit"
+	"a.replays_enabled, a.replay_daily_bytes, a.replay_hourly_limit, a.accept_check_ins"
 
 type rowScanner interface {
 	Scan(dest ...any) error
@@ -181,10 +183,10 @@ func scanApp(row rowScanner) (*errorApp, error) {
 	var found errorApp
 	var dailyQuota sql.NullInt64
 	var allowedDomains, inboundFilters string
-	var spikeProtection, replaysEnabled int64
+	var spikeProtection, replaysEnabled, acceptCheckIns int64
 	err := row.Scan(&found.ID, &found.ProjectID, &found.Name, &found.Slug, &found.PublicKey, &found.Platform,
 		&found.CreatedAt, &dailyQuota, &allowedDomains, &inboundFilters, &spikeProtection,
-		&replaysEnabled, &found.ReplayDailyBytes, &found.ReplayHourlyLimit)
+		&replaysEnabled, &found.ReplayDailyBytes, &found.ReplayHourlyLimit, &acceptCheckIns)
 	if err != nil {
 		return nil, err
 	}
@@ -195,6 +197,7 @@ func scanApp(row rowScanner) (*errorApp, error) {
 	found.InboundFilters = parseFilterList(inboundFilters)
 	found.SpikeProtection = spikeProtection != 0
 	found.ReplaysEnabled = replaysEnabled != 0
+	found.AcceptCheckIns = acceptCheckIns != 0
 	return &found, nil
 }
 
@@ -643,14 +646,18 @@ func setDailyQuota(ctx context.Context, db platform.Querier, workspaceID platfor
 	return getApp(ctx, db, workspaceID, found.ID)
 }
 
-func setProtection(ctx context.Context, db platform.Querier, workspaceID platform.ID, id string, allowedDomains []string, filters []inboundFilter, spikeProtection bool) (*errorApp, error) {
+func setProtection(ctx context.Context, db platform.Querier, workspaceID platform.ID, id string, allowedDomains []string, filters []inboundFilter, spikeProtection bool, acceptCheckIns *bool) (*errorApp, error) {
 	found, err := getApp(ctx, db, workspaceID, id)
 	if err != nil {
 		return nil, err
 	}
+	// Omitted keeps the saved value.
+	if acceptCheckIns == nil {
+		acceptCheckIns = &found.AcceptCheckIns
+	}
 	if _, err := db.ExecContext(ctx, statement(
-		"UPDATE error_apps SET allowed_domains = ?, inbound_filters = ?, spike_protection = ? WHERE id = ?"),
-		strings.Join(allowedDomains, "\n"), filterList(filters), platform.Bit(spikeProtection), found.ID); err != nil {
+		"UPDATE error_apps SET allowed_domains = ?, inbound_filters = ?, spike_protection = ?, accept_check_ins = ? WHERE id = ?"),
+		strings.Join(allowedDomains, "\n"), filterList(filters), platform.Bit(spikeProtection), platform.Bit(*acceptCheckIns), found.ID); err != nil {
 		return nil, err
 	}
 	return getApp(ctx, db, workspaceID, found.ID)

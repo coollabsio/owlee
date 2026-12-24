@@ -81,8 +81,20 @@ export type Monitor = {
   project_id: string;
   name: string;
   description: string;
-  job_type: "http" | "tcp";
-  check_type: "http" | "tcp" | "postgres" | "mysql" | "redis";
+  job_type: "http" | "tcp" | "heartbeat";
+  check_type: "http" | "tcp" | "postgres" | "mysql" | "redis" | "heartbeat";
+  /** Heartbeat monitors only, up to `ping_url`. */
+  slug?: string;
+  environment?: string;
+  grace_seconds?: number;
+  max_runtime_seconds?: number;
+  /** Empty when the schedule is `interval_seconds`. */
+  crontab?: string;
+  timezone?: string;
+  /** Null until the first ping. Until then `next_check_at` is no deadline. */
+  last_ping_at?: string | null;
+  /** Only in the session of an editor. */
+  ping_url?: string;
   url: string;
   method: string;
   headers: SavedHeader[];
@@ -958,6 +970,8 @@ export type ErrorApp = {
   inboundFilters: string[];
   filterOptions: InboundFilterOption[];
   spikeProtection: boolean;
+  /** Sentry SDK cron check-ins create and update heartbeat monitors in the project. */
+  acceptCheckIns: boolean;
   /** The most events this app may store in the current UTC hour. */
   spikeLimit: number;
   usedThisHour: number;

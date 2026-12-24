@@ -11,7 +11,7 @@ Owlee is a self-hosted uptime monitor, status page, error tracker, log and trace
 
 ## What it does
 
-- Uptime: HTTP and TCP monitors, incidents that open and resolve automatically, maintenance windows, and agents that check targets in private networks.
+- Uptime: HTTP, TCP, and heartbeat monitors, incidents that open and resolve automatically, maintenance windows, and agents that check targets in private networks.
 - Status pages: public pages with components and 90-day uptime bars, on a slug or on your own hostname.
 - Notifications: email, webhooks, Slack, Discord, Telegram and ntfy.
 - Errors: send events with the official Sentry SDKs. Source maps, Android mappings and session replay are supported.

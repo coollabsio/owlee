@@ -135,8 +135,8 @@ const monitorColumns: Column<OverviewMonitor>[] = [
     key: "latency",
     header: "Latency",
     className: "hidden md:table-cell",
-    sort: (monitor) => monitor.avg_latency_ms,
-    cell: (monitor) => (monitor.avg_latency_ms == null ? "-" : `${monitor.avg_latency_ms} ms`),
+    sort: (monitor) => (monitor.job_type === "heartbeat" ? null : monitor.avg_latency_ms),
+    cell: (monitor) => (monitor.job_type === "heartbeat" || monitor.avg_latency_ms == null ? "-" : `${monitor.avg_latency_ms} ms`),
   },
   {
     key: "checked",

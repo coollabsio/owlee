@@ -221,8 +221,8 @@ func TestEveryDocumentedOperationMatchesTheRouter(t *testing.T) {
 
 	ops := operations(t, document)
 	sortOperations(ops)
-	if len(ops) != 141 {
-		t.Fatalf("the walk found %d operations, want 141", len(ops))
+	if len(ops) != 142 {
+		t.Fatalf("the walk found %d operations, want 142", len(ops))
 	}
 
 	failures := map[string][]string{}

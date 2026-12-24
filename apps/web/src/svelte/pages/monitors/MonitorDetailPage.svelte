@@ -5,7 +5,8 @@
   import { api } from "@/lib/api";
   import type { Check, MonitorDetail } from "@/lib/api";
   import { useCanEdit } from "@/svelte/lib/workspace.svelte";
-  import { fullTime, percent, span, stateLabel } from "@/lib/utils";
+  import { waitsForFirstPing } from "@/lib/heartbeat";
+  import { cn, fullTime, percent, span, stateLabel } from "@/lib/utils";
   import { route, navigate } from "@/svelte/lib/router.svelte";
   import {
     shownState,
@@ -34,6 +35,7 @@
   import StatusBadge from "@/svelte/components/ui/StatusBadge.svelte";
   import Switch from "@/svelte/components/ui/Switch.svelte";
   import Ago from "./Ago.svelte";
+  import HeartbeatCard from "./HeartbeatCard.svelte";
   import ProblemBanner from "./ProblemBanner.svelte";
   import IncidentsCard from "./IncidentsCard.svelte";
   import SetupCard from "./SetupCard.svelte";
@@ -65,6 +67,8 @@
       cell: whenCell,
     },
   ]);
+  /** A ping has no status code, latency, or region. */
+  const pingColumns = $derived(checkColumns.filter((column) => !["status", "latency", "from"].includes(column.key)));
   const { id = "" } = $derived(route.params);
 
   const canEdit = $derived(useCanEdit());
@@ -99,10 +103,12 @@
     onSuccess: () => navigate("/monitors"),
   }));
   const monitor = $derived(query.data!);
+  const heartbeat = $derived(monitor?.job_type === "heartbeat");
+  const columns = $derived(heartbeat ? pingColumns : checkColumns);
   const checks = $derived(
     sortRows(
       (monitor.recent ?? []).filter((check) => !failuresOnly || isProblem(check.status)),
-      checkColumns,
+      columns,
       checksSort,
     ),
   );
@@ -143,16 +149,20 @@
     <div class="flex flex-col gap-6">
       <PageHeader title={monitor.name} keepTitle>
         {#snippet description()}{label(monitor)}<span class="mt-1 block font-medium text-[var(--ui-fg-dim)]">
-            {statePhrase[monitorState]} for
-            <time dateTime={monitor.state_changed_at} title={fullTime(monitor.state_changed_at)}>
-              {span(monitor.state_changed_at)}
-            </time>
+            {#if waitsForFirstPing(monitor)}
+              Waiting for the first ping
+            {:else}
+              {statePhrase[monitorState]} for
+              <time dateTime={monitor.state_changed_at} title={fullTime(monitor.state_changed_at)}>
+                {span(monitor.state_changed_at)}
+              </time>
+            {/if}
           </span>{/snippet}
         {#snippet actions()}
           <StatusBadge tone={stateTone[monitorState]}>
             {stateLabel[monitorState]}
           </StatusBadge>
-          {#if canEdit}{#if !monitor.agent_id}
+          {#if canEdit}{#if !monitor.agent_id && !heartbeat}
               <Button variant="primary" onclick={() => run.mutate()} disabled={run.isPending}>
                 {#if run.isPending}
                   <Spinner />Checking…{:else}{"Run check"}{/if}
@@ -178,21 +188,27 @@
           </p>
         </LayerCard>
       {/if}
+      {#if heartbeat}
+        <HeartbeatCard {monitor} {canEdit} />
+      {/if}
       <SetupCard {monitor} {canEdit} bannerShown={problem} /><LayerCard title="Uptime" description="Last 90 days">
-        <div class="grid grid-cols-3 gap-4 sm:grid-cols-6">
+        <div class={cn("grid grid-cols-3 gap-4", !heartbeat && "sm:grid-cols-6")}>
           <Stat label="Today" value={percent(monitor.uptime_24h)} /><Stat
             label="30 days"
             value={percent(monitor.uptime_30d)}
-          /><Stat label="90 days" value={percent(monitor.uptime_90d)} /><Stat
-            label="p50 latency, 24h"
-            value={ms(monitor.latency_24h?.p50)}
-          /><Stat label="p95 latency, 24h" value={ms(monitor.latency_24h?.p95)} /><Stat
-            label="Max latency, 24h"
-            value={ms(monitor.latency_24h?.max)}
-          />
+          /><Stat label="90 days" value={percent(monitor.uptime_90d)} />
+          {#if !heartbeat}
+            <Stat label="p50 latency, 24h" value={ms(monitor.latency_24h?.p50)} />
+            <Stat label="p95 latency, 24h" value={ms(monitor.latency_24h?.p95)} />
+            <Stat label="Max latency, 24h" value={ms(monitor.latency_24h?.max)} />
+          {/if}
         </div>
         <UptimeBars bars={monitor.bars} className="mt-4" />
-      </LayerCard><LayerCard title="Latency"><LatencyChart checks={monitor.recent ?? []} /></LayerCard><LayerCard
+      </LayerCard>
+      {#if !heartbeat}
+        <LayerCard title="Latency"><LatencyChart checks={monitor.recent ?? []} /></LayerCard>
+      {/if}
+      <LayerCard
         title="Recent checks"
         flush
       >
@@ -204,16 +220,22 @@
           {:else}
             <CardText
               title="No checks yet"
-              body={monitor.active
-                ? "The first result appears here in a few seconds."
-                : canEdit
-                  ? "Resume the monitor to run checks."
-                  : "An editor can resume the monitor to run checks."}
+              body={heartbeat
+                ? monitor.active
+                  ? "The first ping appears here."
+                  : canEdit
+                    ? "Resume the monitor to accept pings."
+                    : "An editor can resume the monitor to accept pings."
+                : monitor.active
+                  ? "The first result appears here in a few seconds."
+                  : canEdit
+                    ? "Resume the monitor to run checks."
+                    : "An editor can resume the monitor to run checks."}
             />
           {/if}
         {:else}
           <DataTable
-            columns={checkColumns}
+            {columns}
             rows={shown}
             rowKey={(check) => check.id}
             sort={checksSort}

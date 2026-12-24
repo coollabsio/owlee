@@ -272,7 +272,7 @@ export function ErrorAppDetailPage() {
       <SourceMapsCard app={data} />
       <DsnCard dsn={data.dsn} />
       <AppQuota key={String(data.quotaOverride ?? "inherit")} app={data} />
-      <IngestProtection key={JSON.stringify([data.allowedDomains, data.inboundFilters, data.spikeProtection])} app={data} />
+      <IngestProtection key={JSON.stringify([data.allowedDomains, data.inboundFilters, data.spikeProtection, data.acceptCheckIns])} app={data} />
       <ReplaySettingsCard key={JSON.stringify([data.replays.enabled, data.replays.dailyBytes, data.replays.hourlyLimit])} app={data} />
       <ConfirmDialog
         open={confirming}
@@ -594,11 +594,12 @@ function IngestProtection({ app }: { app: ErrorApp }) {
   const [domains, setDomains] = useState(app.allowedDomains.join("\n"));
   const [filters, setFilters] = useState(app.inboundFilters);
   const [spike, setSpike] = useState(app.spikeProtection);
+  const [checkIns, setCheckIns] = useState(app.acceptCheckIns);
   const save = useMutation({
     mutationFn: () =>
       api<ErrorApp>(`/api/error-apps/${app.id}/protection`, {
         method: "PUT",
-        body: JSON.stringify({ allowedDomains: domains.split("\n"), inboundFilters: filters, spikeProtection: spike }),
+        body: JSON.stringify({ allowedDomains: domains.split("\n"), inboundFilters: filters, spikeProtection: spike, acceptCheckIns: checkIns }),
       }),
     onSuccess: (data) => client.setQueryData(["app", app.id], data),
   });
@@ -642,6 +643,16 @@ function IngestProtection({ app }: { app: ErrorApp }) {
             </p>
           </div>
           <Switch aria-label="Spike protection" checked={spike} disabled={!canEdit} onCheckedChange={setSpike} />
+        </div>
+        <div className="flex items-center justify-between gap-4">
+          <div>
+            <p className="text-[0.8125rem] text-[var(--ui-fg)]">Accept cron check-ins</p>
+            <p className="text-[0.8125rem] text-[var(--ui-fg-faint)]">
+              Sentry SDK cron check-ins create and update heartbeat monitors in this project. The DSN key is public in browser code, so turn this on only
+              for apps that run jobs.
+            </p>
+          </div>
+          <Switch aria-label="Accept cron check-ins" checked={checkIns} disabled={!canEdit} onCheckedChange={setCheckIns} />
         </div>
         {canEdit ? (
           <div>

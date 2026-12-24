@@ -127,7 +127,7 @@
         onToggle={receiving ? () => (showGuide = !showGuide) : undefined}
       /><SourceMapsCard app={data} /><DsnCard dsn={data.dsn} />{#key String(data.quotaOverride ?? "inherit")}<AppQuota
           app={data}
-        />{/key}{#key JSON.stringify([data.allowedDomains, data.inboundFilters, data.spikeProtection])}<IngestProtection
+        />{/key}{#key JSON.stringify([data.allowedDomains, data.inboundFilters, data.spikeProtection, data.acceptCheckIns])}<IngestProtection
           app={data}
         />{/key}{#key JSON.stringify( [data.replays.enabled, data.replays.dailyBytes, data.replays.hourlyLimit] )}<ReplaySettingsCard
           app={data}

@@ -12,6 +12,26 @@ export OWLEE_CONNECTIVITY_TARGETS=10.0.0.1:53,10.0.0.2:53   # or "off"
 
 In production, monitors that the server runs refuse loopback, private, link-local, and cloud metadata addresses, and no setting changes this. To check `localhost`, a Docker service name, or another target on a private network, use an [agent](#agents).
 
+### Heartbeats
+
+A heartbeat monitor waits for a ping from a job, such as a backup or a queue worker. Create one, copy its ping URL, and call it when the job ends:
+
+```bash
+0 3 * * * /usr/local/bin/backup.sh; curl -fsS -m 10 --retry 5 "https://owlee.example.com/api/heartbeat/<token>?status=$?"
+```
+
+- `status` is the exit code of the job, `ok` or `fail`. Without it, the ping is a success. `GET`, `HEAD` and `POST` work.
+- Owlee expects a ping each interval or at each time of the crontab, in the time zone that you set, plus the grace period (5 minutes by default). A late ping or a failure opens an incident and notifies your channels. The next good ping resolves it.
+- The monitor stays pending until its first ping, so you can create it before you change the job. A paused monitor ignores pings.
+- A monitor accepts 10 pings per minute. Owlee answers `429` over that.
+- A person with the ping URL can report results for the monitor, but cannot read anything. `Rotate URL` makes a new one, and the old one stops working.
+
+Sentry SDKs can send cron check-ins. Turn on `Accept cron check-ins` for the error app first. It is off by default, because the DSN key is public in browser code, and a person who has it could then create monitors and report results.
+
+- A check-in goes to the heartbeat monitor with the same slug and environment in the project of the app. A check-in without an environment is `production`.
+- A check-in with a `monitor_config` creates an unknown monitor and updates the schedule of a known one. Check-ins create at most 100 heartbeat monitors in a project.
+- After an `in_progress` check-in, the run may take the maximum run time (30 minutes by default) before it counts as failed.
+
 ## Status pages
 
 A status page is public at `/status/{slug}`. It can also have a custom hostname, such as `status.example.com`, set in the page editor or in the `hostname` field of the API. That hostname serves the page at `/`. Other paths on it return `404`, and the dashboard stays on Owlee's own hostname.
@@ -163,7 +183,7 @@ Owlee has no SDK of its own. It accepts the Sentry SDKs for errors and replays, 
 | Mobile app | [PostHog mobile SDK](#posthog-sdks) | PostHog mobile SDK or Sentry mobile SDK | Not supported | PostHog mobile SDK for logs, or OpenTelemetry |
 | Server | PostHog server SDK | Sentry server SDK or posthog-node | - | OpenTelemetry SDK or Collector |
 
-- From the Sentry SDKs, Owlee stores only errors and browser replays. It ignores transactions and spans, logs, cron check-ins, user feedback, sessions, and attachments, and still answers `200`. Send traces and logs with OpenTelemetry.
+- From the Sentry SDKs, Owlee stores errors, browser replays, and cron check-ins. It ignores transactions and spans, logs, user feedback, sessions, and attachments, and still answers `200`. Send traces and logs with OpenTelemetry. Check-ins feed [heartbeat monitors](#heartbeats) when the app accepts them.
 - Owlee reads ProGuard and R8 mappings, but not dSYMs, so frames of a stripped iOS build show addresses only.
 - If you use both a Sentry and a PostHog SDK, turn on error capture in one of them only, or each error is stored twice.
 

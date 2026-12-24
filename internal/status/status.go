@@ -29,6 +29,10 @@ func Register(r *app.Routes, a *app.App) {
 	status("DELETE /monitors/{id}", h.deleteRoute(visible(h.workspaceMonitor), deleteFrom("monitors"), "monitor.deleted", "monitor"))
 	status("POST /monitors/{id}/checks", h.runCheck)
 	status("POST /monitors/{id}/active", h.setActive)
+	status("POST /monitors/{id}/heartbeat-token", h.rotateHeartbeatToken)
+
+	r.Open("GET /heartbeat/{token}", h.heartbeatPing)
+	r.Open("POST /heartbeat/{token}", h.heartbeatPing)
 
 	status("GET /pages", h.listPages)
 	status("POST /pages", h.createPage)
@@ -203,6 +207,12 @@ func (s *scheduler) tick(ctx context.Context, a *app.App, at platform.TimestampM
 		return err
 	}
 	for _, monitor := range due {
+		if monitor.JobType == JobHeartbeat {
+			if err := missHeartbeat(ctx, a, monitor.ID, at, s.started); err != nil {
+				slog.Error("recording a missed heartbeat failed", "error", err, "id", monitor.ID.String())
+			}
+			continue
+		}
 		claimed, err := claimMonitor(ctx, a.DB, monitor.ID, now, now+saturatingMul(monitor.IntervalSeconds, 1000))
 		if err != nil {
 			return err
