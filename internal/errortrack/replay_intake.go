@@ -71,14 +71,14 @@ func (i replayItems) empty() bool {
 }
 
 // replayIntake stores the replay items or says why not. ipKey is the client's
-// rate-limit key. hasEvent is whether the envelope also carries an `event`:
-// then the error IP token already paid for the request.
-func (h *handlers) replayIntake(ctx context.Context, target *errorApp, items replayItems, hasEvent bool, ipKey string) *replayLimit {
+// rate-limit key. errorTokenSpent is whether the envelope also carries an `event`
+// or a `check_in`: then the error IP token already paid for the request.
+func (h *handlers) replayIntake(ctx context.Context, target *errorApp, items replayItems, errorTokenSpent bool, ipKey string) *replayLimit {
 	intake, limits := h.a.ErrorIntake, &h.a.Limits
 	for range items.extra {
 		intake.Dropped(target.ID, app.DropMalformed)
 	}
-	if !hasEvent {
+	if !errorTokenSpent {
 		limits.ErrorIP.Refund("error-ip:" + ipKey)
 		if ip := limits.ReplayIP.Check("replay-ip:" + ipKey); !ip.Allowed {
 			intake.Dropped(target.ID, app.DropClientRateLimit)

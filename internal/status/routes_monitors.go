@@ -111,6 +111,13 @@ type monitorBody struct {
 	FollowRedirects  *bool        `json:"follow_redirects"`
 	FailureThreshold *int32       `json:"failure_threshold"`
 	Active           *bool        `json:"active"`
+	// Heartbeat monitors only. Omitted keeps the saved value.
+	Slug              *string `json:"slug"`
+	Environment       *string `json:"environment"`
+	GraceSeconds      *int64  `json:"grace_seconds"`
+	MaxRuntimeSeconds *int64  `json:"max_runtime_seconds"`
+	Crontab           *string `json:"crontab"`
+	Timezone          *string `json:"timezone"`
 }
 
 type headerBody struct {
@@ -153,11 +160,17 @@ func (h handlers) createMonitor(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	input, err := monitorInput(&body, nil)
+	if body.JobType == JobHeartbeat {
+		input, err = heartbeatInput(&body, nil), nil
+	}
 	if err != nil {
 		return err
 	}
 	if fields := ValidateMonitor(input); fields != nil {
 		return app.Validation(fields)
+	}
+	if err := h.uniqueHeartbeat(ctx, projectID, input, nil); err != nil {
+		return err
 	}
 	now := platform.Now()
 	monitor := h.materialize(platform.NewID(), projectID, input, now, nil)
@@ -165,6 +178,9 @@ func (h handlers) createMonitor(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	app.Audit(ctx, h.a.DB, member, "monitor.created", "monitor", &monitor.ID, now)
+	if monitor.JobType == JobHeartbeat {
+		return h.writeWithPingURL(w, r, http.StatusCreated, member, monitor)
+	}
 	if monitor.Active {
 		h.firstCheck(ctx, monitor.ID)
 	}
@@ -228,24 +244,39 @@ func (h handlers) updateMonitor(w http.ResponseWriter, r *http.Request) error {
 	if err := rejectAgentMonitor(existing, "Edit this check in the agent config."); err != nil {
 		return err
 	}
+	if (body.JobType == JobHeartbeat) != (existing.JobType == JobHeartbeat) {
+		return app.Field("job_type", "A monitor cannot change to or from a heartbeat. Create a new monitor instead.")
+	}
 	body.URL = keptURL(member, existing.URL, body.URL)
 	input, err := monitorInput(&body, h.savedRequest(existing))
+	if body.JobType == JobHeartbeat {
+		input, err = heartbeatInput(&body, existing), nil
+	}
 	if err != nil {
 		return err
 	}
 	if fields := ValidateMonitor(input); fields != nil {
 		return app.Validation(fields)
 	}
+	if err := h.uniqueHeartbeat(ctx, existing.ProjectID, input, &id); err != nil {
+		return err
+	}
 	now := platform.Now()
 	monitor := h.materialize(id, existing.ProjectID, input, now, existing)
-	if monitor.Active && !existing.Active {
-		monitor.NextCheckAt = now
-	}
-	tx, err := h.a.DB.Begin(ctx)
+	tx, err := h.a.DB.BeginImmediate(ctx)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	if monitor.JobType == JobHeartbeat {
+		if err := rescheduleHeartbeat(ctx, tx, monitor, now); err != nil {
+			return err
+		}
+	} else if monitor.Active && !existing.Active {
+		if err := setNextCheck(ctx, tx, id, now.Millis()); err != nil {
+			return err
+		}
+	}
 	if err := updateMonitor(ctx, tx, monitor); err != nil {
 		return err
 	}
@@ -343,6 +374,9 @@ func (h handlers) runCheck(w http.ResponseWriter, r *http.Request) error {
 	if err := rejectAgentMonitor(monitor, "The agent runs this check on its own schedule."); err != nil {
 		return err
 	}
+	if monitor.JobType == JobHeartbeat {
+		return app.Conflict(heartbeatNotProbed)
+	}
 	if err := h.limitChecks(member); err != nil {
 		return err
 	}
@@ -365,6 +399,9 @@ func (h handlers) testMonitor(w http.ResponseWriter, r *http.Request) error {
 	}
 	if err := member.RequireEditor(); err != nil {
 		return err
+	}
+	if body.JobType == JobHeartbeat {
+		return app.Conflict(heartbeatNotProbed)
 	}
 	projectID, err := h.bodyProject(ctx, member, body.ProjectID)
 	if err != nil {
@@ -730,11 +767,36 @@ func (h handlers) setActive(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	now := platform.Now()
-	next := monitor.NextCheckAt.Millis()
-	if body.Active {
-		next = now.Millis()
+	tx, err := h.a.DB.BeginImmediate(ctx)
+	if err != nil {
+		return err
 	}
-	if err := setActive(ctx, h.a.DB, id, body.Active, next, now.Millis()); err != nil {
+	defer tx.Rollback()
+	if monitor.JobType == JobHeartbeat {
+		if monitor, err = lockHeartbeat(ctx, tx, id); err != nil {
+			return err
+		}
+		if monitor == nil {
+			return app.NotFound()
+		}
+	}
+	if body.Active {
+		next := now.Millis()
+		if monitor.JobType == JobHeartbeat {
+			next = deadlineAfterPing(monitor, next)
+			// The end of a run that was in progress may have been ignored.
+			if err := setHeartbeatEnded(ctx, tx, id, nil); err != nil {
+				return err
+			}
+		}
+		if err := setNextCheck(ctx, tx, id, next); err != nil {
+			return err
+		}
+	}
+	if err := setActive(ctx, tx, id, body.Active, now.Millis()); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
 		return err
 	}
 	action := "monitor.paused"
@@ -1019,6 +1081,18 @@ func (h handlers) materialize(id, projectID platform.ID, input *MonitorInput, no
 		monitor.CreatedAt = previous.CreatedAt
 		monitor.StateChangedAt = previous.StateChangedAt
 	}
+	if input.JobType == JobHeartbeat {
+		checkType := CheckHeartbeat
+		monitor.CheckType = &checkType
+		// Lists and searches show the URL of a monitor.
+		monitor.URL = input.Slug
+		monitor.HeartbeatSlug, monitor.HeartbeatEnvironment = input.Slug, input.Environment
+		monitor.GraceSeconds, monitor.MaxRuntimeSeconds = input.GraceSeconds, input.MaxRuntimeSeconds
+		monitor.Crontab, monitor.Timezone = input.Crontab, input.Timezone
+		if previous == nil {
+			newHeartbeatToken(h.a.Config.AppKey, monitor)
+		}
+	}
 	return monitor
 }
 
@@ -1085,6 +1159,10 @@ func rejectAgentMonitor(monitor *Monitor, reason string) error {
 func (h handlers) monitorView(member *app.Member, monitor *Monitor, response monitorResponse) monitorResponse {
 	if member.IsEditor() {
 		revealRequest(&response, h.a.Config.AppKey, monitor)
+		// A token with status:read must not get what lets it write.
+		if !member.ViaToken {
+			response.PingURL = h.pingURL(monitor)
+		}
 	}
 	if !member.IsEditor() || member.ViaToken {
 		response.URL = WithoutSecrets(response.URL)

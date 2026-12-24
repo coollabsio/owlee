@@ -3,11 +3,13 @@
   import { createMutation, useQueryClient } from "@tanstack/svelte-query";
   import { ApiError, api } from "@/lib/api";
   import type { CheckOutcome, MonitorDetail } from "@/lib/api";
+  import { cn } from "@/lib/utils";
+  import { intervalOptions, timeZones, typeDefaults } from "@/lib/heartbeat";
   import { normalizeTarget } from "@/lib/monitor-target";
   import { navigate } from "@/svelte/lib/router.svelte";
   import { defaultProject } from "@/svelte/lib/workspace.svelte";
   import type { Draft } from "./helpers.svelte";
-  import { emptyDraft, draftFrom, resolved, payload, intervals, methods, advancedFields } from "./helpers.svelte";
+  import { emptyDraft, draftFrom, resolved, payload, probeTypes, schedules, methods, advancedFields } from "./helpers.svelte";
   import Button from "@/svelte/components/ui/Button.svelte";
   import Collapsible from "@/svelte/components/ui/Collapsible.svelte";
   import Dialog from "@/svelte/components/ui/Dialog.svelte";
@@ -32,7 +34,9 @@
   }
   let fields = $state<Record<string, string>>({});
 
+  const timeZonesId = $props.id();
   const target = $derived(resolved(draft));
+  const heartbeat = $derived(target.job_type === "heartbeat");
   const body = () => JSON.stringify({ ...payload(draft), project_id: monitor?.project_id ?? projectId });
   const testBody = () =>
     JSON.stringify({ ...payload(draft), project_id: monitor?.project_id ?? projectId, monitor_id: monitor?.id });
@@ -88,51 +92,103 @@
   {open}
   onClose={close}
   title={monitor ? "Edit monitor" : "New monitor"}
-  description="Paste what to check. Owlee fills in the rest."
+  description={heartbeat ? "A job pings a unique URL on a schedule." : "Paste what to check. Owlee fills in the rest."}
 >
   <form class="space-y-3" onsubmit={submit}>
-    <Field label="URL or host:port" error={fields.url}>
-      <Input
-        value={draft.url}
-        oninput={(event) => update({ url: event.currentTarget.value })}
-        placeholder="example.com or db.internal:5432"
-        autofocus={!monitor}
-        required
-      />
-    </Field>
-    {#if target.url && target.url !== draft.url.trim()}<p class="-mt-1 text-[0.75rem] text-[var(--ui-fg-faint)]">
-        Checks {target.url}
-      </p>
+    {#if !heartbeat}
+      <Field label="URL or host:port" error={fields.url}>
+        <Input
+          value={draft.url}
+          oninput={(event) => update({ url: event.currentTarget.value })}
+          placeholder="example.com or db.internal:5432"
+          autofocus={!monitor}
+          required
+        />
+      </Field>
+      {#if target.url && target.url !== draft.url.trim()}<p class="-mt-1 text-[0.75rem] text-[var(--ui-fg-faint)]">
+          Checks {target.url}
+        </p>
+      {/if}
     {/if}
     <div class="grid gap-3 sm:grid-cols-2">
       <Field label="Name" error={fields.name}>
         <Input
           value={target.name}
           oninput={(event) => update({ name: event.currentTarget.value, name_edited: true })}
-          placeholder="Taken from the URL"
+          placeholder={heartbeat ? "Nightly backup" : "Taken from the URL"}
           required
+          autofocus={!monitor && heartbeat}
         />
       </Field><Field label="Type">
         <Select
           value={target.job_type}
-          options={[
-            { value: "http", label: "HTTP" },
-            { value: "tcp", label: "TCP" },
-          ]}
-          onChange={(job_type) => update({ job_type, type_edited: true, url: normalizeTarget(job_type, draft.url) })}
+          options={monitor && !heartbeat ? probeTypes : [...probeTypes, { value: "heartbeat", label: "Heartbeat" }]}
+          disabled={Boolean(monitor) && heartbeat}
+          onChange={(job_type) =>
+            update({
+              ...typeDefaults(target.job_type, job_type),
+              job_type,
+              type_edited: true,
+              url: job_type === "heartbeat" ? draft.url : normalizeTarget(job_type, draft.url),
+              name_edited: job_type === "heartbeat" ? true : draft.name_edited,
+            })}
           aria-label="Type"
         />
       </Field>
     </div>
     <div class="grid gap-3 sm:grid-cols-2">
-      <Field label="Interval">
-        <Select
-          value={draft.interval_seconds}
-          options={intervals}
-          onChange={(interval_seconds) => update({ interval_seconds })}
-          aria-label="Interval"
-        />
-      </Field>
+      {#if heartbeat}
+        <Field label="Schedule">
+          <Select
+            value={draft.schedule}
+            options={schedules}
+            onChange={(schedule) => update({ schedule })}
+            aria-label="Schedule"
+          />
+        </Field>
+      {/if}
+      {#if heartbeat && draft.schedule === "crontab"}
+        <Field label="Crontab" error={fields.crontab}>
+          <Input
+            class="font-mono"
+            value={draft.crontab}
+            oninput={(event) => update({ crontab: event.currentTarget.value })}
+            placeholder="0 3 * * *"
+            required
+          />
+        </Field>
+        <Field label="Time zone" error={fields.timezone}>
+          <Input
+            value={draft.timezone}
+            oninput={(event) => update({ timezone: event.currentTarget.value })}
+            list={timeZonesId}
+            placeholder="UTC"
+            required
+          />
+          <datalist id={timeZonesId}>
+            {#each timeZones as zone (zone)}<option value={zone}></option>{/each}
+          </datalist>
+        </Field>
+      {:else}
+        <Field label="Interval" error={fields.interval_seconds}>
+          <Select
+            value={draft.interval_seconds}
+            options={intervalOptions(target.job_type, monitor?.interval_seconds)}
+            onChange={(interval_seconds) => update({ interval_seconds })}
+            aria-label="Interval"
+          />
+        </Field>
+      {/if}
+      {#if heartbeat}
+        <Field label="Grace period" hint="seconds" error={fields.grace_seconds}>
+          <Input
+            value={draft.grace_seconds}
+            oninput={(event) => update({ grace_seconds: event.currentTarget.value })}
+            inputmode="numeric"
+            required
+          />
+        </Field>
+      {/if}
       {#if !monitor}
         <ProjectField
           value={projectId}
@@ -163,18 +219,46 @@
             </Field>
           </div>
         {/if}
-        <div class="grid gap-3 sm:grid-cols-3">
-          <Field label="Timeout" hint="seconds" error={fields.timeout_ms}>
-            <Input
-              value={draft.timeout_seconds}
-              oninput={(event) => update({ timeout_seconds: event.currentTarget.value })}
-            />
-          </Field><Field label="Degraded after" hint="ms" error={fields.degraded_after_ms}>
-            <Input
-              value={draft.degraded_after_ms}
-              oninput={(event) => update({ degraded_after_ms: event.currentTarget.value })}
-            />
-          </Field><Field label="Failures" hint="before down" error={fields.failure_threshold}>
+        {#if heartbeat}
+          <div class="grid gap-3 sm:grid-cols-2">
+            <Field label="Slug" hint="Sentry monitor_slug" error={fields.slug}>
+              <Input
+                value={draft.slug}
+                oninput={(event) => update({ slug: event.currentTarget.value })}
+                placeholder="Taken from the name"
+              />
+            </Field><Field label="Environment" hint="Sentry environment" error={fields.environment}>
+              <Input
+                value={draft.environment}
+                oninput={(event) => update({ environment: event.currentTarget.value })}
+                placeholder="production"
+              />
+            </Field>
+          </div>
+        {/if}
+        <div class={cn("grid gap-3", heartbeat ? "sm:grid-cols-2" : "sm:grid-cols-3")}>
+          {#if heartbeat}
+            <Field label="Maximum run time" hint="seconds, Sentry check-ins" error={fields.max_runtime_seconds}>
+              <Input
+                value={draft.max_runtime_seconds}
+                oninput={(event) => update({ max_runtime_seconds: event.currentTarget.value })}
+                inputmode="numeric"
+              />
+            </Field>
+          {:else}
+            <Field label="Timeout" hint="seconds" error={fields.timeout_ms}>
+              <Input
+                value={draft.timeout_seconds}
+                oninput={(event) => update({ timeout_seconds: event.currentTarget.value })}
+              />
+            </Field><Field label="Degraded after" hint="ms" error={fields.degraded_after_ms}>
+              <Input
+                value={draft.degraded_after_ms}
+                oninput={(event) => update({ degraded_after_ms: event.currentTarget.value })}
+              />
+            </Field>
+          {/if}
+          <Field label="Failures" hint="before down" error={fields.failure_threshold}>
             <Input
               value={draft.failure_threshold}
               oninput={(event) => update({ failure_threshold: event.currentTarget.value })}
@@ -284,7 +368,7 @@
     {/if}
     <ErrorText error={fieldError ? null : save.error || test.error} />
     <div class="flex justify-end gap-2 pt-2">
-      <Button type="button" onclick={close}>Cancel</Button><Button
+      <Button type="button" onclick={close}>Cancel</Button>{#if !heartbeat}<Button
         type="button"
         onclick={() => {
           fields = {};
@@ -294,7 +378,7 @@
       >
         {#if test.isPending}
           <Spinner />Testing…{:else}{"Test"}{/if}
-      </Button><Button type="submit" variant="primary" disabled={save.isPending}>
+      </Button>{/if}<Button type="submit" variant="primary" disabled={save.isPending}>
         {#if save.isPending}
           <Spinner />Saving…{:else}{"Save monitor"}{/if}
       </Button>

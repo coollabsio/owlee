@@ -22,11 +22,20 @@
   function setSpike(next: typeof spike) {
     spike = next;
   }
+  let checkIns = $state(untrack(() => app.acceptCheckIns));
+  function setCheckIns(next: typeof checkIns) {
+    checkIns = next;
+  }
   const save = createMutation(() => ({
     mutationFn: () =>
       api<ErrorApp>(`/api/error-apps/${app.id}/protection`, {
         method: "PUT",
-        body: JSON.stringify({ allowedDomains: domains.split("\n"), inboundFilters: filters, spikeProtection: spike }),
+        body: JSON.stringify({
+          allowedDomains: domains.split("\n"),
+          inboundFilters: filters,
+          spikeProtection: spike,
+          acceptCheckIns: checkIns,
+        }),
       }),
     onSuccess: (data) => client.setQueryData(["app", app.id], data),
   }));
@@ -85,6 +94,21 @@
         </p>
       </div>
       <Switch aria-label="Spike protection" checked={spike} disabled={!canEdit} onCheckedChange={setSpike} />
+    </div>
+    <div class="flex items-center justify-between gap-4">
+      <div>
+        <p class="text-[0.8125rem] text-[var(--ui-fg)]">Accept cron check-ins</p>
+        <p class="text-[0.8125rem] text-[var(--ui-fg-faint)]">
+          Sentry SDK cron check-ins create and update heartbeat monitors in this project. The DSN key is public in
+          browser code, so turn this on only for apps that run jobs.
+        </p>
+      </div>
+      <Switch
+        aria-label="Accept cron check-ins"
+        checked={checkIns}
+        disabled={!canEdit}
+        onCheckedChange={setCheckIns}
+      />
     </div>
     {#if canEdit}
       <div>

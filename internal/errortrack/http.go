@@ -80,6 +80,7 @@ type appView struct {
 	SpikeProtection bool               `json:"spikeProtection"`
 	SpikeLimit      int64              `json:"spikeLimit"`
 	UsedThisHour    int64              `json:"usedThisHour"`
+	AcceptCheckIns  bool               `json:"acceptCheckIns"`
 	Replays         replaySettingsView `json:"replays"`
 }
 
@@ -229,6 +230,7 @@ func (h *handlers) setAppProtection(w http.ResponseWriter, r *http.Request) erro
 		AllowedDomains  []string `json:"allowedDomains"`
 		InboundFilters  []string `json:"inboundFilters"`
 		SpikeProtection bool     `json:"spikeProtection"`
+		AcceptCheckIns  *bool    `json:"acceptCheckIns"`
 	}
 	if err := app.DecodeJSON(r, &body); err != nil {
 		return err
@@ -254,7 +256,7 @@ func (h *handlers) setAppProtection(w http.ResponseWriter, r *http.Request) erro
 	if err := h.requireVisibleApp(ctx, member, id); err != nil {
 		return err
 	}
-	updated, err := setProtection(ctx, h.a.DB, member.WorkspaceID, id, domains, filters, body.SpikeProtection)
+	updated, err := setProtection(ctx, h.a.DB, member.WorkspaceID, id, domains, filters, body.SpikeProtection, body.AcceptCheckIns)
 	if err != nil {
 		return err
 	}
@@ -430,6 +432,7 @@ func (h *handlers) appView(ctx context.Context, found *errorApp) (*appView, erro
 		SpikeProtection: found.SpikeProtection,
 		SpikeLimit:      quota.SpikeLimit(sum, sumSquares, dailyQuota),
 		UsedThisHour:    usedThisHour,
+		AcceptCheckIns:  found.AcceptCheckIns,
 		Replays: replaySettingsView{
 			Enabled:     found.ReplaysEnabled,
 			DailyBytes:  found.ReplayDailyBytes,

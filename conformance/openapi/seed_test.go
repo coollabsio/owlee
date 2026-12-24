@@ -26,7 +26,7 @@ type seeded struct {
 	projectID, appID, issueID, eventID string
 	// target is a local HTTP host:port that answers GET /health, for monitor checks.
 	target                                               string
-	monitorID, agentID, pageID, maintPageID              string
+	monitorID, heartbeatID, agentID, pageID, maintPageID string
 	incidentID, updateID, maintenanceID, channelID       string
 	siteID, visitorID, linkHostID, linkID, sourceID      string
 	logID, flagID                                        string
@@ -51,6 +51,8 @@ func (s *seeded) pathValue(t *testing.T, path, name string) string {
 		return bundleID
 	case name == "update_id":
 		return s.updateID
+	case strings.HasSuffix(path, "/heartbeat-token"):
+		return s.heartbeatID
 	}
 	values := map[[2]string]string{
 		{"error-apps", "id"}:        s.appID,
@@ -324,6 +326,7 @@ func seed(t *testing.T, s *harness.Server, editor, member *harness.Client) *seed
 		"project_id": project, "name": "API", "job_type": "http",
 		"url": "http://" + out.target + "/health?key=s3cret", "interval_seconds": 60, "timeout_ms": 3000,
 	}).Str("id")
+	out.heartbeatID = create("/api/monitors", obj{"project_id": project, "name": "Backup", "job_type": "heartbeat", "url": ""}).Str("id")
 	out.agentID = create("/api/agents", obj{"project_id": project, "name": "dc1"}).Str("id")
 	out.pageID = create("/api/pages", obj{
 		"project_id": project, "title": "Status", "slug": "status", "monitor_ids": []string{out.monitorID},

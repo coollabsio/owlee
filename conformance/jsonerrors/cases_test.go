@@ -101,7 +101,7 @@ var cases = []bodyCase{
 	{"POST", "/api/incidents", "{\"status\":{\"resolved\":null,\"x\":1}}", 400, "Failed to parse the request body as JSON: status: expected value at line 1 column 26"},
 	{"POST", "/api/incidents", "{\"status\":{}}", 400, "Failed to parse the request body as JSON: status: expected value at line 1 column 12"},
 	{"POST", "/api/incidents", "{\"impact\":\"x\"}", 422, "Failed to deserialize the JSON body into the target type: impact: unknown variant `x`, expected one of `none`, `minor`, `major`, `critical` at line 1 column 13"},
-	{"POST", "/api/monitors", "{\"job_type\":\"x\"}", 422, "Failed to deserialize the JSON body into the target type: job_type: unknown variant `x`, expected `http` or `tcp` at line 1 column 15"},
+	{"POST", "/api/monitors", "{\"job_type\":\"x\"}", 422, "Failed to deserialize the JSON body into the target type: job_type: unknown variant `x`, expected one of `http`, `tcp`, `heartbeat` at line 1 column 15"},
 	{"POST", "/api/monitors", "{\"job_type\":[\"http\"]}", 400, "Failed to parse the request body as JSON: job_type: expected value at line 1 column 13"},
 	{"PUT", "/api/members/0190a0b0-0000-7000-8000-000000000000", "{\"role\":\"x\"}", 422, "Failed to deserialize the JSON body into the target type: role: unknown variant `x`, expected one of `owner`, `admin`, `member` at line 1 column 11"},
 	{"PUT", "/api/members/0190a0b0-0000-7000-8000-000000000000", "{\"role\":1}", 400, "Failed to parse the request body as JSON: role: expected value at line 1 column 9"},

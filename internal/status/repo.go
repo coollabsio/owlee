@@ -18,7 +18,8 @@ const monitorColumns = "m.id, m.project_id, m.name, m.description, m.job_type, m
 	"m.timeout_ms, m.interval_seconds, m.degraded_after_ms, m.expected_status, m.assertions_json, " +
 	"m.follow_redirects, m.failure_threshold, m.active, m.state, m.consecutive_failures, m.last_checked_at, " +
 	"m.next_check_at, m.created_at, m.updated_at, m.agent_id, m.check_type, m.state_changed_at, " +
-	"m.agent_lost_at"
+	"m.agent_lost_at, m.heartbeat_slug, m.heartbeat_environment, m.heartbeat_token_hash, m.heartbeat_token, " +
+	"m.grace_seconds, m.max_runtime_seconds, m.crontab, m.timezone, m.last_ping_at, m.last_started_at"
 
 // inScope is SQL for: `column` names a project inside the workspace bound at
 // `$n`, and one of projects bound from `$n + 1`. Bind with scopeArgs.
@@ -142,6 +143,19 @@ type Monitor struct {
 	CheckType *CheckType
 	// Set while the monitor is down because its agent is silent. No check failed.
 	AgentLostAt *platform.TimestampMillis
+	// Heartbeat monitors only. Empty on the other types.
+	HeartbeatSlug        string
+	HeartbeatEnvironment string
+	HeartbeatTokenHash   string
+	HeartbeatToken       string
+	GraceSeconds         int64
+	MaxRuntimeSeconds    int64
+	Crontab              string
+	Timezone             string
+	// The last good or failed ping. nil until the first one.
+	LastPingAt *platform.TimestampMillis
+	// Set while a run is in progress.
+	LastStartedAt *platform.TimestampMillis
 }
 
 // MonitorRequest is what a monitor sends besides the URL.
@@ -215,18 +229,19 @@ func scanMonitor(row scanner) (Monitor, error) {
 
 func scanMonitorWith(row scanner, extra ...any) (Monitor, error) {
 	var (
-		m                               Monitor
-		jobType, state, assertions      string
-		degraded, expected              sql.NullInt64
-		follow, threshold, active, fail int64
-		lastChecked, agentLost          platform.NullTimestamp
-		agentID                         platform.NullID
-		checkType                       sql.NullString
+		m                                                                 Monitor
+		jobType, state, assertions                                        string
+		degraded, expected                                                sql.NullInt64
+		follow, threshold, active, fail                                   int64
+		lastChecked, agentLost, pinged, started                           platform.NullTimestamp
+		agentID                                                           platform.NullID
+		checkType, slug, environment, tokenHash, token, crontab, timezone sql.NullString
 	)
 	dest := []any{&m.ID, &m.ProjectID, &m.Name, &m.Description, &jobType, &m.URL, &m.Method, &m.Request.headersJSON, &m.Request.body,
 		&m.TimeoutMs, &m.IntervalSeconds, &degraded, &expected, &assertions,
 		&follow, &threshold, &active, &state, &fail, &lastChecked,
-		&m.NextCheckAt, &m.CreatedAt, &m.UpdatedAt, &agentID, &checkType, &m.StateChangedAt, &agentLost}
+		&m.NextCheckAt, &m.CreatedAt, &m.UpdatedAt, &agentID, &checkType, &m.StateChangedAt, &agentLost,
+		&slug, &environment, &tokenHash, &token, &m.GraceSeconds, &m.MaxRuntimeSeconds, &crontab, &timezone, &pinged, &started}
 	if err := row.Scan(append(dest, extra...)...); err != nil {
 		return Monitor{}, err
 	}
@@ -250,6 +265,10 @@ func scanMonitorWith(row scanner, extra ...any) (Monitor, error) {
 		m.ConsecutiveFailures = int32(fail)
 	}
 	m.LastCheckedAt, m.AgentLostAt, m.AgentID = lastChecked.Ptr(), agentLost.Ptr(), agentID.Ptr()
+	m.LastPingAt, m.LastStartedAt = pinged.Ptr(), started.Ptr()
+	m.HeartbeatEnvironment = environment.String
+	m.HeartbeatSlug, m.HeartbeatTokenHash, m.HeartbeatToken = slug.String, tokenHash.String, token.String
+	m.Crontab, m.Timezone = crontab.String, timezone.String
 	if checkType.Valid {
 		parsed, ok := ParseCheckType(checkType.String)
 		if !ok {
@@ -295,9 +314,11 @@ func insertMonitor(ctx context.Context, db platform.Querier, monitor *Monitor) e
 			"id, name, description, job_type, url, method, headers_json, body, timeout_ms, interval_seconds, "+
 			"degraded_after_ms, expected_status, assertions_json, follow_redirects, failure_threshold, active, "+
 			"state, consecutive_failures, last_checked_at, next_check_at, created_at, updated_at, agent_id, check_type, "+
-			"project_id, state_changed_at"+
+			"project_id, state_changed_at, heartbeat_slug, heartbeat_environment, heartbeat_token_hash, heartbeat_token, "+
+			"grace_seconds, max_runtime_seconds, crontab, timezone"+
 			") VALUES ("+
-			"$1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26"+
+			"$1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, "+
+			"$27, $28, $29, $30, $31, $32, $33, $34"+
 			")",
 		monitor.ID.String(), monitor.Name, monitor.Description, string(monitor.JobType), monitor.URL, monitor.Method,
 		monitor.Request.headersJSON, monitor.Request.body, monitor.TimeoutMs, monitor.IntervalSeconds,
@@ -305,22 +326,38 @@ func insertMonitor(ctx context.Context, db platform.Querier, monitor *Monitor) e
 		platform.Bit(monitor.FollowRedirects), int64(monitor.FailureThreshold), platform.Bit(monitor.Active),
 		string(monitor.State), int64(monitor.ConsecutiveFailures), nullMillis(monitor.LastCheckedAt),
 		monitor.NextCheckAt.Millis(), monitor.CreatedAt.Millis(), monitor.UpdatedAt.Millis(),
-		nullID(monitor.AgentID), checkType, monitor.ProjectID.String(), monitor.StateChangedAt.Millis())
+		nullID(monitor.AgentID), checkType, monitor.ProjectID.String(), monitor.StateChangedAt.Millis(),
+		nullText(emptyToNil(monitor.HeartbeatSlug)), nullText(emptyToNil(monitor.HeartbeatEnvironment)),
+		nullText(emptyToNil(monitor.HeartbeatTokenHash)), nullText(emptyToNil(monitor.HeartbeatToken)),
+		monitor.GraceSeconds, monitor.MaxRuntimeSeconds, monitor.Crontab, monitor.Timezone)
 	return err
 }
 
+func emptyToNil(value string) *string {
+	if value == "" {
+		return nil
+	}
+	return &value
+}
+
+// updateMonitor saves the settings of a monitor. The next check stays as it is,
+// because a ping or a check can move it during the edit. See setNextCheck.
 func updateMonitor(ctx context.Context, db platform.Querier, monitor *Monitor) error {
 	_, err := db.ExecContext(ctx,
 		"UPDATE monitors SET name = $1, description = $2, job_type = $3, url = $4, method = $5, "+
 			"headers_json = $6, body = $7, timeout_ms = $8, interval_seconds = $9, degraded_after_ms = $10, "+
 			"expected_status = $11, assertions_json = $12, follow_redirects = $13, failure_threshold = $14, "+
 			"state_changed_at = CASE WHEN active != $15 THEN $17 ELSE state_changed_at END, "+
-			"active = $15, next_check_at = $16, updated_at = $17 WHERE id = $18",
+			"active = $15, updated_at = $17, heartbeat_slug = $18, "+
+			"grace_seconds = $19, max_runtime_seconds = $20, crontab = $21, timezone = $22, "+
+			"heartbeat_environment = $23 WHERE id = $16",
 		monitor.Name, monitor.Description, string(monitor.JobType), monitor.URL, monitor.Method,
 		monitor.Request.headersJSON, monitor.Request.body, monitor.TimeoutMs, monitor.IntervalSeconds,
 		nullInt(monitor.DegradedAfterMs), nullInt(monitor.ExpectedStatus), assertionsJSON(monitor.Assertions),
 		platform.Bit(monitor.FollowRedirects), int64(monitor.FailureThreshold), platform.Bit(monitor.Active),
-		monitor.NextCheckAt.Millis(), monitor.UpdatedAt.Millis(), monitor.ID.String())
+		monitor.ID.String(), monitor.UpdatedAt.Millis(),
+		nullText(emptyToNil(monitor.HeartbeatSlug)), monitor.GraceSeconds, monitor.MaxRuntimeSeconds,
+		monitor.Crontab, monitor.Timezone, nullText(emptyToNil(monitor.HeartbeatEnvironment)))
 	if err != nil {
 		return err
 	}
@@ -329,11 +366,85 @@ func updateMonitor(ctx context.Context, db platform.Querier, monitor *Monitor) e
 	return err
 }
 
-func setActive(ctx context.Context, db platform.Querier, id platform.ID, active bool, nextCheckAt, now int64) error {
+func heartbeatByToken(ctx context.Context, db platform.Querier, hash string) (*Monitor, error) {
+	return optional(scanMonitor(db.QueryRowContext(ctx,
+		"SELECT "+monitorColumns+" FROM monitors m WHERE m.heartbeat_token_hash = $1", hash)))
+}
+
+func heartbeatBySlug(ctx context.Context, db platform.Querier, projectID platform.ID, slug, environment string) (*Monitor, error) {
+	return optional(scanMonitor(db.QueryRowContext(ctx,
+		"SELECT "+monitorColumns+" FROM monitors m WHERE m.project_id = $1 AND m.heartbeat_slug = $2 AND m.heartbeat_environment = $3",
+		projectID.String(), slug, environment)))
+}
+
+// lockHeartbeat reads a heartbeat monitor in a transaction of BeginImmediate
+// and keeps every other writer off it until the commit. nil when it is gone.
+func lockHeartbeat(ctx context.Context, tx platform.Querier, id platform.ID) (*Monitor, error) {
+	return optional(scanMonitor(tx.QueryRowContext(ctx,
+		"SELECT "+monitorColumns+" FROM monitors m WHERE m.id = $1 AND m.job_type = 'heartbeat'"+forUpdate(tx), id.String())))
+}
+
+// lockProject makes concurrent first check-ins of a project take turns.
+func lockProject(ctx context.Context, tx platform.Querier, id platform.ID) error {
+	var found string
+	return tx.QueryRowContext(ctx, "SELECT id FROM projects WHERE id = $1"+forUpdate(tx), id.String()).Scan(&found)
+}
+
+// forUpdate locks the read row on Postgres. BeginImmediate locks all of SQLite.
+func forUpdate(tx platform.Querier) string {
+	if tx.Backend() == platform.SQLite {
+		return ""
+	}
+	return " FOR UPDATE"
+}
+
+func countHeartbeats(ctx context.Context, db platform.Querier, projectID platform.ID) (int64, error) {
+	var count int64
+	err := db.QueryRowContext(ctx,
+		"SELECT COUNT(*) FROM monitors WHERE project_id = $1 AND job_type = 'heartbeat'", projectID.String()).Scan(&count)
+	return count, err
+}
+
+func setHeartbeatToken(ctx context.Context, db platform.Querier, monitor *Monitor, now int64) error {
 	_, err := db.ExecContext(ctx,
-		"UPDATE monitors SET state_changed_at = CASE WHEN active != $1 THEN $3 ELSE state_changed_at END, "+
-			"active = $1, next_check_at = $2, updated_at = $3 WHERE id = $4",
-		platform.Bit(active), nextCheckAt, now, id.String())
+		"UPDATE monitors SET heartbeat_token_hash = $1, heartbeat_token = $2, updated_at = $3 WHERE id = $4",
+		monitor.HeartbeatTokenHash, monitor.HeartbeatToken, now, monitor.ID.String())
+	return err
+}
+
+func setHeartbeatSchedule(ctx context.Context, db platform.Querier, id platform.ID, input *MonitorInput, now int64) error {
+	_, err := db.ExecContext(ctx,
+		"UPDATE monitors SET interval_seconds = $1, grace_seconds = $2, max_runtime_seconds = $3, crontab = $4, "+
+			"timezone = $5, updated_at = $6 WHERE id = $7",
+		input.IntervalSeconds, input.GraceSeconds, input.MaxRuntimeSeconds, input.Crontab, input.Timezone, now, id.String())
+	return err
+}
+
+func setNextCheck(ctx context.Context, db platform.Querier, id platform.ID, next int64) error {
+	_, err := db.ExecContext(ctx, "UPDATE monitors SET next_check_at = $1 WHERE id = $2", next, id.String())
+	return err
+}
+
+func setHeartbeatStarted(ctx context.Context, db platform.Querier, id platform.ID, startedAt, deadline int64) error {
+	_, err := db.ExecContext(ctx,
+		"UPDATE monitors SET last_started_at = $1, next_check_at = $2, updated_at = $1 WHERE id = $3",
+		startedAt, deadline, id.String())
+	return err
+}
+
+// setHeartbeatEnded ends the run in progress. pingedAt is nil for a missed ping.
+func setHeartbeatEnded(ctx context.Context, db platform.Querier, id platform.ID, pingedAt *platform.TimestampMillis) error {
+	_, err := db.ExecContext(ctx,
+		"UPDATE monitors SET last_started_at = NULL, last_ping_at = COALESCE($1, last_ping_at) WHERE id = $2",
+		nullMillis(pingedAt), id.String())
+	return err
+}
+
+func setActive(ctx context.Context, db platform.Querier, id platform.ID, active bool, now int64) error {
+	_, err := db.ExecContext(ctx,
+		"UPDATE monitors SET state_changed_at = CASE WHEN active != $1 THEN $2 ELSE state_changed_at END, "+
+			"active = $1, updated_at = $2 WHERE id = $3",
+		platform.Bit(active), now, id.String())
 	return err
 }
 
@@ -347,6 +458,8 @@ func dueMonitors(ctx context.Context, db platform.Querier, now, limit int64) ([]
 	rows, err := db.QueryContext(ctx,
 		"SELECT "+monitorColumns+" FROM monitors m "+
 			"WHERE m.active = 1 AND m.agent_id IS NULL AND m.next_check_at <= $1 "+
+			// A heartbeat has no deadline before its first ping.
+			"AND (m.job_type != 'heartbeat' OR m.last_ping_at IS NOT NULL OR m.last_started_at IS NOT NULL) "+
 			"ORDER BY m.next_check_at LIMIT $2", now, limit)
 	return collect(rows, err, scanMonitor)
 }
@@ -501,7 +614,7 @@ func syncAgentChecks(ctx context.Context, db platform.Querier, key platform.AppK
 			listed = listed || check.Name == monitor.Name
 		}
 		if monitor.Active && !listed {
-			if err := setActive(ctx, db, monitor.ID, false, monitor.NextCheckAt.Millis(), now.Millis()); err != nil {
+			if err := setActive(ctx, db, monitor.ID, false, now.Millis()); err != nil {
 				return nil, err
 			}
 		}
@@ -633,7 +746,7 @@ func insertCheck(ctx context.Context, tx platform.Querier, check *newCheck) erro
 	return err
 }
 
-func bumpDaily(ctx context.Context, tx platform.Querier, monitorID platform.ID, day int64, status CheckStatus, latencyMs int64) error {
+func bumpDaily(ctx context.Context, tx platform.Querier, monitorID platform.ID, day int64, status CheckStatus, latencyMs int64, timed bool) error {
 	var success, degraded, failure, maintenance, latencySum, latencyCount int64
 	switch status {
 	case CheckSuccess:
@@ -644,6 +757,10 @@ func bumpDaily(ctx context.Context, tx platform.Querier, monitorID platform.ID, 
 		failure, latencySum, latencyCount = 1, latencyMs, 1
 	case CheckMaintenance:
 		maintenance = 1
+	}
+	// A run time is not a response time.
+	if !timed {
+		latencySum, latencyCount = 0, 0
 	}
 	_, err := tx.ExecContext(ctx,
 		"INSERT INTO monitor_daily_stats "+
