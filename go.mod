@@ -8,8 +8,8 @@ require (
 	github.com/go-sql-driver/mysql v1.11.0
 	github.com/google/uuid v1.6.0
 	github.com/jackc/pgx/v5 v5.13.0
-	github.com/nationallibraryofnorway/whatwg-url v0.9.1
-	github.com/oschwald/maxminddb-golang/v2 v2.10.0
+	github.com/nationallibraryofnorway/whatwg-url v0.9.2
+	github.com/oschwald/maxminddb-golang/v2 v2.10.1
 	github.com/rivo/uniseg v0.4.7
 	github.com/wneessen/go-mail v0.8.2
 	go.opentelemetry.io/proto/otlp v1.12.0
