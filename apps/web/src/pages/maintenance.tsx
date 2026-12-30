@@ -4,8 +4,8 @@ import { type Column, DataTable } from "@/components/data-table";
 import { Button, ConfirmDialog, Dialog, ErrorText, Field, FilterChips, FilterValue, Input, LayerCard, PageHeader, RowActions, Select, Spinner, StatusBadge, Textarea } from "@/components/ui";
 import { ProjectField, ProjectTag } from "@/components/project";
 import { ApiError, api, type Maintenance, type MaintenanceRepeat, type Monitor, type StatusPage } from "@/lib/api";
-import { useCanEdit } from "@/lib/me";
-import { useListScope, useProjectChoice } from "@/lib/workspace";
+import { useCanEdit } from "@/app/me";
+import { useListScope, useProjectChoice } from "@/app/workspace";
 import { formatWindow, fromLocalInput, repeatOptions, toLocalInput } from "@/lib/utils";
 
 export function MaintenancePage() {

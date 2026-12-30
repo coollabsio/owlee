@@ -13,7 +13,7 @@ import {
   serializeCustomTheme,
   setAppearance,
   useAppearance,
-} from "@/lib/theme";
+} from "@/app/theme";
 import { chooseInterface, currentInterface, interfaceNote, interfaceOptions, issuesUrl } from "@/lib/interface";
 import { cn } from "@/lib/utils";
 

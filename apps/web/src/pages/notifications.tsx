@@ -3,8 +3,8 @@ import { type FormEvent, useState } from "react";
 import { type Column, DataTable } from "@/components/data-table";
 import { Button, ConfirmDialog, Dialog, ErrorText, Field, FilterChips, FilterValue, Input, LayerCard, PageHeader, RowActions, Select, Spinner, StatusBadge, Switch } from "@/components/ui";
 import { ApiError, api, type Channel, type Delivery, type Monitor } from "@/lib/api";
-import { useCanEdit } from "@/lib/me";
-import { useListScope } from "@/lib/workspace";
+import { useCanEdit } from "@/app/me";
+import { useListScope } from "@/app/workspace";
 import { formatTime, providerLabel } from "@/lib/utils";
 
 const providers = ["email", "webhook", "slack", "discord", "telegram", "ntfy"] as const;

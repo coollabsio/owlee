@@ -96,9 +96,9 @@
         <home.icon class="menu-item-icon"></home.icon><span class="menu-item-label">{home.label}</span>
       </a>
     </li>
-    {#each products as product}{@const links = productLinks(product)}{@const first = links.find((link) =>
+    {#each products as product}{const links = $derived(productLinks(product))}{const first = $derived(links.find((link) =>
         allowed(link, access),
-      )}{#if first}{@const active = links.some((link) => linkActive(pathname, link))}
+      ))}{#if first}{const active = $derived(links.some((link) => linkActive(pathname, link)))}
         <li>
           <a
             data-route

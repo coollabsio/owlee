@@ -47,7 +47,7 @@
           {label}
         </div>
       {/each}
-      {#each checks as check, index}{@const spec = CHECK_TYPES[check.type]}<Input
+      {#each checks as check, index}{const spec = $derived(CHECK_TYPES[check.type])}<Input
           value={check.name}
           oninput={(event) => update(index, { name: event.currentTarget.value })}
           placeholder="Name"

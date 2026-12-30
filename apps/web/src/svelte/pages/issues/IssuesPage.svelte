@@ -165,8 +165,8 @@
       select(event.currentTarget.checked ? [...selected, issue.id] : selected.filter((id) => id !== issue.id))}
   />
 {/snippet}
-{#snippet titleCell(issue: Issue)}{@const parts = splitTitle(issue.title)}{@const isNew =
-    Date.now() - new Date(issue.firstSeen).getTime() < DAY_MS}
+{#snippet titleCell(issue: Issue)}{const parts = $derived(splitTitle(issue.title))}{const isNew =
+    $derived(Date.now() - new Date(issue.firstSeen).getTime() < DAY_MS)}
   <div class="font-medium text-[var(--ui-fg)]">{parts.type}</div>
   {#if parts.message}
     <div class="text-[0.8125rem] text-[var(--ui-fg-dim)]">{parts.message}</div>
@@ -220,7 +220,7 @@
   /><LayerCard title="Issue feed" flush>
     <div class="min-w-0 border-b border-[var(--ui-divider)] px-3">
       <nav class="-mb-px flex gap-1 overflow-x-auto overflow-y-hidden" aria-label="Issue status">
-        {#each statuses as item}{@const count = !counts ? null : item.id === "all" ? total : counts[item.id]}<button
+        {#each statuses as item}{const count = $derived(!counts ? null : item.id === "all" ? total : counts[item.id])}<button
             type="button"
             aria-current={item.id === filters.status ? "page" : undefined}
             class={cn(

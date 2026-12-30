@@ -9,7 +9,7 @@ import { Badge } from "@/components/issue-badge";
 import { type Column, DataTable } from "@/components/data-table";
 import { Button, ConfirmDialog, ErrorText, Input, LayerCard, LoadMore, NotFound, PageHeader, Select, Skeleton, Spinner, useCopy } from "@/components/ui";
 import { api, flattenPages, withCursor, type EventNeighbors, type EventPage, type EventSummary, type ExceptionInfo, type Issue, type IssueDetail, type NormalizedEvent } from "@/lib/api";
-import { useCanEdit } from "@/lib/me";
+import { useCanEdit } from "@/app/me";
 import { TRACE_ID, traceLogsPath } from "@/lib/logs";
 import { watchReplayPath } from "@/lib/replay";
 import { tracePath } from "@/lib/traces";

@@ -98,7 +98,7 @@
   const anyOn = $derived(apps.data?.some((app) => app.replays.enabled) ?? true);
 </script>
 
-{#snippet startedCell(row: ReplaySummary)}{@const at = iso(row.startedMs ?? row.receivedMs)}<span
+{#snippet startedCell(row: ReplaySummary)}{const at = $derived(iso(row.startedMs ?? row.receivedMs))}<span
     class="flex items-center gap-2"
     title={fullTime(at)}
   >

@@ -6,8 +6,8 @@ import { type Column, DataTable } from "@/components/data-table";
 import { Button, ConfirmDialog, Dialog, Empty, ErrorText, Field, FilterChips, FilterValue, Input, LayerCard, PageHeader, RowActions, Select, Skeleton, Spinner, StatusBadge, Textarea } from "@/components/ui";
 import { ProjectField, ProjectTag } from "@/components/project";
 import { ApiError, api, type Monitor, type StatusPage } from "@/lib/api";
-import { useCanEdit } from "@/lib/me";
-import { useListScope, useProjectChoice } from "@/lib/workspace";
+import { useCanEdit } from "@/app/me";
+import { useListScope, useProjectChoice } from "@/app/workspace";
 
 export function PagesPage() {
   const scope = useListScope();

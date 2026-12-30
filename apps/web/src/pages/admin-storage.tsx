@@ -3,7 +3,7 @@ import { type FormEvent, useState } from "react";
 import { SettingsView } from "@/components/settings-view";
 import { Button, ConfirmDialog, ErrorText, Field, Input, LayerCard, Spinner, StatusBadge, Switch } from "@/components/ui";
 import { ApiError, api } from "@/lib/api";
-import { useAccess } from "@/lib/me";
+import { useAccess } from "@/app/me";
 
 type Bucket = {
   endpoint: string;

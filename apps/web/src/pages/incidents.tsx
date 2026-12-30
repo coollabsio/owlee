@@ -7,8 +7,8 @@ import { Button, CardText, ConfirmDialog, Dialog, Empty, ErrorText, Field, Filte
 import { ProjectField, ProjectTag } from "@/components/project";
 import { ApiError, api, flattenPages, withCursor, type Incident, type Monitor, type Paged, type StatusPage } from "@/lib/api";
 import { useDebounced } from "@/pages/issue-detail";
-import { useCanEdit } from "@/lib/me";
-import { useListScope, useProjectChoice } from "@/lib/workspace";
+import { useCanEdit } from "@/app/me";
+import { useListScope, useProjectChoice } from "@/app/workspace";
 import { formatTime, stateLabel } from "@/lib/utils";
 
 const statuses = ["investigating", "identified", "monitoring", "resolved"].map((item) => ({ value: item, label: stateLabel[item] }));

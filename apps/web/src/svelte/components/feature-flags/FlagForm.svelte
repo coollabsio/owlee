@@ -143,10 +143,10 @@
           </p>
         {:else}
           <div class="space-y-2">
-            {#each condition.properties as property, at}{@const setProperty = (patch: Partial<PropertyDraft>) =>
+            {#each condition.properties as property, at}{const setProperty = $derived((patch: Partial<PropertyDraft>) =>
                 setCondition(index, {
                   properties: condition.properties.map((item, other) => (other === at ? { ...item, ...patch } : item)),
-                })}
+                }))}
               <div class="grid gap-2 sm:grid-cols-[minmax(0,1fr)_11rem_minmax(0,1fr)_auto]">
                 <Input
                   class="font-mono"

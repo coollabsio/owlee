@@ -3,8 +3,8 @@ import { type FormEvent, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { Button, ErrorText, Field, Input, Spinner } from "@/components/ui";
 import { ApiError, api, type InvitationLookup, loginPath, type Meta, signOut, type User } from "@/lib/api";
-import { useMe } from "@/lib/me";
-import { switchWorkspace } from "@/lib/workspace";
+import { useMe } from "@/app/me";
+import { switchWorkspace } from "@/app/workspace";
 import { AuthShell } from "@/pages/auth";
 
 /** Public: anyone with the link sees the invite. Accepting needs the invited

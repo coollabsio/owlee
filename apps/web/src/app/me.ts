@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { api, type User } from "@/lib/api";
 import type { Access } from "@/app/nav";
-import { useWorkspace } from "@/lib/workspace";
+import { useWorkspace } from "@/app/workspace";
 
 type UpdateStatus = {
   current_version: string;

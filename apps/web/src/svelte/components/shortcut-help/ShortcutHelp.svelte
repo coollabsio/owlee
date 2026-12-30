@@ -38,7 +38,7 @@
       No shortcut matches “{query.trim()}”.
     </p>
   {/if}
-  {#each GROUPS as group}{@const groupRows = rows.filter((row) => row.group === group)}{#if groupRows.length > 0}
+  {#each GROUPS as group}{const groupRows = $derived(rows.filter((row) => row.group === group))}{#if groupRows.length > 0}
       <section role="group" aria-label={group} class="shortcut-help-group">
         <h3>{group}</h3>
         <ul>

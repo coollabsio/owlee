@@ -7,10 +7,10 @@ import { Badge } from "@/components/issue-badge";
 import { type Column, DataTable, type SortDirection } from "@/components/data-table";
 import { Button, ConfirmDialog, Input, LayerCard, LoadMore, PageHeader, Select } from "@/components/ui";
 import { api, flattenPages, withCursor, type ErrorApp, type Issue, type IssueFeed } from "@/lib/api";
-import { useCanEdit } from "@/lib/me";
+import { useCanEdit } from "@/app/me";
 import { parseSavedViews, type SavedView } from "@/lib/saved-views";
 import { cn, fullTime, oneOf, splitTitle, timeAgo } from "@/lib/utils";
-import { useListScope } from "@/lib/workspace";
+import { useListScope } from "@/app/workspace";
 import type { IssueLocationState } from "@/pages/issue-detail";
 
 const statuses = [

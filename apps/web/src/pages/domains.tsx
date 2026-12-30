@@ -5,7 +5,7 @@ import { type Column, DataTable } from "@/components/data-table";
 import { Button, CardText, ConfirmDialog, Dialog, ErrorText, Field, Input, LayerCard, PageHeader, Spinner, StatusBadge } from "@/components/ui";
 import { CodeBlock, ZoneDownload } from "@/components/setup-guide";
 import { api, type Domain } from "@/lib/api";
-import { useCanEdit } from "@/lib/me";
+import { useCanEdit } from "@/app/me";
 
 /** A domain's verified flag decides the status of every site and link host under it. */
 const affected = [["domains"], ["sites"], ["link-hosts"]];

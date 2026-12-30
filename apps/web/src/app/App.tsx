@@ -4,8 +4,8 @@ import { Link, Navigate, Outlet, Route, Routes, useLocation } from "react-router
 import { ErrorBoundary } from "@/components/error-boundary";
 import { Empty } from "@/components/ui";
 import { ApiError, api, loginPath, type Project } from "@/lib/api";
-import { useMe } from "@/lib/me";
-import { savedProject, useSelectionVersion, WorkspaceContext, workspaceFor } from "@/lib/workspace";
+import { useMe } from "@/app/me";
+import { savedProject, useSelectionVersion, WorkspaceContext, workspaceFor } from "@/app/workspace";
 
 /** A route module loads on first visit, so a status page visitor never downloads the dashboard. */
 function lazyPage<M extends Record<string, unknown>>(load: () => Promise<M>, name: keyof M) {

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Heart, X } from "reicon-react";
-import { useAccess } from "@/lib/me";
+import { useAccess } from "@/app/me";
 import { shouldShowSponsorReminder } from "@/lib/sponsor-reminder";
 
 const STORAGE_KEY = "owlee:sponsor_reminder_dismissed";

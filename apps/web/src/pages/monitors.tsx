@@ -9,9 +9,9 @@ import { ProjectField, ProjectTag } from "@/components/project";
 import { CodeBlock } from "@/components/setup-guide";
 import { ApiError, type Agent, api, type Assertion, type CheckOutcome, type Monitor, type Check, type MonitorDetail } from "@/lib/api";
 import { crontabLine, heartbeatDetails, heartbeatKey, intervalOptions, timeZones, typeDefaults, waitsForFirstPing } from "@/lib/heartbeat";
-import { useCanEdit } from "@/lib/me";
+import { useCanEdit } from "@/app/me";
 import { checkNumbers, hostOf, inferType, type JobType, normalizeTarget } from "@/lib/monitor-target";
-import { useListScope, useProjectChoice } from "@/lib/workspace";
+import { useListScope, useProjectChoice } from "@/app/workspace";
 import { cn, failureCount, fullTime, oneOf, percent, providerLabel, span, stateLabel, timeAgo } from "@/lib/utils";
 import { statusTone as incidentTone } from "@/pages/incidents";
 

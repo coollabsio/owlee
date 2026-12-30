@@ -19,9 +19,9 @@ import {
   type Project,
 } from "@/lib/api";
 import { downloadText } from "@/lib/dns";
-import { useCanEdit, useMe } from "@/lib/me";
+import { useCanEdit, useMe } from "@/app/me";
 import { formatTime } from "@/lib/utils";
-import { resetWorkspace, useWorkspace, workspaceRoleLabel } from "@/lib/workspace";
+import { resetWorkspace, useWorkspace, workspaceRoleLabel } from "@/app/workspace";
 import { SourcesCard } from "@/pages/telemetry-sources";
 
 const roleOptions: { value: InviteRole; label: string }[] = [

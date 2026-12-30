@@ -7,10 +7,10 @@ import { CodeBlock } from "@/components/setup-guide";
 import { Button, ConfirmDialog, CopyInput, Dialog, ErrorText, Field, Input, LayerCard, NotFound, PageHeader, RowActions, Select, Skeleton, Spinner, StatusBadge } from "@/components/ui";
 import { ApiError, api, type IntakeCounts } from "@/lib/api";
 import type { CreatedTelemetrySource, TelemetrySource } from "@/lib/logs";
-import { useCanEdit } from "@/lib/me";
+import { useCanEdit } from "@/app/me";
 import { collectorConfig, otelEnv, otlpEndpoint, sdkGuides } from "@/lib/otel-guides";
 import { DROP_REASONS, fullTime, timeAgo } from "@/lib/utils";
-import { useListScope, useProjectChoice, useWorkspace } from "@/lib/workspace";
+import { useListScope, useProjectChoice, useWorkspace } from "@/app/workspace";
 
 /** A token just made or rotated. Owlee shows it this one time. */
 type Issued = { id: string; name: string; token: string };

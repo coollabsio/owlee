@@ -3,8 +3,8 @@ import { type FormEvent, useState } from "react";
 import { Navigate, useNavigate } from "react-router";
 import { Button, ErrorText, Field, Input } from "@/components/ui";
 import { createWorkspace, signOut } from "@/lib/api";
-import { useMe } from "@/lib/me";
-import { switchWorkspace } from "@/lib/workspace";
+import { useMe } from "@/app/me";
+import { switchWorkspace } from "@/app/workspace";
 import { AuthShell } from "@/pages/auth";
 
 /** For a signed-in user who belongs to no workspace yet. */

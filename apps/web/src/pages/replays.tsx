@@ -4,7 +4,7 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { type Column, DataTable } from "@/components/data-table";
 import { Button, ConfirmDialog, ErrorText, Field, Input, LayerCard, LoadMore, NotFound, PageHeader, Select, Skeleton, Spinner, StatusBadge, Switch } from "@/components/ui";
 import { api, ApiError, flattenPages, withCursor, type ErrorApp } from "@/lib/api";
-import { useCanEdit } from "@/lib/me";
+import { useCanEdit } from "@/app/me";
 import {
   bytesToMb,
   clock,
@@ -22,7 +22,7 @@ import {
   type ToPlayer,
 } from "@/lib/replay";
 import { cn, fullTime, timeAgo } from "@/lib/utils";
-import { useListScope } from "@/lib/workspace";
+import { useListScope } from "@/app/workspace";
 import { useDebounced } from "@/pages/issue-detail";
 
 const iso = (ms: number) => new Date(ms).toISOString();

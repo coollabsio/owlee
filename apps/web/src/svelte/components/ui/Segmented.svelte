@@ -19,7 +19,7 @@
   aria-label={ariaLabel}
   class="inline-flex shrink-0 rounded-md border border-[var(--ui-control-border)] bg-[var(--ui-control-bg)] p-0.5"
 >
-  {#each options as option}{@const selected = option.value === value}<button
+  {#each options as option}{const selected = $derived(option.value === value)}<button
       type="button"
       aria-pressed={selected}
       disabled={option.disabled}

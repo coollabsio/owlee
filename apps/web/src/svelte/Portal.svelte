@@ -3,8 +3,8 @@
   let { children }: { children: Snippet } = $props();
   function portal(node: HTMLElement) {
     document.body.appendChild(node);
-    return { destroy: () => node.remove() };
+    return () => node.remove();
   }
 </script>
 
-<div class="contents" use:portal>{@render children()}</div>
+<div class="contents" {@attach portal}>{@render children()}</div>

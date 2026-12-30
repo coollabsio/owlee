@@ -12,7 +12,7 @@ import { IconTooltips } from "@/components/icon-tooltips";
 import { ProfileMenu } from "@/components/profile-menu";
 import { ScopeSwitcher } from "@/components/scope-switcher";
 import { signOut } from "@/lib/api";
-import { useAccess, useMe, useUpdateStatus } from "@/lib/me";
+import { useAccess, useMe, useUpdateStatus } from "@/app/me";
 import { cn } from "@/lib/utils";
 
 function linkActive(pathname: string, link: NavLinkItem) {

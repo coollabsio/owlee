@@ -9,7 +9,7 @@ import { ErrorText, LayerCard, PageHeader, Skeleton, StatusBadge } from "@/compo
 import { api, type Dashboard, type DashboardFailing, type DashboardIncident, type DashboardIssue, type DashboardPageRow, type DashboardSite } from "@/lib/api";
 import type { TelemetrySource } from "@/lib/logs";
 import { duration, percent, stateLabel, timeAgo } from "@/lib/utils";
-import { useListScope } from "@/lib/workspace";
+import { useListScope } from "@/app/workspace";
 
 function tone(state: string): "success" | "warning" | "error" | "neutral" | "info" {
   if (state === "up" || state === "operational" || state === "resolved") return "success";

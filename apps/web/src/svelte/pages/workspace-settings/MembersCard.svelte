@@ -34,8 +34,8 @@
   {#if members.isLoading}<p class="px-4 py-3 text-[13px] text-[var(--ui-fg-faint)]">Loading members…</p>
   {/if}
   <ul class="divide-y divide-[var(--ui-divider)]">
-    {#each members.data ?? [] as member (member.id)}{@const self = member.user_id === me.data?.id}{@const owner =
-        member.role === "owner"}{@const grantable = member.role === "owner" ? null : member.role}
+    {#each members.data ?? [] as member (member.id)}{const self = $derived(member.user_id === me.data?.id)}{const owner =
+        $derived(member.role === "owner")}{const grantable = $derived(member.role === "owner" ? null : member.role)}
       <li class="flex flex-wrap items-center gap-3 px-4 py-2.5">
         <UserAvatar id={member.user_id} name={member.display_name || member.email} />
         <div class="min-w-0 flex-1">

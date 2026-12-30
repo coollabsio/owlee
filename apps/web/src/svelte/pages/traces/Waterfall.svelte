@@ -43,7 +43,7 @@
           </span>{/each}
       </div>
     </div>
-    {#each visible as index}{@const row = rows[index]}{#key index}<SpanRow
+    {#each visible as index}{const row = $derived(rows[index])}{#key index}<SpanRow
           {index}
           {row}
           traceStartMs={trace.startMs}

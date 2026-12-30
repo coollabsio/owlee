@@ -7,8 +7,8 @@ import { Button, CopyButton, ConfirmDialog, Dialog, Empty, ErrorText, Field, Fil
 import { ProjectField, ProjectTag } from "@/components/project";
 import { type Agent, ApiError, api, createAgent, type CreatedAgent, deleteAgent, renameAgent, rotateAgentToken } from "@/lib/api";
 import { type AgentCheckDraft, agentSnippet, CHECK_TYPES, type CheckType, type SetupFormat, usesPassword } from "@/lib/agent-setup";
-import { useCanEdit } from "@/lib/me";
-import { useListScope, useProjectChoice } from "@/lib/workspace";
+import { useCanEdit } from "@/app/me";
+import { useListScope, useProjectChoice } from "@/app/workspace";
 import { timeAgo } from "@/lib/utils";
 
 export function AgentsPage() {

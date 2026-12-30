@@ -1,6 +1,6 @@
 import { cn } from "@/lib/utils";
 import type { Bar, Check, InsightRow } from "@/lib/api";
-import { chartTime } from "@/lib/theme";
+import { chartTime } from "@/app/theme";
 
 const barColor: Record<string, string> = {
   up: "bg-[var(--ui-success)]",

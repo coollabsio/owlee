@@ -9,11 +9,11 @@ import { ProjectField, ProjectTag } from "@/components/project";
 import { CodeBlock, GuideStep } from "@/components/setup-guide";
 import { Button, ConfirmDialog, CopyInput, Dialog, ErrorText, Field, FilterChips, FilterValue, Input, LayerCard, LoadMore, NotFound, PageHeader, RowActions, Segmented, Select, Skeleton, Spinner, StatusBadge, Switch, Textarea, useCopy } from "@/components/ui";
 import { api, ApiError, type ErrorApp, flattenPages, type SourceMapBundle, type SourceMapBundlePage, withCursor } from "@/lib/api";
-import { useCanEdit } from "@/lib/me";
+import { useCanEdit } from "@/app/me";
 import { type GuideCode, guideFor, isPlatformId, type PlatformGuide, type PlatformId, platformGuides, platformIds, type SourceMapTool, sourceMapUploads } from "@/lib/platform-guides";
 import { formatBytes } from "@/lib/replay";
 import { cn, fullTime, intakeSummary, timeAgo } from "@/lib/utils";
-import { useListScope, useProjectChoice } from "@/lib/workspace";
+import { useListScope, useProjectChoice } from "@/app/workspace";
 import { ReplaySettingsCard } from "@/pages/replays";
 
 export function ErrorAppsPage() {

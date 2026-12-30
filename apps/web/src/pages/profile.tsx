@@ -10,8 +10,8 @@ import {
   revokeSession,
   type User,
 } from "@/lib/api";
-import { useMe } from "@/lib/me";
-import { useWorkspace, workspaceRoleLabel } from "@/lib/workspace";
+import { useMe } from "@/app/me";
+import { useWorkspace, workspaceRoleLabel } from "@/app/workspace";
 import { formatTime, timeAgo } from "@/lib/utils";
 
 export function ProfilePage() {

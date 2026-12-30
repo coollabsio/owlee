@@ -5,9 +5,9 @@ import { Check, ChevronExpandY, Plus, Settings } from "reicon-react";
 import { ProjectDot } from "@/components/project";
 import { Button, ErrorText, Input } from "@/components/ui";
 import { createWorkspace } from "@/lib/api";
-import { useMe } from "@/lib/me";
+import { useMe } from "@/app/me";
 import { cn } from "@/lib/utils";
-import { selectProject, switchWorkspace, useWorkspace } from "@/lib/workspace";
+import { selectProject, switchWorkspace, useWorkspace } from "@/app/workspace";
 
 /**
  * The current workspace and project, at the top of the sidebar and in the phone top bar.

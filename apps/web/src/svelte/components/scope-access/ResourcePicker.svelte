@@ -34,8 +34,8 @@
   {#if !value.all}{#if loading}<p class="text-[0.75rem] text-[var(--ui-fg-faint)]">Loading projects…</p>
     {:else}
       <div class="-mx-1 flex max-h-72 flex-col gap-3 overflow-y-auto px-1">
-        {#each projects as project}{@const covered = value.projects.includes(project.id)}{@const projectApps =
-            apps.filter((app) => app.projectId === project.id)}
+        {#each projects as project}{const covered = $derived(value.projects.includes(project.id))}{const projectApps =
+            $derived(apps.filter((app) => app.projectId === project.id))}
           <div class="flex flex-col gap-2">
             <Check checked={covered} onChange={(on) => setProject(project.id, on)}>
               {project.name}

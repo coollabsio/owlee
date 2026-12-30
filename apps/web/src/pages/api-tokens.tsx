@@ -21,10 +21,10 @@ import {
   type TokenExpiry,
   type TokenResources,
 } from "@/lib/api";
-import { useAccess } from "@/lib/me";
+import { useAccess } from "@/app/me";
 import { TOKEN_FEATURES, TOKEN_TEMPLATES, describeScopes, scopesLabel, templateScopes, toggleFeature, type TokenFeature, type TokenTemplate } from "@/lib/token-templates";
 import { cn, timeAgo } from "@/lib/utils";
-import { useListScope, useWorkspace } from "@/lib/workspace";
+import { useListScope, useWorkspace } from "@/app/workspace";
 
 const EXPIRY_OPTIONS: { value: string; label: string; days: TokenExpiry }[] = [
   { value: "7", label: "7 days", days: 7 },

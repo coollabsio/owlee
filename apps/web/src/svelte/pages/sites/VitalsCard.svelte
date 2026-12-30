@@ -20,10 +20,10 @@
     <div class="px-4 pt-3"><ErrorText error={vitals.error} /></div>
   {/if}
   <ul class="flex flex-col gap-0.5 p-2">
-    {#each metrics as metric}{@const sample =
-        rows.find((row) => row.metric === metric && row.device === "Desktop") ??
-        rows.find((row) => row.metric === metric)}{@const value =
-        sample?.p75 == null ? "-" : metric === "cls" ? sample.p75.toFixed(3) : Math.round(sample.p75)}
+    {#each metrics as metric}{const sample =
+        $derived(rows.find((row) => row.metric === metric && row.device === "Desktop") ??
+        rows.find((row) => row.metric === metric))}{const value =
+        $derived(sample?.p75 == null ? "-" : metric === "cls" ? sample.p75.toFixed(3) : Math.round(sample.p75))}
       <li class="flex h-[1.875rem] items-center justify-between rounded-[6px] px-2.5 text-[0.75rem]">
         <span class="font-medium text-[var(--ui-fg-dim)]">{metric.toUpperCase()}</span><span
           class="font-mono text-[0.6875rem] text-[var(--ui-fg-dim)]"

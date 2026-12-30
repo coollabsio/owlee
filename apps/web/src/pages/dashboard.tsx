@@ -5,9 +5,9 @@ import { type Column, DataTable } from "@/components/data-table";
 import { Empty, LayerCard, PageHeader, StatusBadge } from "@/components/ui";
 import { actionLabel } from "@/lib/activity";
 import { api, type Overview } from "@/lib/api";
-import { useCanEdit } from "@/lib/me";
+import { useCanEdit } from "@/app/me";
 import { formatTime, percent, stateLabel, timeAgo } from "@/lib/utils";
-import { useListScope } from "@/lib/workspace";
+import { useListScope } from "@/app/workspace";
 
 function tone(state: string): "success" | "warning" | "error" | "neutral" | "info" {
   if (state === "up" || state === "resolved" || state === "success") return "success";

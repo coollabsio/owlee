@@ -1,5 +1,5 @@
 import { Field, Select } from "@/components/ui";
-import { useWorkspace } from "@/lib/workspace";
+import { useWorkspace } from "@/app/workspace";
 
 export function ProjectDot({ color }: { color: string }) {
   return <span className="project-dot" style={{ background: color }} aria-hidden="true" />;

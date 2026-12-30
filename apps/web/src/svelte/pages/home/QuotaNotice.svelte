@@ -12,9 +12,9 @@
     description="An app or site reached its daily cap. New events are rejected until the counter resets."
   >
     <ul class="space-y-2">
-      {#each hits as hit}{@const to =
-          hit.kind === "error" ? `/errors/apps/${hit.id}` : `/analytics/${hit.id}`}{@const noun =
-          hit.kind === "error" ? "errors" : "events"}
+      {#each hits as hit}{const to =
+          $derived(hit.kind === "error" ? `/errors/apps/${hit.id}` : `/analytics/${hit.id}`)}{const noun =
+          $derived(hit.kind === "error" ? "errors" : "events")}
         <li class="flex flex-wrap items-baseline gap-x-2 text-[0.8125rem]">
           <StatusBadge tone="error">Cap reached</StatusBadge><a
             data-route

@@ -39,7 +39,7 @@
       {#if loading}
         <SkeletonRows columns={columns.map((column) => cn(column.className, column.cellClassName) || undefined)} />
       {/if}
-      {#each sorted as row, index (rowKey(row, index))}{@const to = rowLink?.(row)}<tr
+      {#each sorted as row, index (rowKey(row, index))}{const to = $derived(rowLink?.(row))}<tr
           class={clickable ? "clickable-row" : undefined}
           aria-selected={rowSelected ? rowSelected(row) : undefined}
           onclick={onRowClick ? (event) => inStopCell(event) || onRowClick(row) : undefined}

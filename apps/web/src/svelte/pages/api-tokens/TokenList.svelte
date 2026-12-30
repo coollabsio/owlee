@@ -69,7 +69,7 @@
     </p>
   {/if}
   <ul class="divide-y divide-[var(--ui-divider)]">
-    {#each tokens as token (token.id)}{@const expired = isExpired(token)}{@const paused = token.paused_at !== null}
+    {#each tokens as token (token.id)}{const expired = $derived(isExpired(token))}{const paused = $derived(token.paused_at !== null)}
       <li class="flex items-center gap-3 px-4 py-2.5">
         <div class={`flex min-w-0 flex-1 items-center gap-3${paused ? " opacity-60" : ""}`}>
           <span

@@ -1,6 +1,6 @@
 import { createContext, useContext, useState, useSyncExternalStore } from "react";
-import { selectionVersion, subscribeSelection, withProject, type WorkspaceScope } from "./selection";
-export * from "./selection";
+import { selectionVersion, subscribeSelection, withProject, type WorkspaceScope } from "@/lib/selection";
+export * from "@/lib/selection";
 
 export function useSelectionVersion() {
   return useSyncExternalStore(subscribeSelection, selectionVersion);

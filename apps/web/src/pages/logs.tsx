@@ -27,7 +27,7 @@ import {
   writeRange,
 } from "@/lib/logs";
 import { cn, toLocalInput } from "@/lib/utils";
-import { useListScope, useWorkspace, withProject } from "@/lib/workspace";
+import { useListScope, useWorkspace, withProject } from "@/app/workspace";
 
 export const LEVEL_TONE: Record<LogLevel, "neutral" | "info" | "warning" | "error"> = {
   trace: "neutral",

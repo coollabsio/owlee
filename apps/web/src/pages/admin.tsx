@@ -8,7 +8,7 @@ import {
   type InstanceSettings,
   type Meta,
 } from "@/lib/api";
-import { useAccess } from "@/lib/me";
+import { useAccess } from "@/app/me";
 import { SettingsView } from "@/components/settings-view";
 import { UserAvatar } from "@/components/profile-menu";
 

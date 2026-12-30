@@ -49,7 +49,7 @@
       <h3 class="mb-1.5 text-[0.75rem] font-medium text-[var(--ui-fg-dim)]">Events</h3>
       {#if span.events.length === 0}<p class="text-[0.8125rem] text-[var(--ui-fg-faint)]">None.</p>
       {:else}<ul class="flex flex-col gap-2">
-          {#each span.events as event}{@const exception = exceptionOf(event)}
+          {#each span.events as event}{const exception = $derived(exceptionOf(event))}
             <li
               class={cn(
                 "rounded-lg border p-2.5 text-[0.8125rem]",

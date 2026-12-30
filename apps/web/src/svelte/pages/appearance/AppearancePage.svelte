@@ -87,8 +87,8 @@
         },
       ]}
     >
-      {#snippet preview(value: string)}{@const floating = value === "floating"}{@const frame =
-          "rounded-lg border border-neutral-200 dark:border-white/[0.08]"}
+      {#snippet preview(value: string)}{const floating = $derived(value === "floating")}{const frame =
+          $derived("rounded-lg border border-neutral-200 dark:border-white/[0.08]")}
         <div class={cn("flex h-full", floating && "gap-1.5 p-1.5")}>
           <div
             class={cn(

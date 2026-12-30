@@ -58,10 +58,10 @@
     <div>
       <div class="mb-2 text-xs font-medium text-[var(--ui-fg-faint)]">Presets</div>
       <div class="grid grid-cols-2 gap-3 sm:grid-cols-3">
-        {#each customThemePresets as preset}{@const pressed =
-            preset.theme === null || draft === null
+        {#each customThemePresets as preset}{const pressed =
+            $derived(preset.theme === null || draft === null
               ? preset.theme === draft
-              : serializeCustomTheme(preset.theme) === serializeCustomTheme(draft)}<button
+              : serializeCustomTheme(preset.theme) === serializeCustomTheme(draft))}<button
             type="button"
             aria-pressed={pressed}
             class="preset-button"

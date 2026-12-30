@@ -207,7 +207,7 @@
           {:else}{#each sections as section}
               <div role="group" aria-label={section.heading}>
                 <div class="command-palette-group-label" aria-hidden="true">{section.heading}</div>
-                {#each section.entries as entry}{@const at = results.indexOf(entry)}<button
+                {#each section.entries as entry}{const at = $derived(results.indexOf(entry))}<button
                     type="button"
                     id={`command-palette-item-${at}`}
                     role="option"

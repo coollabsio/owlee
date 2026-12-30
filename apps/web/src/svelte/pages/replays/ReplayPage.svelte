@@ -182,7 +182,7 @@
                 {segments.loading ? "Loading…" : "No errors, clicks, or page changes recorded."}
               </p>
             {:else}<ol class="max-h-[640px] overflow-y-auto py-1">
-                {#each timeline as item}{@const passed = loaded && item.atMs <= currentAt}
+                {#each timeline as item}{const passed = $derived(loaded && item.atMs <= currentAt)}
                   <li class="flex items-start gap-2 px-3 py-1.5 text-[0.75rem]">
                     <button
                       type="button"

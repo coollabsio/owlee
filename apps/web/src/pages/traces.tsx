@@ -40,7 +40,7 @@ import {
   visibleRows,
 } from "@/lib/traces";
 import { cn, fullTime, percent } from "@/lib/utils";
-import { useListScope, useWorkspace } from "@/lib/workspace";
+import { useListScope, useWorkspace } from "@/app/workspace";
 import { FacetButton, KeyValues, LEVEL_TONE, logTime, RangePicker, SearchBox, Section } from "@/pages/logs";
 
 const STATUS_TONE: Record<SpanStatus, "neutral" | "success" | "error"> = { unset: "neutral", ok: "success", error: "error" };

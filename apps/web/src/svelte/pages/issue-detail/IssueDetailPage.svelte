@@ -426,7 +426,7 @@
                   <div>
                     <div class="mb-1.5 text-[0.75rem] font-medium text-[var(--ui-fg)]">{group.key}</div>
                     <ul class="flex flex-col gap-2">
-                      {#each group.values as tag}{@const share = (tag.count / Math.max(data.periodEventCount, 1)) * 100}
+                      {#each group.values as tag}{const share = $derived((tag.count / Math.max(data.periodEventCount, 1)) * 100)}
                         <li title={`${tag.count} of ${data.periodEventCount} events`}>
                           <div class="flex justify-between gap-2 text-[0.75rem] text-[var(--ui-fg-dim)]">
                             <span class="truncate">{tag.value}</span><span class="tabular-nums">

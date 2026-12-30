@@ -10,10 +10,10 @@ import { api, type ErrorApp, type InsightOverview, type InsightRow, type Insight
 import type { TelemetrySource } from "@/lib/logs";
 import { FeatureFlagsCard } from "@/components/feature-flags";
 import { ProjectField, ProjectTag } from "@/components/project";
-import { useCanEdit } from "@/lib/me";
+import { useCanEdit } from "@/app/me";
 import { cleanHost, siteName } from "@/lib/site-host";
 import { cn, epochIso, fullTime, intakeSummary, oneOf, timeAgo } from "@/lib/utils";
-import { useListScope, useProjectChoice } from "@/lib/workspace";
+import { useListScope, useProjectChoice } from "@/app/workspace";
 
 const ranges = [
   { id: "24h", label: "24 hours", seconds: 86_400 },

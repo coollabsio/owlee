@@ -18,7 +18,7 @@ import {
   listFlags,
   updateFlag,
 } from "@/lib/api";
-import { useCanEdit } from "@/lib/me";
+import { useCanEdit } from "@/app/me";
 import { epochIso, fullTime, timeAgo } from "@/lib/utils";
 
 const operatorLabels: Record<FlagOperator, string> = {

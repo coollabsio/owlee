@@ -104,7 +104,7 @@
     <div class="text-[0.6875rem] text-[var(--ui-fg-faint)]">and error issues</div>
   {/if}
 {/snippet}
-{#snippet deliveryCell(channel: Channel)}{@const last = channel.deliveries[0]}{#if !last}{"-"}{:else}
+{#snippet deliveryCell(channel: Channel)}{const last = $derived(channel.deliveries[0])}{#if !last}{"-"}{:else}
     <div class="truncate">
       {deliveryStatus(last)} · {last.event}
     </div>

@@ -8,8 +8,8 @@ import { ProjectField, ProjectTag } from "@/components/project";
 import { CodeBlock, ZoneDownload } from "@/components/setup-guide";
 import { ApiError, api, type LinkHost, type InsightLink, type InsightRow, type LinkOverview, type Meta } from "@/lib/api";
 import { pointRecord } from "@/lib/dns";
-import { useCanEdit } from "@/lib/me";
-import { useListScope, useProjectChoice } from "@/lib/workspace";
+import { useCanEdit } from "@/app/me";
+import { useListScope, useProjectChoice } from "@/app/workspace";
 
 function PointHost({ host }: { host: LinkHost }) {
   const origin = useQuery({ queryKey: ["meta"], queryFn: () => api<Meta>("/api/meta") }).data?.public_origin;

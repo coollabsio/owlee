@@ -16,9 +16,9 @@ import {
   type Paged,
   type StatusPage,
 } from "@/lib/api";
-import { useAccess } from "@/lib/me";
+import { useAccess } from "@/app/me";
 import { isMac, shortcutKeys, toggleTheme } from "@/lib/shortcuts";
-import { useListScope } from "@/lib/workspace";
+import { useListScope } from "@/app/workspace";
 import { cn } from "@/lib/utils";
 
 type Entry = {

@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { Navigate, useLocation } from "react-router";
 import { type Access, account, admin, settings } from "@/app/nav";
 import { useDocumentTitle } from "@/components/ui";
-import { useAccess, useMe } from "@/lib/me";
+import { useAccess, useMe } from "@/app/me";
 
 const areas = [settings, account, admin];
 
