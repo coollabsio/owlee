@@ -1,4 +1,4 @@
-/** The UI of Owlee: React (Classic, the default) or Svelte (New, alpha). */
+/** The UI of Owlee: Svelte (New, the default) or React (Classic, the fallback for one release). */
 export type UiInterface = "react" | "svelte";
 
 // One key in both stores: localStorage keeps the choice in Appearance for the browser,
@@ -17,12 +17,12 @@ export function takeUrlSwitch() {
   history.replaceState(history.state, "", url);
 }
 
-/** The UI of this tab: a `?ui=` switch, else the choice in Appearance, else React. */
+/** The UI of this tab: a `?ui=` switch, else the choice in Appearance, else Svelte. */
 export function currentInterface(): UiInterface {
   const tab = sessionStorage.getItem(key);
   if (isInterface(tab)) return tab;
   const saved = localStorage.getItem(key);
-  return isInterface(saved) ? saved : "react";
+  return isInterface(saved) ? saved : "svelte";
 }
 
 /** Saves the choice for this browser and loads the page again in that UI. */
@@ -33,11 +33,11 @@ export function chooseInterface(value: UiInterface) {
 }
 
 export const interfaceOptions: { value: UiInterface; label: string; description: string }[] = [
-  { value: "react", label: "Classic", description: "The interface that Owlee uses by default." },
-  { value: "svelte", label: "New", description: "The same Owlee, rewritten in Svelte to make it faster." },
+  { value: "svelte", label: "New", description: "The interface that Owlee uses by default." },
+  { value: "react", label: "Classic", description: "The interface before the Svelte rewrite." },
 ];
 
 export const interfaceNote =
-  "The new interface is in alpha. It has the same pages and functions as the classic interface, rewritten in Svelte for faster page loads. Some pages can still have bugs or small differences. You can switch back here at any time.";
+  "Both interfaces have the same pages and functions. The new one is rewritten in Svelte for faster page loads. The next release removes the classic interface, so report what keeps you on it.";
 
 export const issuesUrl = "https://github.com/coollabsio/owlee/issues";

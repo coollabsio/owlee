@@ -50,8 +50,8 @@ Runs within two minutes of a successful run skip the new batch. Sample activity 
 
 ### Compare React and Svelte
 
-The release build ships both UIs. React (Classic) is the default. A user picks the new Svelte UI (alpha) in
-`Profile` > `Appearance` > `Interface`, which keeps the choice in this browser.
+The release build ships both UIs. Svelte (New) is the default. React (Classic) stays as a fallback for one
+release. A user picks it in `Profile` > `Appearance` > `Interface`, which keeps the choice in this browser.
 
 To compare them, open the Vite URL from `OWLEE_PUBLIC_ORIGIN` in two tabs. Add `?ui=react` to one URL and
 `?ui=svelte` to the other. Use `&ui=svelte` if the page already has a query string. Owlee loads the selected UI,

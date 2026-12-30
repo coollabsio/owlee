@@ -208,7 +208,6 @@
       {#snippet preview(value: string)}
         <div class="flex h-full items-center justify-center gap-2 text-sm font-semibold text-[var(--ui-fg)]">
           {value === "svelte" ? "Svelte" : "React"}
-          {#if value === "svelte"}<span class="alpha-badge">Alpha</span>{/if}
         </div>
       {/snippet}
     </ChoiceGrid>

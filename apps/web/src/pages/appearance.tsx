@@ -207,7 +207,6 @@ export function AppearancePage() {
           preview={(value) => (
             <div className="flex h-full items-center justify-center gap-2 text-sm font-semibold text-[var(--ui-fg)]">
               {value === "svelte" ? "Svelte" : "React"}
-              {value === "svelte" ? <span className="alpha-badge">Alpha</span> : null}
             </div>
           )}
         />
