@@ -2,6 +2,7 @@
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import type { ApiToken } from "@/lib/api";
   import { listApiTokens, revokeApiToken, rotateApiToken, setApiTokenPaused } from "@/lib/api";
+  import { scopesLabel } from "@/lib/token-templates";
   import { timeAgo } from "@/svelte/lib/time.svelte";
   import { formatDate, isExpired, useWorkspaceResources, resourceSummary, CONFIRM } from "./helpers.svelte";
   import type { Issued } from "./helpers.svelte";
@@ -93,13 +94,18 @@
                   : "never expires"}{` · created ${timeAgo(token.created_at)}`}{#if token.last_used_at}{` · used ${timeAgo(token.last_used_at)}`}{/if}
               </span>
             </div>
-            <span class="flex flex-wrap gap-1 sm:max-w-[50%]">
-              {#each token.scopes as item}<span
-                  class="rounded border border-[var(--ui-control-border)] bg-[var(--ui-control-bg)] px-1.5 py-px font-mono text-[0.6875rem] text-[var(--ui-fg)]"
-                >
-                  {item}
-                </span>{/each}
-            </span>
+            <details class="text-[0.75rem] text-[var(--ui-fg-dim)] sm:max-w-[50%]">
+              <summary class="cursor-pointer hover:text-[var(--ui-fg)]">
+                {scopesLabel(token.scopes, token.resources !== null)}
+              </summary>
+              <span class="mt-2 flex flex-wrap gap-1">
+                {#each token.scopes as item}<span
+                    class="rounded border border-[var(--ui-control-border)] bg-[var(--ui-control-bg)] px-1.5 py-px font-mono text-[0.6875rem] text-[var(--ui-fg)]"
+                  >
+                    {item}
+                  </span>{/each}
+              </span>
+            </details>
           </div>
         </div>
         <RowActions

@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { Key } from "reicon-react";
 import { useSearchParams } from "react-router";
-import { ALL_RESOURCES, AccessPicker, ResourcePicker, type ResourceSelection, isResourceSelectionEmpty, toTokenResources, usableScopes } from "@/components/scope-access";
+import { ALL_RESOURCES, AccessPicker, Check, ResourcePicker, type ResourceSelection, isResourceSelectionEmpty, toTokenResources, usableScopes } from "@/components/scope-access";
 import { SettingsView } from "@/components/settings-view";
 import { CodeBlock } from "@/components/setup-guide";
 import { Button, ConfirmDialog, CopyInput, Dialog, ErrorText, Field, Input, LayerCard, RowActions, Select, Spinner, StatusBadge } from "@/components/ui";
@@ -22,7 +22,8 @@ import {
   type TokenResources,
 } from "@/lib/api";
 import { useAccess } from "@/lib/me";
-import { timeAgo } from "@/lib/utils";
+import { TOKEN_FEATURES, TOKEN_TEMPLATES, describeScopes, scopesLabel, templateScopes, toggleFeature, type TokenFeature, type TokenTemplate } from "@/lib/token-templates";
+import { cn, timeAgo } from "@/lib/utils";
 import { useListScope, useWorkspace } from "@/lib/workspace";
 
 const EXPIRY_OPTIONS: { value: string; label: string; days: TokenExpiry }[] = [
@@ -76,7 +77,7 @@ export function ApiTokensPage() {
       <TokenList onCreate={() => setCreating(true)} onIssued={setIssued} />
       <CreateTokenDialog
         open={creating}
-        defaultScopes={preset ? [preset] : ["errors:read"]}
+        defaultScope={preset}
         onClose={() => setCreating(false)}
         onIssued={(token) => {
           setCreating(false);
@@ -99,12 +100,12 @@ export function ApiTokensPage() {
 
 function CreateTokenDialog({
   open,
-  defaultScopes,
+  defaultScope,
   onClose,
   onIssued,
 }: {
   open: boolean;
-  defaultScopes: ApiScope[];
+  defaultScope?: ApiScope;
   onClose: () => void;
   onIssued: (issued: Issued) => void;
 }) {
@@ -116,9 +117,30 @@ function CreateTokenDialog({
   const resources = useWorkspaceResources();
   const [name, setName] = useState("");
   const [expiry, setExpiry] = useState("90");
-  const [scopes, setScopes] = useState<ApiScope[]>(() => usableScopes(defaultScopes, rows, { member: !canGrantAll, owner: access.owner, limited: false }));
+  const [template, setTemplate] = useState<TokenTemplate>(defaultScope === "sourcemaps:write" ? "sourcemaps" : "read");
+  const [features, setFeatures] = useState<TokenFeature[]>(["all"]);
+  // The edited access. It takes the place of the template until the user chooses a card again.
+  const [custom, setCustom] = useState<ApiScope[] | null>(defaultScope && defaultScope !== "sourcemaps:write" ? [defaultScope] : null);
+  // The edits that a card replaced, so the user can get them back.
+  const [replaced, setReplaced] = useState<ApiScope[] | null>(null);
+  const [picking, setPicking] = useState(custom !== null);
   const [limit, setLimit] = useState<ResourceSelection>(ALL_RESOURCES);
   const holder = { member: !canGrantAll, owner: access.owner, limited: !limit.all };
+  // A limited token cannot hold workspace-wide accesses, so they drop out here and the picker disables their levels.
+  const chosen = custom ?? templateScopes(template, rows, features);
+  const scopes = usableScopes(chosen, rows, holder);
+  const leftOut = custom === null && usableScopes(chosen, rows, { ...holder, limited: false }).length > scopes.length;
+  const summary = describeScopes(scopes);
+  function chooseTemplate(next: TokenTemplate) {
+    setReplaced(custom ?? replaced);
+    setCustom(null);
+    setTemplate(next);
+  }
+  function restoreEdits() {
+    setCustom(replaced);
+    setReplaced(null);
+    setPicking(true);
+  }
   const [fields, setFields] = useState<Record<string, string>>({});
   const save = useMutation({
     mutationFn: () =>
@@ -131,20 +153,33 @@ function CreateTokenDialog({
     onSuccess: async (token) => {
       onIssued({ name: token.name, token: token.token });
       setName("");
-      setScopes(["errors:read"]);
+      setTemplate("read");
+      setFeatures(["all"]);
+      setCustom(null);
+      setReplaced(null);
+      setPicking(false);
       setLimit(ALL_RESOURCES);
       await client.invalidateQueries({ queryKey: ["api-tokens"] });
     },
     onError: (error) => setFields(error instanceof ApiError ? error.fields ?? {} : {}),
   });
 
-  const noResources = isResourceSelectionEmpty(limit);
-  const ready = name.trim() !== "" && scopes.length > 0 && !noResources;
+  // The user is fixing this field, so its message and the failed request behind it go.
+  function clearError(field: string) {
+    setFields(Object.fromEntries(Object.entries(fields).filter(([key]) => key !== field)));
+    save.reset();
+  }
 
-  function submit(event: FormEvent) {
+  const noResources = isResourceSelectionEmpty(limit);
+
+  function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!ready) return;
-    setFields({});
+    const missing: Record<string, string> = {};
+    if (name.trim() === "") missing.name = "Enter a name for the token.";
+    if (noResources) missing.resources = "Choose at least one project or app.";
+    setFields(missing);
+    if (missing.name) event.currentTarget.querySelector("input")?.focus();
+    if (scopes.length === 0 || Object.keys(missing).length > 0) return;
     save.mutate();
   }
 
@@ -159,14 +194,23 @@ function CreateTokenDialog({
       footer={
         <>
           <Button type="button" onClick={onClose}>Cancel</Button>
-          <Button type="submit" form="create-api-token" variant="highlighted" disabled={save.isPending || !ready}>{save.isPending ? <><Spinner />Creating…</> : "Create token"}</Button>
+          <Button type="submit" form="create-api-token" variant="highlighted" disabled={save.isPending}>{save.isPending ? <><Spinner />Creating…</> : "Create token"}</Button>
         </>
       }
     >
       <form id="create-api-token" className="flex flex-col gap-4" onSubmit={submit}>
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Name" error={fields.name}>
-            <Input value={name} onChange={(event) => setName(event.target.value)} placeholder="Claude Code on my laptop" maxLength={100} required />
+            <Input
+              value={name}
+              onChange={(event) => {
+                setName(event.target.value);
+                clearError("name");
+              }}
+              placeholder="Claude Code on my laptop"
+              maxLength={100}
+              aria-required="true"
+            />
           </Field>
           <Field label="Expires" error={fields.expires_in_days}>
             <Select value={expiry} options={EXPIRY_OPTIONS} onChange={setExpiry} aria-label="Expires" />
@@ -177,7 +221,68 @@ function CreateTokenDialog({
             <span>Access</span>
             {canGrantAll ? null : <span className="ml-auto text-[0.6875rem] font-normal">Only workspace owners and admins can grant write, delete, or admin.</span>}
           </div>
-          <AccessPicker holder={holder} scopes={scopes} onChange={setScopes} rows={rows} />
+          <div className="flex flex-col gap-4">
+            <div role="group" aria-label="Access" className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+              {TOKEN_TEMPLATES.map((option) => {
+                const selected = custom === null && option.value === template;
+                return (
+                  <button
+                    key={option.value}
+                    type="button"
+                    className={cn("choice-card", selected && "is-selected")}
+                    aria-pressed={selected}
+                    disabled={option.editorOnly && !canGrantAll}
+                    onClick={() => chooseTemplate(option.value)}
+                  >
+                    <span className="block px-3 py-2.5">
+                      <span className="block text-[0.8125rem] font-medium text-[var(--ui-fg)]">{option.label}</span>
+                      <span className="mt-0.5 block text-[0.75rem] text-[var(--ui-fg-faint)]">{option.description}</span>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+            {custom !== null || template !== "sourcemaps" ? (
+              <div>
+                <div className="field-label">
+                  <span>Features</span>
+                </div>
+                <div role="group" aria-label="Features" className="flex flex-wrap gap-x-5 gap-y-2">
+                  {TOKEN_FEATURES.map((feature) => (
+                    <Check
+                      key={feature.value}
+                      checked={custom === null && features.includes(feature.value)}
+                      disabled={custom !== null}
+                      onChange={() => setFeatures(toggleFeature(features, feature.value))}
+                    >
+                      {feature.label}
+                    </Check>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+            <div
+              className={cn(
+                "flex flex-wrap items-center gap-3 rounded-lg border px-3 py-2.5 text-[0.75rem] text-[var(--ui-fg)]",
+                summary.warnings.length > 0 ? "border-[color-mix(in_oklab,var(--ui-warning)_45%,transparent)]" : "border-[var(--ui-divider)]",
+              )}
+            >
+              <div className="flex min-w-48 flex-1 flex-col gap-0.5" aria-live="polite">
+                {custom !== null ? <p className="text-[var(--ui-fg-faint)]">Custom access. Choose a card to use a template again.</p> : null}
+                {summary.lines.map((line) => (
+                  <p key={line.label}>
+                    <span className="text-[var(--ui-fg-dim)]">{line.label}:</span> {line.products}
+                  </p>
+                ))}
+                {summary.readOnly ? <p className="text-[var(--ui-fg-dim)]">Cannot change or delete anything.</p> : null}
+                {summary.warnings.map((warning) => <p key={warning} className="text-[var(--ui-warning)]">{warning}</p>)}
+                {leftOut ? <p className="text-[var(--ui-fg-faint)]">Workspace-wide access is left out, because the token is limited to projects or apps.</p> : null}
+              </div>
+              {custom === null && replaced !== null ? <Button type="button" size="sm" onClick={restoreEdits}>Restore my changes</Button> : null}
+              <Button type="button" size="sm" aria-expanded={picking} onClick={() => setPicking(!picking)}>{picking ? "Hide products" : "Customize"}</Button>
+            </div>
+            {picking ? <AccessPicker holder={holder} scopes={scopes} onChange={setCustom} rows={rows} /> : null}
+          </div>
           {fields.scopes ? <p className="field-error">{fields.scopes}</p> : scopes.length === 0 ? <p className="field-error">Choose access for at least one product.</p> : null}
         </div>
         {/* The limit applies to every product the token reaches, source map uploads included. */}
@@ -192,9 +297,8 @@ function CreateTokenDialog({
               loading={resources.loading}
               value={limit}
               onChange={(next) => {
-                // A limited token cannot hold workspace-wide accesses, so the picker drops them and disables their levels.
                 setLimit(next);
-                setScopes(usableScopes(scopes, rows, { ...holder, limited: !next.all }));
+                clearError("resources");
               }}
             />
             {fields.resources ? <p className="field-error">{fields.resources}</p> : noResources ? <p className="text-[0.75rem] text-[var(--ui-fg-faint)]">Choose at least one project or app.</p> : null}
@@ -312,11 +416,14 @@ function TokenList({ onCreate, onIssued }: { onCreate: () => void; onIssued: (is
                       {token.last_used_at ? ` · used ${timeAgo(token.last_used_at)}` : null}
                     </span>
                   </div>
-                  <span className="flex flex-wrap gap-1 sm:max-w-[50%]">
-                    {token.scopes.map((item) => (
-                      <span key={item} className="rounded border border-[var(--ui-control-border)] bg-[var(--ui-control-bg)] px-1.5 py-px font-mono text-[0.6875rem] text-[var(--ui-fg)]">{item}</span>
-                    ))}
-                  </span>
+                  <details className="text-[0.75rem] text-[var(--ui-fg-dim)] sm:max-w-[50%]">
+                    <summary className="cursor-pointer hover:text-[var(--ui-fg)]">{scopesLabel(token.scopes, token.resources !== null)}</summary>
+                    <span className="mt-2 flex flex-wrap gap-1">
+                      {token.scopes.map((item) => (
+                        <span key={item} className="rounded border border-[var(--ui-control-border)] bg-[var(--ui-control-bg)] px-1.5 py-px font-mono text-[0.6875rem] text-[var(--ui-fg)]">{item}</span>
+                      ))}
+                    </span>
+                  </details>
                 </div>
               </div>
               <RowActions

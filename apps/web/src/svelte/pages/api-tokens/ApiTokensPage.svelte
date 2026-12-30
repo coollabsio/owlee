@@ -47,7 +47,7 @@
     </div>
   </LayerCard><TokenList onCreate={() => (creating = true)} onIssued={setIssued} /><CreateTokenDialog
     open={creating}
-    defaultScopes={preset ? [preset] : ["errors:read"]}
+    defaultScope={preset}
     onClose={() => (creating = false)}
     onIssued={(token) => {
       creating = false;

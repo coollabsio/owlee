@@ -116,7 +116,7 @@ export function isResourceSelectionEmpty(selection: ResourceSelection) {
   return !selection.all && selection.projects.length === 0 && selection.error_apps.length === 0;
 }
 
-function Check({ checked, disabled, onChange, children }: { checked: boolean; disabled?: boolean; onChange: (checked: boolean) => void; children: ReactNode }) {
+export function Check({ checked, disabled, onChange, children }: { checked: boolean; disabled?: boolean; onChange: (checked: boolean) => void; children: ReactNode }) {
   return (
     <label className="flex items-center gap-2 text-[0.8125rem] text-[var(--ui-fg)] has-disabled:text-[var(--ui-fg-dim)]">
       <input type="checkbox" className="size-4 shrink-0" checked={checked} disabled={disabled} onChange={(event) => onChange(event.target.checked)} />
