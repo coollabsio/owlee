@@ -123,8 +123,8 @@ export function AppearancePage() {
 
       <LayerCard title="Style" info="Choose how buttons and sidebar items look.">
         <ChoiceGrid
-          value={appearance.navItems}
-          onChange={(navItems) => setAppearance({ navItems })}
+          value={appearance.style}
+          onChange={(style) => setAppearance({ style })}
           options={[
             { value: "3d", label: "3D", description: "Buttons and sidebar icons sit on a raised edge that lifts on hover." },
             { value: "flat", label: "Flat", description: "No raised edges. Sidebar items are plain rows with a highlight for the current page." },

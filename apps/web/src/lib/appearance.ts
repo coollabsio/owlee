@@ -10,7 +10,8 @@ export type Appearance = {
   customTheme: CustomTheme | null;
   pageWidth: "centered" | "full";
   navStyle: "default" | "floating";
-  navItems: "3d" | "flat";
+  /** Browsers from before Flat was the default saved `navItems` with every change, so that field is not read. */
+  style: "3d" | "flat";
   chartTimes: "local" | "utc";
   uiScale: UiScale;
 };
@@ -93,7 +94,7 @@ function read(): Appearance {
     customTheme,
     pageWidth: saved.pageWidth === "full" ? "full" : "centered",
     navStyle: saved.navStyle === "floating" ? "floating" : "default",
-    navItems: saved.navItems === "flat" ? "flat" : "3d",
+    style: saved.style === "3d" ? "3d" : "flat",
     chartTimes: saved.chartTimes === "utc" ? "utc" : "local",
     uiScale: saved.uiScale === "90" || saved.uiScale === "80" ? saved.uiScale : "100",
   };
@@ -127,7 +128,7 @@ function apply(appearance: Appearance) {
   root.classList.toggle("dark", dark);
   root.dataset.theme = custom ? "custom" : dark ? "dark" : "light";
   root.dataset.navStyle = appearance.navStyle;
-  root.dataset.navItems = appearance.navItems;
+  root.dataset.navItems = appearance.style;
   root.dataset.pageWidth = appearance.pageWidth;
   root.dataset.uiScale = appearance.uiScale;
   document

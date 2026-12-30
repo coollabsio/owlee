@@ -31,7 +31,7 @@
         root.classList.toggle("dark", dark);
         root.dataset.theme = vars ? "custom" : dark ? "dark" : "light";
         root.dataset.navStyle = a.navStyle === "floating" ? "floating" : "default";
-        root.dataset.navItems = a.navItems === "flat" ? "flat" : "3d";
+        root.dataset.navItems = a.style === "3d" ? "3d" : "flat";
         root.dataset.pageWidth = a.pageWidth === "full" ? "full" : "centered";
         root.dataset.uiScale = a.uiScale === "90" || a.uiScale === "80" ? a.uiScale : "100";
         var meta = document.createElement("meta");

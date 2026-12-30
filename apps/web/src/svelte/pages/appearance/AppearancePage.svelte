@@ -113,8 +113,8 @@
     </ChoiceGrid>
   </LayerCard><LayerCard title="Style" info="Choose how buttons and sidebar items look.">
     <ChoiceGrid
-      value={appearance.navItems}
-      onChange={(navItems) => setAppearance({ navItems })}
+      value={appearance.style}
+      onChange={(style) => setAppearance({ style })}
       options={[
         {
           value: "3d",
